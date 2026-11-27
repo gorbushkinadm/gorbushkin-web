@@ -5,7 +5,17 @@ Gorbushkin Chat is an unofficial browser client for Gorbushka sellers. It is a m
 and works on Telegram API. It is not affiliated with Telegram.
 
 On top of the upstream client it adds the `src/gorbushkin/` module that connects the seller's account to the
-Gorbushkin bot backend. The backend lives in a separate repository; the two talk over HTTP only.
+Gorbushkin bot backend. The backend lives in a separate repository; the two talk over HTTP only, and the
+contract is `docs/client-api.md` of the bot repository.
+
+While the page is open in the tab that holds the Telegram connection, the module:
+
+- answers the buyers the bot has notified the seller of, with the text the server hands out for each
+  notification (`autoReply.ts`, `resolve.ts`);
+- sends the messages of the group chats the server has approved to the server, where the bot recognizes
+  devices in them (`ingest.ts`).
+
+Both are off until the seller turns them on, and both stop when the tab is closed.
 
 ## Setup
 
@@ -22,6 +32,9 @@ npm i
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
 
+A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
+binds the account with it. Production builds do not contain this code.
+
 `npm run build:production` writes to `dist/gorbushkin/`, which is ignored by Git. The rest of `dist/` is the
 upstream build tracked by upstream; it is never edited here, so that upstream updates merge cleanly.
 
@@ -36,13 +49,15 @@ npm run check:ts --node-options="--no-experimental-strip-types --max-old-space-s
 
 ## Changes to upstream files
 
-Everything else lives in new files (`src/gorbushkin/`, `plugins/gorbushkinBranding.ts`, `tests/init.ts`).
+Everything else lives in new files (`src/gorbushkin/`, `src/api/gramjs/methods/gorbushkin.ts`,
+`plugins/gorbushkinBranding.ts`, `tests/init.ts`).
 `tests/` is ignored by upstream, which keeps its own Vitest setup out of the repository, so `tests/init.ts`
 is added with `git add -f`.
 
 | File | Change |
 | --- | --- |
 | `src/global/actions/all.ts` | Imports the module |
+| `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
 | `src/components/left/main/LeftSideMenuItems.tsx` | Menu item that opens the module window |
 | `src/components/auth/Auth.tsx` | "Unofficial client" notice on the login screens |
 | `src/util/localization/index.ts` | Renames the app in the login screen titles |
