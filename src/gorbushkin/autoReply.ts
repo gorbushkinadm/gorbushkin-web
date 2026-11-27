@@ -11,13 +11,14 @@ import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
 import { getErrorText } from './errors';
+import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
 import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
 import { addServerStateListener, getServerConfig, getServerSettings } from './serverState';
-import { addJournalEntry, getJwt } from './storage';
+import { getJwt } from './storage';
 import { sendText } from './telegram';
 import { splitText } from './text';
 
@@ -280,7 +281,7 @@ function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutco
   logGb('Task finished', task.notification_id, status, detail);
 
   void reportResult({ notification_id: task.notification_id, status, detail });
-  void addJournalEntry({
+  void addJournalEntry(getGlobal().currentUserId, {
     date: Date.now(),
     type: 'autoreply',
     status,

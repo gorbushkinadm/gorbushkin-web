@@ -8,10 +8,11 @@ import { selectBot } from '../global/selectors';
 import { callApi } from '../api/gramjs';
 import { findAuthToken } from './authLink';
 import { exchangeAuthToken, GbApiError } from './backend';
+import { addJournalEntry } from './journal';
 import { getIsOnline, getIsServiceActive } from './lifecycle';
 import { logGb } from './log';
 import { refreshServerState } from './serverState';
-import { addJournalEntry, setJwt } from './storage';
+import { setJwt } from './storage';
 import { sendText } from './telegram';
 
 const LOGIN_COMMAND = '/login';
@@ -78,7 +79,7 @@ async function runBinding(): Promise<BindingResult> {
   logGb('Binding finished', result);
   // The auto-reply and the forwarding wait for what the server allows this account
   if (result.isBound) void refreshServerState();
-  void addJournalEntry({
+  void addJournalEntry(getGlobal().currentUserId, {
     date: Date.now(),
     type: result.isBound ? 'bound' : 'bindingFailed',
     detail: result.isBound ? undefined : [result.error, result.detail].filter(Boolean).join(': '),

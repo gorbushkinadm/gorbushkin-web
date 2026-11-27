@@ -1,8 +1,5 @@
-import { createStore, set, type UseStore } from 'idb-keyval';
-
 import type { GbAutoreplyResult, GbClientSettings } from './types';
 
-import { logGb } from './log';
 import { parseAutoreplyResults, parseClientSettings } from './parsers';
 
 const KEY_PREFIX = 'gb:';
@@ -10,10 +7,6 @@ const JWT_KEY = `${KEY_PREFIX}jwt`;
 const DEVICE_ID_KEY = `${KEY_PREFIX}device_id`;
 const SETTINGS_KEY = `${KEY_PREFIX}settings`;
 const REPORTS_KEY = `${KEY_PREFIX}reports`;
-const JOURNAL_DB_NAME = 'gb-data';
-const JOURNAL_STORE_NAME = 'store';
-const JOURNAL_DATE_LENGTH = 15;
-const JOURNAL_COUNTER_LENGTH = 6;
 
 type StoredJwt = {
   userId: string;
@@ -29,19 +22,6 @@ type StoredReports = {
   userId: string;
   reports: GbAutoreplyResult[];
 };
-
-export type GbJournalEntry = {
-  // Device clock in milliseconds, shown to the user only
-  date: number;
-  type: string;
-  status?: string;
-  notificationId?: number;
-  peerId?: string;
-  detail?: string;
-};
-
-let journalStore: UseStore | undefined;
-let journalCounter = 0;
 
 // The token belongs to one Telegram account and never survives a switch to another one in this browser
 export function getJwt(currentUserId: string) {
@@ -109,25 +89,6 @@ export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) 
   }
 
   writeJson(REPORTS_KEY, { userId, reports } satisfies StoredReports);
-}
-
-export async function addJournalEntry(entry: GbJournalEntry) {
-  // Keys sort by time, the counter separates entries of the same millisecond
-  const date = String(entry.date).padStart(JOURNAL_DATE_LENGTH, '0');
-  const counter = String(journalCounter++).padStart(JOURNAL_COUNTER_LENGTH, '0');
-
-  try {
-    await set(`${date}-${counter}`, entry, getJournalStore());
-  } catch (err) {
-    // The journal is auxiliary: a browser without IndexedDB must not break the flow that writes to it
-    logGb('Journal write failed', err);
-  }
-}
-
-// Opened on first use, so importing this module never touches IndexedDB
-function getJournalStore() {
-  journalStore ||= createStore(JOURNAL_DB_NAME, JOURNAL_STORE_NAME);
-  return journalStore;
 }
 
 function readJson<T extends object>(key: string) {

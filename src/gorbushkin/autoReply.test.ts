@@ -31,6 +31,7 @@ vi.mock('../util/establishMultitabRole', () => ({ getCurrentTabId: () => 1 }));
 vi.mock('./activity', () => ({ getIsUserBusy: mocks.getIsUserBusy }));
 vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
+vi.mock('./journal', () => ({ addJournalEntry: mocks.addJournalEntry }));
 vi.mock('./lifecycle', () => ({
   addOnlineListener: (listener: () => void) => {
     mocks.onlineListeners.push(listener);
@@ -45,7 +46,7 @@ vi.mock('./serverState', () => ({
   getServerConfig: mocks.getServerConfig,
   getServerSettings: mocks.getServerSettings,
 }));
-vi.mock('./storage', () => ({ addJournalEntry: mocks.addJournalEntry, getJwt: mocks.getJwt }));
+vi.mock('./storage', () => ({ getJwt: mocks.getJwt }));
 vi.mock('./telegram', () => ({ sendText: mocks.sendText }));
 
 const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
@@ -143,7 +144,7 @@ describe('Signal from the bot', () => {
     expect(mocks.openChat).toHaveBeenCalledWith({ id: '777', tabId: 1 });
     expect(mocks.sendText).toHaveBeenCalledWith(BUYER.chat, '15 pro 256 - 79.000');
     expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
-    expect(mocks.addJournalEntry).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
       type: 'autoreply', status: 'sent', notificationId: 1, peerId: '777',
     }));
   });
