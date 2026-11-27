@@ -55,3 +55,4 @@ import './apiUpdaters/twoFaSettings';
 import './apiUpdaters/calls';
 import './apiUpdaters/payments';
 import './apiUpdaters/wallet';
+import '../../gorbushkin';
