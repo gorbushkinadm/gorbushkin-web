@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
+  resetBuyerSearch: vi.fn(),
   sendText: vi.fn(),
 }));
 
@@ -38,7 +39,7 @@ vi.mock('./lifecycle', () => ({
 }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./reports', () => ({ reportResult: mocks.reportResult, flushPendingReports: mocks.flushPendingReports }));
-vi.mock('./resolve', () => ({ findBuyer: mocks.findBuyer }));
+vi.mock('./resolve', () => ({ findBuyer: mocks.findBuyer, resetBuyerSearch: mocks.resetBuyerSearch }));
 vi.mock('./serverState', () => ({
   addServerStateListener: () => () => {},
   getServerConfig: mocks.getServerConfig,
@@ -358,6 +359,20 @@ describe('Queue', () => {
     ]);
   });
 
+  test('Does not hold the queue when Telegram limits only one way of the search', async () => {
+    const { checkNow } = await start();
+    mocks.findBuyer.mockResolvedValueOnce({ status: 'flood_wait', detail: 'FLOOD_WAIT_3000' });
+    claimWith(buildTask(1), buildTask(2));
+
+    await checkNow();
+    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+
+    expect(getReports()).toEqual([
+      { notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_3000' },
+      { notification_id: 2, status: 'sent', detail: undefined },
+    ]);
+  });
+
   test('Takes no more than fifty tasks', async () => {
     const { checkNow, getAutoReplyState } = await start();
     mocks.sendText.mockReturnValue(new Promise(() => {}));
@@ -388,6 +403,7 @@ describe('Queue', () => {
 
     expect(getReports()).toEqual([{ notification_id: 2, status: 'failed', detail: 'skipped: stopped' }]);
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.resetBuyerSearch).toHaveBeenCalledTimes(1);
 
     finishSend({ status: 'sent', message: {} });
     await vi.advanceTimersByTimeAsync(60000);

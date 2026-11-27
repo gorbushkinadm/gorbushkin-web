@@ -14,7 +14,7 @@ import { getErrorText } from './errors';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
 import { flushPendingReports, reportResult } from './reports';
-import { type BuyerHint, findBuyer } from './resolve';
+import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
 import { addServerStateListener, getServerConfig, getServerSettings } from './serverState';
 import { addJournalEntry, getJwt } from './storage';
@@ -89,6 +89,8 @@ export function stopAutoReply() {
   runId++;
   skipQueue({ status: 'failed', detail: 'skipped: stopped' });
   cooldownUntil = undefined;
+  // The next start may be for another account
+  resetBuyerSearch();
   notifyListeners();
 }
 
@@ -214,12 +216,12 @@ async function processQueue() {
       if (outcome.status === 'spam_limited') {
         // Telegram has limited the account: every further message would only make it worse
         skipQueue({ status: 'failed', detail: 'skipped: spam_limited' });
-      } else if (outcome.status === 'flood_wait') {
-        const waitSeconds = outcome.waitSeconds || 0;
-        if (waitSeconds > MAX_FLOOD_WAIT_SECONDS) {
+      } else if (outcome.status === 'flood_wait' && outcome.waitSeconds !== undefined) {
+        // A limit on one way of the search comes without a time and holds nothing back
+        if (outcome.waitSeconds > MAX_FLOOD_WAIT_SECONDS) {
           skipQueue({ status: 'flood_wait', detail: outcome.detail });
         } else {
-          await pause(waitSeconds * SECOND_MS);
+          await pause(outcome.waitSeconds * SECOND_MS);
         }
       }
     }

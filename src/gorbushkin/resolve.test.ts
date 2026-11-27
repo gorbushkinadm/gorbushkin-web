@@ -1,5 +1,5 @@
 import {
-  beforeEach, describe, expect, test, vi,
+  afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
 import type { ApiChat, ApiMessage, ApiUser } from '../api/types';
@@ -20,7 +20,7 @@ vi.mock('../global', async (importOriginal) => ({
 vi.mock('../api/gramjs', () => ({ callApi: mocks.callApi }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 
-const { findBuyer } = await import('./resolve');
+const { findBuyer, resetBuyerSearch } = await import('./resolve');
 const { computeAuthorFingerprint } = await import('./fingerprint');
 
 const BOT_CHAT: ApiChat = {
@@ -93,7 +93,12 @@ function getCalls() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetBuyerSearch();
   setState({ chats: [BOT_CHAT] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('By the author id from the message of the bot', () => {
@@ -144,10 +149,13 @@ describe('By the username', () => {
     expect(mocks.callApi).toHaveBeenCalledWith('fetchGbPeerByUsername', 'ivan_buyer');
   });
 
-  test('Does not take a group or a channel for the buyer', async () => {
+  test('Does not take a group or a channel for the buyer, and asks about its username once', async () => {
     mockApi({ fetchGbPeerByUsername: () => ({ chat: PUBLIC_GROUP, user: undefined }) });
+    const task = buildTask({ author_link: 'https://t.me/gorbushka_chat' });
 
-    expect(await findBuyer(buildTask({ author_link: 'https://t.me/gorbushka_chat' }), {})).toBeUndefined();
+    expect(await findBuyer(task, {})).toBeUndefined();
+    expect(await findBuyer(task, {})).toBeUndefined();
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
   });
 });
 
@@ -205,9 +213,17 @@ describe('By the link to the message', () => {
 
   test('Does not look for the message in the private chat of a user with that username', async () => {
     setState({ chats: [{ ...USER_CHAT, usernames: USER.usernames }] });
-    mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });
 
     expect(await findBuyer(buildTask({ message_link: 'https://t.me/ivan_buyer/55' }), {})).toBeUndefined();
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('Remembers that the username of a link has turned out to be a user\'s', async () => {
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: { ...USER_CHAT, usernames: USER.usernames }, user: USER }) });
+    const task = buildTask({ message_link: 'https://t.me/ivan_buyer/55' });
+
+    expect(await findBuyer(task, {})).toBeUndefined();
+    expect(await findBuyer(task, {})).toBeUndefined();
     expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
   });
 
@@ -342,7 +358,7 @@ describe('Order and failures', () => {
     message_link: 'https://t.me/c/1993415687/55',
   });
 
-  test('Tries the ways in turn until one brings the buyer', async () => {
+  test('Asks about the username only when the id and the message in a known chat bring nobody', async () => {
     setState({
       users: [{ ...USER, isMin: true, usernames: undefined }],
       chats: [BOT_CHAT, GROUP],
@@ -350,12 +366,42 @@ describe('Order and failures', () => {
     });
     mockApi({
       fetchGbUserFromMessage: () => undefined,
-      fetchGbPeerByUsername: () => undefined,
-      fetchGbMessageSender: () => BUYER,
+      fetchGbMessageSender: () => undefined,
+      fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }),
     });
 
     expect(await findBuyer(TASK, HINT)).toEqual({ buyer: BUYER });
-    expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbPeerByUsername', 'fetchGbMessageSender']);
+    expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbMessageSender', 'fetchGbPeerByUsername']);
+  });
+
+  test('Stops before any question about a username when the message in a known chat brings the buyer', async () => {
+    setState({ chats: [BOT_CHAT, GROUP], listedChatIds: [GROUP.id] });
+    mockApi({ fetchGbMessageSender: () => BUYER });
+
+    expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbMessageSender']);
+  });
+
+  test('Looks for a public chat by its username after the username of the author', async () => {
+    mockApi({
+      fetchGbUserFromMessage: () => undefined,
+      fetchGbPeerByUsername: (username: string) => (
+        username === 'gorbushka_chat' ? { chat: PUBLIC_GROUP, user: undefined } : undefined
+      ),
+      fetchGbMessageSender: () => BUYER,
+    });
+
+    const task = buildTask({
+      author_link: 'https://t.me/ivan_buyer',
+      message_link: 'https://t.me/gorbushka_chat/55',
+    });
+
+    expect(await findBuyer(task, HINT)).toEqual({ buyer: BUYER });
+    expect(mocks.callApi.mock.calls.slice(1)).toEqual([
+      ['fetchGbPeerByUsername', 'ivan_buyer'],
+      ['fetchGbPeerByUsername', 'gorbushka_chat'],
+      ['fetchGbMessageSender', { chat: PUBLIC_GROUP, messageId: 55 }],
+    ]);
   });
 
   test('Goes on after an error that is not a request to wait', async () => {
@@ -368,13 +414,10 @@ describe('Order and failures', () => {
   });
 
   test('Stops at a request to wait instead of calling the buyer not found', async () => {
-    mockApi({
-      fetchGbUserFromMessage: () => undefined,
-      fetchGbPeerByUsername: () => Promise.reject({ message: 'FLOOD_WAIT_73' }),
-    });
+    mockApi({ fetchGbUserFromMessage: () => Promise.reject({ message: 'FLOOD_WAIT_73' }) });
 
     expect(await findBuyer(TASK, HINT)).toEqual({ status: 'flood_wait', detail: 'FLOOD_WAIT_73', waitSeconds: 73 });
-    expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbPeerByUsername']);
+    expect(getCalls()).toEqual(['fetchGbUserFromMessage']);
   });
 
   test('Finds nobody when every way fails', async () => {
@@ -384,5 +427,73 @@ describe('Order and failures', () => {
     });
 
     expect(await findBuyer(TASK, HINT)).toBeUndefined();
+  });
+});
+
+describe('Limit on questions about usernames', () => {
+  const NOW = Date.parse('2026-11-27T12:00:00Z');
+  const FLOOD = { status: 'flood_wait', detail: 'FLOOD_WAIT_600' };
+  const TASK = buildTask({ author_link: 'https://t.me/ivan_buyer' });
+  const OTHER_TASK = buildTask({ author_link: 'https://t.me/someone_else' });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+
+  function mockFloodOnce() {
+    const fetchGbPeerByUsername = vi.fn()
+      .mockRejectedValueOnce({ message: 'FLOOD_WAIT_600' })
+      .mockResolvedValue({ chat: USER_CHAT, user: USER });
+
+    mockApi({ fetchGbPeerByUsername, fetchGbMessageSender: () => BUYER });
+  }
+
+  test('Reports the wait without a time to hold the queue, and asks about no username until it is up', async () => {
+    mockFloodOnce();
+
+    expect(await findBuyer(TASK, {})).toEqual(FLOOD);
+
+    vi.setSystemTime(NOW + 599 * 1000);
+    expect(await findBuyer(OTHER_TASK, {})).toEqual(FLOOD);
+    expect(await findBuyer(buildTask({ message_link: 'https://t.me/gorbushka_chat/55' }), {})).toEqual(FLOOD);
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
+
+    vi.setSystemTime(NOW + 600 * 1000);
+    expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername', 'fetchGbPeerByUsername']);
+  });
+
+  test('Goes on with the ways that need no question about a username', async () => {
+    setState({ users: [USER], chats: [BOT_CHAT, USER_CHAT, GROUP], listedChatIds: [GROUP.id] });
+    mockFloodOnce();
+    await findBuyer(OTHER_TASK, {});
+
+    expect(await findBuyer(OTHER_TASK, HINT)).toEqual({ buyer: BUYER });
+    expect(await findBuyer({ ...OTHER_TASK, message_link: 'https://t.me/c/1993415687/55' }, {}))
+      .toEqual({ buyer: BUYER });
+    expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername', 'fetchGbMessageSender']);
+  });
+
+  test('Tells about the wait rather than about somebody else found on the way', async () => {
+    const stranger: ApiUser = { ...USER, id: '888', usernames: undefined };
+    setState({ users: [stranger], chats: [BOT_CHAT, { ...USER_CHAT, id: '888' }] });
+    mockFloodOnce();
+
+    const task = {
+      ...TASK, author_fingerprint: await computeAuthorFingerprint(TASK.author_link, USER.id),
+    };
+
+    expect(await findBuyer(task, { ...HINT, authorUserId: stranger.id })).toEqual(FLOOD);
+  });
+
+  test('Forgets the wait with the account it was learned for', async () => {
+    mockFloodOnce();
+    await findBuyer(TASK, {});
+
+    resetBuyerSearch();
+
+    expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
   });
 });

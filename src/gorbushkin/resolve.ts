@@ -15,6 +15,7 @@ import { logGb } from './log';
 import { getWaitSeconds } from './sendOutcome';
 import { buildSearchQuery, normalizeText } from './text';
 
+const SECOND_MS = 1000;
 const SEARCH_LIMIT = 20;
 const FINGERPRINT_MISMATCH = 'fingerprint_mismatch';
 
@@ -36,7 +37,7 @@ export type BuyerSearchFailure = {
   // Telegram asking to wait is not the same as "not found"
   status: 'flood_wait' | 'buyer_not_found';
   detail: string;
-  // How long Telegram asked to wait
+  // How long everything has to wait. Absent when Telegram limits only one way of the search.
   waitSeconds?: number;
 };
 
@@ -52,17 +53,32 @@ type MessageLink = {
 
 type Finder = (task: GbAutoreplyTask, hint: BuyerHint) => Promise<Buyer | undefined>;
 
-// From the cheapest way to the least certain one. The id from the message of the bot needs no question
-// about a username, and Telegram limits how many of those an account may ask.
+// Telegram has asked to wait with questions about usernames, and the search goes on without them
+class UsernameFloodError extends Error {}
+
+// Telegram lets an account ask about few usernames, so the ways that need no such question go first,
+// and the least certain one goes last
 const FINDERS: [string, Finder][] = [
   ['author id', findByAuthorId],
+  ['message of a known chat', findByKnownChatMessage],
   ['username', findByUsername],
-  ['message', findByMessage],
+  ['message of a public chat', findByPublicChatMessage],
   ['search', findBySearch],
 ];
 
+// Until when Telegram asked not to be asked about usernames, on the device clock, and how it put it
+let usernameFloodUntil = 0;
+let usernameFloodDetail = '';
+
+// What the search remembers belongs to the account it was learned for
+export function resetBuyerSearch() {
+  usernameFloodUntil = 0;
+  usernameFloodDetail = '';
+}
+
 export async function findBuyer(task: GbAutoreplyTask, hint: BuyerHint): Promise<BuyerSearch> {
   let hasMismatch = false;
+  let floodDetail: string | undefined;
 
   for (const [name, find] of FINDERS) {
     try {
@@ -78,6 +94,12 @@ export async function findBuyer(task: GbAutoreplyTask, hint: BuyerHint): Promise
       logGb('Buyer found by', name, 'is not the author');
       hasMismatch = true;
     } catch (err) {
+      if (err instanceof UsernameFloodError) {
+        // One method is limited, not the account: the other ways go on, and so does the queue
+        floodDetail = err.message;
+        continue;
+      }
+
       const detail = getErrorText(err);
       const waitSeconds = getWaitSeconds(detail);
       if (waitSeconds !== undefined) return { status: 'flood_wait', detail, waitSeconds };
@@ -85,6 +107,9 @@ export async function findBuyer(task: GbAutoreplyTask, hint: BuyerHint): Promise
       logGb('Buyer search failed by', name, detail);
     }
   }
+
+  // A way that could not be tried might have brought the buyer, which "not found" would hide
+  if (floodDetail) return { status: 'flood_wait', detail: floodDetail };
 
   return hasMismatch ? { status: 'buyer_not_found', detail: FINGERPRINT_MISMATCH } : undefined;
 }
@@ -122,21 +147,39 @@ async function findByUsername(task: GbAutoreplyTask) {
   const knownBuyer = knownUser && selectKnownBuyer(getGlobal(), knownUser.id);
   if (knownBuyer) return knownBuyer;
 
-  const result = await callApi('fetchGbPeerByUsername', link.username);
-  // A username can also belong to a group or a channel
+  // A username can also belong to a group or a channel. When the account knows that already,
+  // there is nobody to write to and nothing to ask.
+  const knownChat = selectChatByUsername(getGlobal(), link.username);
+  if (knownChat?.accessHash && !isUserId(knownChat.id)) return undefined;
+
+  const result = await resolveUsername(link.username);
   if (!result?.user || !isUserId(result.chat.id)) return undefined;
 
-  return saveBuyer({ user: result.user, chat: result.chat });
+  return { user: result.user, chat: result.chat };
 }
 
-async function findByMessage(task: GbAutoreplyTask) {
-  const link = parseMessageLink(task.message_link) || parseMessageLink(task.author_link);
-  if (!link) return undefined;
+// The author's own message in a chat the account can open without asking about a username
+async function findByKnownChatMessage(task: GbAutoreplyTask) {
+  const link = getMessageLink(task);
+  const chat = link && selectMessageChat(getGlobal(), link);
 
-  const chat = await findMessageChat(link);
-  if (!chat) return undefined;
+  return chat ? findMessageSender(chat, link.messageId) : undefined;
+}
 
-  const result = await callApi('fetchGbMessageSender', { chat, messageId: link.messageId });
+// The same message in a public chat that has to be found by its username first
+async function findByPublicChatMessage(task: GbAutoreplyTask) {
+  const link = getMessageLink(task);
+  // Whoever is known to hold the username has been tried as the chat of the message, or is a user
+  if (!link?.username || selectChatByUsername(getGlobal(), link.username)?.accessHash) return undefined;
+
+  const result = await resolveUsername(link.username);
+  if (!result || isUserId(result.chat.id)) return undefined;
+
+  return findMessageSender(result.chat, link.messageId);
+}
+
+async function findMessageSender(chat: ApiChat, messageId: number) {
+  const result = await callApi('fetchGbMessageSender', { chat, messageId });
 
   return result && saveBuyer(result);
 }
@@ -168,6 +211,38 @@ async function findBySearch(task: GbAutoreplyTask) {
   return undefined;
 }
 
+// The only place that asks Telegram whose a username is. What comes back is kept in the state at once,
+// so that no username is asked about twice, and a request to wait is remembered until its time is up.
+async function resolveUsername(username: string) {
+  if (Date.now() < usernameFloodUntil) throw new UsernameFloodError(usernameFloodDetail);
+
+  let result;
+  try {
+    result = await callApi('fetchGbPeerByUsername', username);
+  } catch (err) {
+    const detail = getErrorText(err);
+    const waitSeconds = getWaitSeconds(detail);
+    if (waitSeconds === undefined) throw err;
+
+    usernameFloodUntil = Date.now() + waitSeconds * SECOND_MS;
+    usernameFloodDetail = detail;
+    throw new UsernameFloodError(detail);
+  }
+
+  if (result?.user) {
+    saveBuyer({ user: result.user, chat: result.chat });
+  } else if (result) {
+    saveChat(result.chat);
+  }
+
+  return result;
+}
+
+// The link to the author's message: its own field, or the author link of an author without a username
+function getMessageLink(task: GbAutoreplyTask) {
+  return parseMessageLink(task.message_link) || parseMessageLink(task.author_link);
+}
+
 function parseMessageLink(url: string): MessageLink | undefined {
   const link = url ? tryParseDeepLink(url) : undefined;
   if (link?.type === 'privateMessageLink') return { messageId: link.messageId, chatId: link.channelId };
@@ -176,20 +251,17 @@ function parseMessageLink(url: string): MessageLink | undefined {
   return undefined;
 }
 
-async function findMessageChat({ chatId, username }: MessageLink) {
+// The chat of a message link, when the account can open it without asking about a username
+function selectMessageChat(global: GlobalState, { chatId, username }: MessageLink) {
   if (chatId) {
     // A chat without a username opens only for its members
-    return selectIsInChatList(getGlobal(), chatId) ? selectChat(getGlobal(), chatId) : undefined;
+    return selectIsInChatList(global, chatId) ? selectChat(global, chatId) : undefined;
   }
 
-  const knownChat = selectChatByUsername(getGlobal(), username!);
+  const chat = selectChatByUsername(global, username!);
+
   // A user can hold the username as well, and a link to a message never leads into a private chat
-  if (knownChat?.accessHash && !isUserId(knownChat.id)) return knownChat;
-
-  const result = await callApi('fetchGbPeerByUsername', username!);
-  if (!result || isUserId(result.chat.id)) return undefined;
-
-  return saveChat(result.chat);
+  return chat?.accessHash && !isUserId(chat.id) ? chat : undefined;
 }
 
 // The key of a user seen only inside a message is "min": enough to show them, not enough to write to them
@@ -225,8 +297,6 @@ function saveBuyer(buyer: Buyer) {
   return buyer;
 }
 
-// Kept at once, so that the next task finds the chat in the state. Telegram lets an account ask about
-// few usernames, and no chat is worth asking about twice.
 function saveChat(chat: ApiChat) {
   let global = getGlobal();
   global = updateChat(global, chat.id, chat);
