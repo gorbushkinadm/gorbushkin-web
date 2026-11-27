@@ -11,6 +11,7 @@ import { IS_MAC_OS, PLATFORM_ENV } from '../../util/browser/windowEnvironment';
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useHistoryBack from '../../hooks/useHistoryBack';
 
+import GorbushkinNotice from '../../gorbushkin/ui/GorbushkinNotice';
 import Transition from '../ui/Transition';
 import AuthCode from './AuthCode.async';
 import AuthPassword from './AuthPassword.async';
@@ -95,6 +96,7 @@ const Auth = ({
       data-tauri-drag-region={IS_TAURI && IS_MAC_OS ? true : undefined}
     >
       {getScreen()}
+      <GorbushkinNotice isOnAuthScreen />
     </Transition>
   );
 };

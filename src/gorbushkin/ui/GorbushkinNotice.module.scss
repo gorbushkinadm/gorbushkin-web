@@ -1,0 +1,32 @@
+.root {
+  margin: 0;
+
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.onAuthScreen {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+
+  padding: 0.5rem 1rem;
+
+  background: var(--color-background);
+}
+
+.link {
+  color: var(--color-links);
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+// The login forms scroll under the notice, so they keep room for their last control above it
+:global(.Auth .auth-form) {
+  padding-bottom: 3.5rem;
+}
