@@ -1,4 +1,4 @@
-import { getGlobal } from '../global';
+import { getActions, getGlobal } from '../global';
 
 import type {
   ApiChat, ApiMessage, ApiUpdateMessageSendFailed, ApiUpdateMessageSendSucceeded,
@@ -7,8 +7,10 @@ import type { SendMessageParams } from '../types';
 
 import { selectChatLastMessageId } from '../global/selectors';
 import { callApi } from '../api/gramjs';
+import { getErrorText } from './errors';
 
-const SEND_TIMEOUT_MS = 30000;
+// Longer than the minute the Telegram client itself waits out on a short flood limit before it repeats a request
+const SEND_TIMEOUT_MS = 90000;
 
 export type SendTextResult = {
   status: 'sent';
@@ -26,6 +28,11 @@ const pendingSends = new Map<string, (result: SendTextResult) => void>();
 // The regular `sendMessage` action is bypassed on purpose: it silently pays stars for paid messages.
 // `messagePriceInStars` is never set here, so Telegram rejects a message to a paid chat instead of charging for it.
 export async function sendText(chat: ApiChat, text: string): Promise<SendTextResult> {
+  // Without the key the request cannot be built, and the local message would stay "sending" forever
+  if (!chat.accessHash && chat.type !== 'chatTypeBasicGroup') {
+    return { status: 'failed', error: 'NO_ACCESS_HASH' };
+  }
+
   const params: SendMessageParams = {
     chat,
     text,
@@ -37,7 +44,16 @@ export async function sendText(chat: ApiChat, text: string): Promise<SendTextRes
 
   // `sendMessage` resolves with `undefined` on both success and failure, the outcome arrives as an update
   const result = waitForSendResult(chat.id, localMessage.id);
-  void callApi('sendMessage', { ...params, localMessage });
+  callApi('sendMessage', { ...params, localMessage }).catch((err: unknown) => {
+    // The request failed before it left, so Telegram sends no update. This one marks the local message as failed
+    // and reaches `handleSendUpdate` through the regular route.
+    getActions().apiUpdate({
+      '@type': 'updateMessageSendFailed',
+      chatId: chat.id,
+      localId: localMessage.id,
+      error: getErrorText(err),
+    });
+  });
 
   return result;
 }
