@@ -5,6 +5,7 @@ import type { GbClientConfig, GbClientSettings } from './types';
 import {
   parseApprovedChatIds,
   parseAuthResponse,
+  parseAutoreplyResults,
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
@@ -170,6 +171,26 @@ describe('Claim response parsing', () => {
     ['a string', 'ok'],
   ])('Rejects %s', (_, value) => {
     expect(parseClaimResponse(value)).toBeUndefined();
+  });
+});
+
+describe('Kept reports parsing', () => {
+  test('Accepts a list of reports', () => {
+    const reports = [
+      { notification_id: 1, status: 'sent' },
+      { notification_id: 2, status: 'failed', detail: 'CHAT_WRITE_FORBIDDEN' },
+    ];
+
+    expect(parseAutoreplyResults(JSON.parse(JSON.stringify(reports)))).toEqual(reports);
+    expect(parseAutoreplyResults([])).toEqual([]);
+  });
+
+  test.each([
+    ['a non-list', { notification_id: 1, status: 'sent' }],
+    ['an unknown status', [{ notification_id: 1, status: 'delivered' }]],
+    ['a report without the notification', [{ status: 'sent' }]],
+  ])('Rejects %s', (_, value) => {
+    expect(parseAutoreplyResults(value)).toBeUndefined();
   });
 });
 

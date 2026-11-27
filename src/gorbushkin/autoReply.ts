@@ -1,0 +1,300 @@
+import { getActions, getGlobal } from '../global';
+
+import type { ApiMessage } from '../api/types';
+import type { GbAutoreplyTask, GbClaimReason, GbClaimRequest } from './types';
+
+import { getCurrentTabId } from '../util/establishMultitabRole';
+import { pause } from '../util/schedulers';
+import { getServerTime } from '../util/serverTime';
+import { getIsUserBusy } from './activity';
+import { claimAutoreply } from './backend';
+import { parseBotMessage } from './botMessage';
+import { selectIsGbBot } from './bots';
+import { getErrorText } from './errors';
+import { logGb } from './log';
+import { flushPendingReports, reportResult } from './reports';
+import { type BuyerHint, findBuyer } from './resolve';
+import { classifySendError, type TaskOutcome } from './sendOutcome';
+import { addServerStateListener, getServerConfig, getServerSettings } from './serverState';
+import { addJournalEntry, getJwt } from './storage';
+import { sendText } from './telegram';
+import { splitText } from './text';
+
+const SECOND_MS = 1000;
+const QUEUE_LIMIT = 50;
+// The message of the bot can arrive before the server has stored the notification
+const NOT_FOUND_RETRY_DELAY_MS = 2000;
+// After an answer that will not change soon, messages of the bot are not worth a request each
+const CLAIM_COOLDOWN_MS = 60000;
+// A longer wait ends the queue instead of holding it
+const MAX_FLOOD_WAIT_SECONDS = 300;
+
+type QueueItem = {
+  task: GbAutoreplyTask;
+  hint: BuyerHint;
+};
+
+export type AutoReplyState = {
+  // Turned on both by the seller and by the server
+  isEnabled: boolean;
+  queueLength: number;
+  // Why the last claim brought nothing
+  lastEmptyReason?: GbClaimReason;
+  // Server time in milliseconds, while a pause after `PEER_FLOOD` lasts
+  pausedUntil?: number;
+};
+
+export type CheckResult = {
+  taskCount: number;
+  reason?: GbClaimReason;
+  error?: string;
+};
+
+const listeners = new Set<NoneToVoidFunction>();
+
+let isRunning = false;
+// Changes on every stop, so that whatever was waiting notices it
+let runId = 0;
+let queue: QueueItem[] = [];
+let isProcessing = false;
+let lastTaskAt: number | undefined;
+let cooldownUntil: number | undefined;
+let pausedUntil: number | undefined;
+let lastEmptyReason: GbClaimReason | undefined;
+
+// The server state is read every few minutes, which is also when the reports that did not get through go again
+addServerStateListener(() => {
+  if (isRunning) void flushPendingReports();
+  notifyListeners();
+});
+
+export function startAutoReply() {
+  isRunning = true;
+  void flushPendingReports();
+  notifyListeners();
+}
+
+// The task being sent runs to its end. The ones still waiting are given back as not sent.
+export function stopAutoReply() {
+  isRunning = false;
+  runId++;
+  skipQueue({ status: 'failed', detail: 'skipped: stopped' });
+  cooldownUntil = undefined;
+  notifyListeners();
+}
+
+export function getAutoReplyState(): AutoReplyState {
+  return {
+    isEnabled: getIsEnabled(),
+    queueLength: queue.length,
+    lastEmptyReason,
+    // A pause that has run out is over, even while no claim has confirmed it yet
+    pausedUntil: getIsPaused() ? pausedUntil : undefined,
+  };
+}
+
+export function addAutoReplyListener(listener: NoneToVoidFunction) {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+// Fed by the `apiUpdate` router with every new incoming message
+export function handleAutoReplyMessage(message: ApiMessage) {
+  // The cheapest checks go first: this runs for every message of every chat
+  if (!isRunning || message.isOutgoing || !selectIsGbBot(getGlobal(), message.chatId) || !getCanClaim()) return;
+
+  const { botMessageId, links, authorUserId } = parseBotMessage(message);
+  // Without links the server would hand out every waiting notification, which is the manual check
+  if (!links.length) return;
+
+  void claim({ bot_message_id: botMessageId, links }, { botChatId: message.chatId, botMessageId, authorUserId });
+}
+
+// A claim without links: every fresh notification of the seller that nobody has taken
+export async function checkNow(): Promise<CheckResult> {
+  if (!isRunning) return { taskCount: 0, error: 'NOT_RUNNING' };
+
+  return claim({}, {});
+}
+
+async function claim(request: GbClaimRequest, hint: BuyerHint, isRetry = false): Promise<CheckResult> {
+  const currentRunId = runId;
+
+  let response;
+  try {
+    response = await claimAutoreply(request);
+  } catch (err) {
+    logGb('Claim failed', err);
+    return { taskCount: 0, error: getErrorText(err) };
+  }
+
+  const { tasks, reason } = response;
+  if (reason !== 'paused') pausedUntil = undefined;
+
+  if (tasks.length) {
+    lastEmptyReason = undefined;
+    // The tasks are this device's from now on, so even a stopped service has to account for them
+    enqueue(tasks.map((task) => ({ task, hint })), currentRunId);
+    return { taskCount: tasks.length };
+  }
+
+  lastEmptyReason = reason;
+  if (reason === 'disabled' || reason === 'server_disabled' || reason === 'schedule') {
+    cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
+  } else if (reason === 'paused') {
+    const until = response.paused_until ? Date.parse(response.paused_until) : NaN;
+    pausedUntil = Number.isNaN(until) ? undefined : until;
+    if (!pausedUntil) cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
+  }
+  notifyListeners();
+
+  if (reason === 'not_found' && !isRetry) {
+    await pause(NOT_FOUND_RETRY_DELAY_MS);
+    if (currentRunId === runId) return claim(request, hint, true);
+  }
+
+  return { taskCount: 0, reason };
+}
+
+function enqueue(items: QueueItem[], claimRunId: number) {
+  const freeSlots = claimRunId === runId ? Math.max(QUEUE_LIMIT - queue.length, 0) : 0;
+  queue.push(...items.slice(0, freeSlots));
+  items.slice(freeSlots).forEach(({ task }) => {
+    finishTask(task, { status: 'failed', detail: claimRunId === runId ? 'skipped: queue_full' : 'skipped: stopped' });
+  });
+
+  notifyListeners();
+  void processQueue();
+}
+
+// Strictly one task at a time, with the pause the server asks for between two answers
+async function processQueue() {
+  if (isProcessing) return;
+
+  isProcessing = true;
+  const currentRunId = runId;
+  try {
+    while (queue.length && currentRunId === runId) {
+      const intervalMs = (getServerConfig()?.autoreply.min_interval_seconds || 0) * SECOND_MS;
+      const waitMs = lastTaskAt === undefined ? 0 : lastTaskAt + intervalMs - performance.now();
+      if (waitMs > 0) {
+        await pause(waitMs);
+        // A stop during the pause has emptied the queue already
+        continue;
+      }
+
+      const item = queue.shift()!;
+      notifyListeners();
+
+      const outcome = await runTask(item);
+      lastTaskAt = performance.now();
+      finishTask(item.task, outcome);
+      if (currentRunId !== runId) break;
+
+      if (outcome.status === 'spam_limited') {
+        // Telegram has limited the account: every further message would only make it worse
+        skipQueue({ status: 'failed', detail: 'skipped: spam_limited' });
+        break;
+      }
+
+      if (outcome.status === 'flood_wait') {
+        const waitSeconds = outcome.waitSeconds || 0;
+        if (waitSeconds > MAX_FLOOD_WAIT_SECONDS) {
+          skipQueue({ status: 'flood_wait', detail: outcome.detail });
+          break;
+        }
+
+        await pause(waitSeconds * SECOND_MS);
+      }
+    }
+  } finally {
+    isProcessing = false;
+    notifyListeners();
+    // Tasks taken after a restart were waiting for the task of the previous run to end
+    if (queue.length) void processQueue();
+  }
+}
+
+async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerId?: string }> {
+  try {
+    const search = await findBuyer(task, hint);
+    if (!search) return { status: 'buyer_not_found' };
+    if ('waitSeconds' in search) {
+      return { status: 'flood_wait', detail: search.detail, waitSeconds: search.waitSeconds };
+    }
+
+    const { user, chat } = search.buyer;
+    const peerId = user.id;
+    if (peerId === getGlobal().currentUserId) return { status: 'buyer_not_found', detail: 'self', peerId };
+    // The message would be sent for stars, and this client never pays
+    if (user.paidMessagesStars) return { status: 'buyer_refused', detail: 'paid_messages', peerId };
+
+    const parts = splitText(task.text);
+    if (!parts.length) return { status: 'failed', detail: 'empty_text', peerId };
+
+    // The seller sees where the answer goes, unless they are busy in the window themselves
+    if (!getIsUserBusy()) {
+      getActions().openChat({ id: chat.id, tabId: getCurrentTabId() });
+    }
+
+    for (let i = 0; i < parts.length; i++) {
+      const result = await sendText(chat, parts[i]);
+      if (result.status === 'sent') continue;
+
+      const outcome: TaskOutcome = result.status === 'unknown'
+        ? { status: 'unknown' }
+        : classifySendError(result.error);
+      const partLabel = parts.length > 1 ? `part ${i + 1}/${parts.length}` : undefined;
+      const detail = [partLabel, outcome.detail].filter(Boolean).join(': ') || undefined;
+
+      return { ...outcome, detail, peerId };
+    }
+
+    return { status: 'sent', peerId };
+  } catch (err) {
+    return { status: 'failed', detail: getErrorText(err) };
+  }
+}
+
+function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutcome & { peerId?: string }) {
+  logGb('Task finished', task.notification_id, status, detail);
+
+  void reportResult({ notification_id: task.notification_id, status, detail });
+  void addJournalEntry({
+    date: Date.now(),
+    type: 'autoreply',
+    status,
+    notificationId: task.notification_id,
+    peerId,
+    detail,
+  });
+}
+
+function skipQueue(outcome: TaskOutcome) {
+  const skippedItems = queue;
+  queue = [];
+  skippedItems.forEach(({ task }) => finishTask(task, outcome));
+}
+
+function getIsEnabled() {
+  return Boolean(getServerConfig()?.autoreply.enabled && getServerSettings()?.autoreply_enabled);
+}
+
+function getCanClaim() {
+  const { currentUserId } = getGlobal();
+  if (!getIsEnabled() || !currentUserId || !getJwt(currentUserId)) return false;
+  if (cooldownUntil !== undefined && performance.now() < cooldownUntil) return false;
+
+  return !getIsPaused();
+}
+
+function getIsPaused() {
+  return pausedUntil !== undefined && getServerTime() * SECOND_MS < pausedUntil;
+}
+
+function notifyListeners() {
+  listeners.forEach((listener) => listener());
+}

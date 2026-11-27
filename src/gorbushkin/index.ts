@@ -3,9 +3,12 @@ import { addActionHandler } from '../global';
 import type { ApiMessage } from '../api/types';
 import type { ActionReturnType } from '../global/types';
 
+import { initActivityTracking } from './activity';
+import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
-import { getIsServiceActive, initLifecycle } from './lifecycle';
+import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
+import { startServerState, stopServerState } from './serverState';
 import { handleSendUpdate } from './telegram';
 
 // Telegram updates reach only the master tab, and every `apiUpdate` handler runs for every update,
@@ -28,9 +31,22 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 });
 
 setRebindHandler(async () => (await bindToBot()).isBound);
+initActivityTracking();
+addServiceListener(handleServiceChange);
 initLifecycle();
+
+function handleServiceChange() {
+  if (getIsServiceActive()) {
+    startServerState();
+    startAutoReply();
+  } else {
+    stopAutoReply();
+    stopServerState();
+  }
+}
 
 // The single entry point for server messages while the service runs
 function handleNewMessage(message: ApiMessage) {
   handleBindingMessage(message);
+  handleAutoReplyMessage(message);
 }

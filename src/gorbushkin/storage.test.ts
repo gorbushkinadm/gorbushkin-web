@@ -5,7 +5,7 @@ import {
 import type { GbClientSettings } from './types';
 
 import {
-  clearJwt, getCachedSettings, getDeviceId, getJwt, setCachedSettings, setJwt,
+  clearJwt, getCachedSettings, getDeviceId, getJwt, getPendingReports, setCachedSettings, setJwt, setPendingReports,
 } from './storage';
 
 const USER_ID = '7000000001';
@@ -96,6 +96,31 @@ describe('Device id', () => {
     getJwt(OTHER_USER_ID);
 
     expect(getDeviceId()).toBe(deviceId);
+  });
+});
+
+describe('Reports waiting for the server', () => {
+  const REPORTS = [{ notification_id: 1, status: 'sent' as const }];
+
+  test('Are kept for their account', () => {
+    setPendingReports(USER_ID, REPORTS);
+
+    expect(getPendingReports(USER_ID)).toEqual(REPORTS);
+  });
+
+  test('Are dropped for another account', () => {
+    setPendingReports(USER_ID, REPORTS);
+
+    expect(getPendingReports(OTHER_USER_ID)).toEqual([]);
+    expect(getPendingReports(USER_ID)).toEqual([]);
+  });
+
+  test('Leave nothing behind when all are sent', () => {
+    setPendingReports(USER_ID, REPORTS);
+    setPendingReports(USER_ID, []);
+
+    expect(localStorage.getItem('gb:reports')).toBeNull();
+    expect(getPendingReports(USER_ID)).toEqual([]);
   });
 });
 

@@ -1,6 +1,8 @@
 import {
   GB_WEEKDAYS,
   type GbAuthResponse,
+  type GbAutoreplyResult,
+  type GbAutoreplyStatus,
   type GbAutoreplyTask,
   type GbClaimReason,
   type GbClaimResponse,
@@ -13,6 +15,9 @@ import {
 } from './types';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const AUTOREPLY_STATUSES = new Set<string>([
+  'sent', 'buyer_not_found', 'buyer_refused', 'flood_wait', 'spam_limited', 'unknown', 'failed',
+] satisfies GbAutoreplyStatus[]);
 const CLAIM_REASONS = new Set<string>([
   'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found',
 ] satisfies GbClaimReason[]);
@@ -96,6 +101,29 @@ export function parseClaimResponse(value: unknown): GbClaimResponse | undefined 
     reason: typeof reason === 'string' && CLAIM_REASONS.has(reason) ? reason as GbClaimReason : '',
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
   };
+}
+
+// Reports kept in the browser until the server confirms them
+export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  const results: GbAutoreplyResult[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return undefined;
+
+    const { notification_id: notificationId, status, detail } = item;
+    if (!isNonNegativeNumber(notificationId) || typeof status !== 'string' || !AUTOREPLY_STATUSES.has(status)) {
+      return undefined;
+    }
+
+    results.push({
+      notification_id: notificationId,
+      status: status as GbAutoreplyStatus,
+      detail: typeof detail === 'string' ? detail : undefined,
+    });
+  }
+
+  return results;
 }
 
 export function parseApprovedChatIds(value: unknown): number[] | undefined {

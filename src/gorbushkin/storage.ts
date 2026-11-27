@@ -1,14 +1,15 @@
 import { createStore, set, type UseStore } from 'idb-keyval';
 
-import type { GbClientSettings } from './types';
+import type { GbAutoreplyResult, GbClientSettings } from './types';
 
 import { logGb } from './log';
-import { parseClientSettings } from './parsers';
+import { parseAutoreplyResults, parseClientSettings } from './parsers';
 
 const KEY_PREFIX = 'gb:';
 const JWT_KEY = `${KEY_PREFIX}jwt`;
 const DEVICE_ID_KEY = `${KEY_PREFIX}device_id`;
 const SETTINGS_KEY = `${KEY_PREFIX}settings`;
+const REPORTS_KEY = `${KEY_PREFIX}reports`;
 const JOURNAL_DB_NAME = 'gb-data';
 const JOURNAL_STORE_NAME = 'store';
 const JOURNAL_DATE_LENGTH = 15;
@@ -24,10 +25,18 @@ type StoredSettings = {
   settings: GbClientSettings;
 };
 
+type StoredReports = {
+  userId: string;
+  reports: GbAutoreplyResult[];
+};
+
 export type GbJournalEntry = {
   // Device clock in milliseconds, shown to the user only
   date: number;
   type: string;
+  status?: string;
+  notificationId?: number;
+  peerId?: string;
   detail?: string;
 };
 
@@ -78,6 +87,28 @@ export function getCachedSettings(currentUserId: string) {
 
 export function setCachedSettings(userId: string, settings: GbClientSettings) {
   writeJson(SETTINGS_KEY, { userId, settings } satisfies StoredSettings);
+}
+
+// Reports the server has not confirmed yet. They outlive a reload: the server answers a repeated one the same.
+export function getPendingReports(currentUserId: string) {
+  const stored = readJson<Partial<StoredReports>>(REPORTS_KEY);
+  if (!stored) return [];
+
+  const reports = stored.userId === currentUserId ? parseAutoreplyResults(stored.reports) : undefined;
+  if (!reports) {
+    localStorage.removeItem(REPORTS_KEY);
+  }
+
+  return reports || [];
+}
+
+export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) {
+  if (!reports.length) {
+    localStorage.removeItem(REPORTS_KEY);
+    return;
+  }
+
+  writeJson(REPORTS_KEY, { userId, reports } satisfies StoredReports);
 }
 
 export async function addJournalEntry(entry: GbJournalEntry) {

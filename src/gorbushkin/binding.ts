@@ -10,6 +10,7 @@ import { findAuthToken } from './authLink';
 import { exchangeAuthToken, GbApiError } from './backend';
 import { getIsServiceActive } from './lifecycle';
 import { logGb } from './log';
+import { refreshServerState } from './serverState';
 import { addJournalEntry, setJwt } from './storage';
 import { sendText } from './telegram';
 
@@ -64,6 +65,8 @@ async function runBinding(): Promise<BindingResult> {
   }));
 
   logGb('Binding finished', result);
+  // The auto-reply and the forwarding wait for what the server allows this account
+  if (result.isBound) void refreshServerState();
   void addJournalEntry({
     date: Date.now(),
     type: result.isBound ? 'bound' : 'bindingFailed',
