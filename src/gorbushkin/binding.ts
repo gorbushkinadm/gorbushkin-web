@@ -49,6 +49,17 @@ export function bindToBot() {
   return bindingPromise;
 }
 
+// The same exchange and the same account check as for a link of the bot, for a token that came another way
+export async function bindWithToken(token: string): Promise<BindingResult> {
+  const { currentUserId } = getGlobal();
+  if (!IS_GB_CONFIGURED || !currentUserId) return { isBound: false, error: 'notReady' };
+
+  const result = await exchangeToken(token, currentUserId);
+  if (result.isBound) void refreshServerState();
+
+  return result;
+}
+
 // Fed by the `apiUpdate` router with every new incoming message
 export function handleBindingMessage(message: ApiMessage) {
   if (!collector || message.chatId !== collector.chatId || message.isOutgoing) return;

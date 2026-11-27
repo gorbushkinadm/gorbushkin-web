@@ -7,6 +7,7 @@ import { initActivityTracking } from './activity';
 import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
+import { exchangeDevAuthToken } from './devAuth';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
 import { handleSendUpdate } from './telegram';
@@ -39,6 +40,7 @@ function handleServiceChange() {
   if (getIsServiceActive()) {
     startServerState();
     startAutoReply();
+    void exchangeDevAuthToken();
   } else {
     stopAutoReply();
     stopServerState();
