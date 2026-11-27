@@ -37,6 +37,7 @@ import { useFolderManagerForUnreadCounters } from '../../../hooks/useFolderManag
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
+import GorbushkinMenuItem from '../../../gorbushkin/ui/GorbushkinMenuItem';
 import AttachBotItem from '../../middle/composer/AttachBotItem';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import MenuItem from '../../ui/MenuItem';
@@ -236,6 +237,7 @@ const LeftSideMenuItems = ({
           onMenuClosed={onBotMenuClosed}
         />
       ))}
+      <GorbushkinMenuItem />
       <MenuItem
         icon="settings"
         onClick={onSelectSettings}
