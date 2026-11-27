@@ -188,6 +188,21 @@ describe('By the link to the message', () => {
     expect(mocks.callApi).toHaveBeenLastCalledWith('fetchGbMessageSender', { chat: PUBLIC_GROUP, messageId: 55 });
   });
 
+  test('Asks about the username of a public chat once and keeps the chat for the next tasks', async () => {
+    mockApi({
+      fetchGbPeerByUsername: () => ({ chat: PUBLIC_GROUP, user: undefined }),
+      fetchGbMessageSender: () => BUYER,
+    });
+
+    await findBuyer(buildTask({ message_link: 'https://t.me/gorbushka_chat/55' }), {});
+    expect(mocks.state.chats.byId[PUBLIC_GROUP.id]).toEqual(PUBLIC_GROUP);
+
+    await findBuyer(buildTask({ message_link: 'https://t.me/Gorbushka_Chat/56' }), {});
+
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername', 'fetchGbMessageSender', 'fetchGbMessageSender']);
+    expect(mocks.callApi).toHaveBeenLastCalledWith('fetchGbMessageSender', { chat: PUBLIC_GROUP, messageId: 56 });
+  });
+
   test('Does not look for the message in the private chat of a user with that username', async () => {
     setState({ chats: [{ ...USER_CHAT, usernames: USER.usernames }] });
     mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });

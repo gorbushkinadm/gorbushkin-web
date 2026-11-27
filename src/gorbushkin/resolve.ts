@@ -165,8 +165,9 @@ async function findMessageChat({ chatId, username }: MessageLink) {
   if (knownChat?.accessHash && !isUserId(knownChat.id)) return knownChat;
 
   const result = await callApi('fetchGbPeerByUsername', username!);
+  if (!result || isUserId(result.chat.id)) return undefined;
 
-  return result && !isUserId(result.chat.id) ? result.chat : undefined;
+  return saveChat(result.chat);
 }
 
 // The key of a user seen only inside a message is "min": enough to show them, not enough to write to them
@@ -200,4 +201,14 @@ function saveBuyer(buyer: Buyer) {
   setGlobal(global);
 
   return buyer;
+}
+
+// Kept at once, so that the next task finds the chat in the state. Telegram lets an account ask about
+// few usernames, and no chat is worth asking about twice.
+function saveChat(chat: ApiChat) {
+  let global = getGlobal();
+  global = updateChat(global, chat.id, chat);
+  setGlobal(global);
+
+  return chat;
 }
