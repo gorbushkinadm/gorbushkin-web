@@ -273,6 +273,69 @@ describe('By the text', () => {
   });
 });
 
+describe('Author fingerprint', () => {
+  const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
+  const STRANGER: ApiUser = { ...USER, id: '888', usernames: [{ username: 'stranger', isActive: true }] };
+  const STRANGER_CHAT: ApiChat = { ...USER_CHAT, id: '888', title: 'Чужой' };
+  const STRANGER_HINT = { ...HINT, authorUserId: STRANGER.id };
+
+  async function buildSignedTask(overrides: Partial<GbAutoreplyTask> = {}) {
+    return buildTask({
+      message_link: MESSAGE_LINK,
+      author_fingerprint: await computeAuthorFingerprint(MESSAGE_LINK, USER.id),
+      ...overrides,
+    });
+  }
+
+  test('Takes a buyer whose fingerprint is the author\'s', async () => {
+    setState({ users: [USER], chats: [BOT_CHAT, USER_CHAT] });
+
+    expect(await findBuyer(await buildSignedTask(), HINT)).toEqual({ buyer: BUYER });
+  });
+
+  test('Counts the fingerprint by the author link when the task has no message link', async () => {
+    const authorLink = 'https://t.me/ivan_buyer';
+    setState({ users: [USER, STRANGER], chats: [BOT_CHAT, USER_CHAT, STRANGER_CHAT] });
+
+    const task = buildTask({
+      author_link: authorLink,
+      author_fingerprint: await computeAuthorFingerprint(authorLink, USER.id),
+    });
+
+    expect(await findBuyer(task, {})).toEqual({ buyer: BUYER });
+    expect(await findBuyer(task, STRANGER_HINT)).toEqual({ buyer: BUYER });
+  });
+
+  test('Gives up a way that brings somebody else and goes on to the next one', async () => {
+    setState({ users: [STRANGER], chats: [BOT_CHAT, STRANGER_CHAT, GROUP], listedChatIds: [GROUP.id] });
+    mockApi({ fetchGbMessageSender: () => BUYER });
+
+    expect(await findBuyer(await buildSignedTask(), STRANGER_HINT)).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbMessageSender']);
+  });
+
+  test('Writes to nobody when every way brings somebody else', async () => {
+    setState({ users: [STRANGER], chats: [BOT_CHAT, STRANGER_CHAT, GROUP], listedChatIds: [GROUP.id] });
+    mockApi({
+      fetchGbMessageSender: () => ({ user: STRANGER, chat: STRANGER_CHAT }),
+      searchGbMessages: () => ({ messages: [], users: [], chats: [] }),
+    });
+
+    const task = await buildSignedTask({ author_link: 'https://t.me/stranger' });
+
+    expect(await findBuyer(task, STRANGER_HINT)).toEqual({ status: 'buyer_not_found', detail: 'fingerprint_mismatch' });
+    expect(getCalls()).toEqual(['fetchGbMessageSender', 'searchGbMessages']);
+  });
+
+  test('Compares nothing when the task comes without a fingerprint', async () => {
+    setState({ users: [STRANGER], chats: [BOT_CHAT, STRANGER_CHAT] });
+
+    expect(await findBuyer(buildTask({ message_link: MESSAGE_LINK }), STRANGER_HINT)).toEqual({
+      buyer: { user: STRANGER, chat: STRANGER_CHAT },
+    });
+  });
+});
+
 describe('Order and failures', () => {
   const TASK = buildTask({
     author_link: 'https://t.me/ivan_buyer',
@@ -310,7 +373,7 @@ describe('Order and failures', () => {
       fetchGbPeerByUsername: () => Promise.reject({ message: 'FLOOD_WAIT_73' }),
     });
 
-    expect(await findBuyer(TASK, HINT)).toEqual({ waitSeconds: 73, detail: 'FLOOD_WAIT_73' });
+    expect(await findBuyer(TASK, HINT)).toEqual({ status: 'flood_wait', detail: 'FLOOD_WAIT_73', waitSeconds: 73 });
     expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbPeerByUsername']);
   });
 

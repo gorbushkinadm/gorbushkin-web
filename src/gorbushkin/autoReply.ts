@@ -239,9 +239,7 @@ async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerI
   try {
     const search = await findBuyer(task, hint);
     if (!search) return { status: 'buyer_not_found' };
-    if ('waitSeconds' in search) {
-      return { status: 'flood_wait', detail: search.detail, waitSeconds: search.waitSeconds };
-    }
+    if (!('buyer' in search)) return search;
 
     const { user, chat } = search.buyer;
     const peerId = user.id;

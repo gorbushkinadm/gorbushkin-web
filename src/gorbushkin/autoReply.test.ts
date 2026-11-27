@@ -345,7 +345,7 @@ describe('Queue', () => {
 
   test('Gives the rest back when the flood limit is longer than five minutes', async () => {
     const { checkNow } = await start();
-    mocks.findBuyer.mockResolvedValueOnce({ waitSeconds: 600, detail: 'FLOOD_WAIT_600' });
+    mocks.findBuyer.mockResolvedValueOnce({ status: 'flood_wait', detail: 'FLOOD_WAIT_600', waitSeconds: 600 });
     claimWith(buildTask(1), buildTask(2));
 
     await checkNow();
@@ -501,9 +501,16 @@ describe('Connection with Telegram', () => {
 describe('Outcome of a task', () => {
   test.each([
     ['a buyer that is not found', undefined, { status: 'buyer_not_found', detail: undefined }],
-    ['a request to wait while looking for the buyer', { waitSeconds: 30, detail: 'FLOOD_WAIT_30' }, {
-      status: 'flood_wait', detail: 'FLOOD_WAIT_30',
-    }],
+    [
+      'a request to wait while looking for the buyer',
+      { status: 'flood_wait', detail: 'FLOOD_WAIT_30', waitSeconds: 30 },
+      { status: 'flood_wait', detail: 'FLOOD_WAIT_30' },
+    ],
+    [
+      'somebody who is not the author by the fingerprint',
+      { status: 'buyer_not_found', detail: 'fingerprint_mismatch' },
+      { status: 'buyer_not_found', detail: 'fingerprint_mismatch' },
+    ],
     ['a buyer who takes paid messages only', { buyer: { ...BUYER, user: { ...BUYER.user, paidMessagesStars: 250 } } }, {
       status: 'buyer_refused', detail: 'paid_messages',
     }],

@@ -16,6 +16,7 @@ import { getWaitSeconds } from './sendOutcome';
 import { buildSearchQuery, normalizeText } from './text';
 
 const SEARCH_LIMIT = 20;
+const FINGERPRINT_MISMATCH = 'fingerprint_mismatch';
 
 export type Buyer = {
   user: ApiUser;
@@ -30,13 +31,18 @@ export type BuyerHint = {
   authorUserId?: string;
 };
 
+// Why nobody is found, when there is more to tell than that
+export type BuyerSearchFailure = {
+  // Telegram asking to wait is not the same as "not found"
+  status: 'flood_wait' | 'buyer_not_found';
+  detail: string;
+  // How long Telegram asked to wait
+  waitSeconds?: number;
+};
+
 export type BuyerSearch = {
   buyer: Buyer;
-} | {
-  // Telegram asked to wait, which is not the same as "not found"
-  waitSeconds: number;
-  detail: string;
-} | undefined;
+} | BuyerSearchFailure | undefined;
 
 type MessageLink = {
   messageId: number;
@@ -56,23 +62,38 @@ const FINDERS: [string, Finder][] = [
 ];
 
 export async function findBuyer(task: GbAutoreplyTask, hint: BuyerHint): Promise<BuyerSearch> {
+  let hasMismatch = false;
+
   for (const [name, find] of FINDERS) {
     try {
       const buyer = await find(task, hint);
-      if (buyer) {
+      if (!buyer) continue;
+
+      if (await getIsAuthor(task, buyer.user)) {
         logGb('Buyer found by', name);
         return { buyer };
       }
+
+      // Writing to somebody else is the worst this client can do, so a way that brings another person has failed
+      logGb('Buyer found by', name, 'is not the author');
+      hasMismatch = true;
     } catch (err) {
       const detail = getErrorText(err);
       const waitSeconds = getWaitSeconds(detail);
-      if (waitSeconds !== undefined) return { waitSeconds, detail };
+      if (waitSeconds !== undefined) return { status: 'flood_wait', detail, waitSeconds };
 
       logGb('Buyer search failed by', name, detail);
     }
   }
 
-  return undefined;
+  return hasMismatch ? { status: 'buyer_not_found', detail: FINGERPRINT_MISMATCH } : undefined;
+}
+
+// The server names the author by a fingerprint of their id. A task without one leaves nothing to compare with.
+async function getIsAuthor(task: GbAutoreplyTask, user: ApiUser) {
+  if (!task.author_fingerprint) return true;
+
+  return await computeAuthorFingerprint(getFingerprintKey(task), user.id) === task.author_fingerprint;
 }
 
 async function findByAuthorId(task: GbAutoreplyTask, { botChatId, botMessageId, authorUserId }: BuyerHint) {
@@ -120,7 +141,8 @@ async function findByMessage(task: GbAutoreplyTask) {
   return result && saveBuyer(result);
 }
 
-// A text alone may be anybody's repost, so the sender of a found message has to match the fingerprint
+// A text alone may be anybody's repost, so only a message of the author counts, and without a fingerprint
+// there is no telling whose a found message is
 async function findBySearch(task: GbAutoreplyTask) {
   const query = buildSearchQuery(task.source_text);
   if (!task.author_fingerprint || !query) return undefined;
