@@ -1,0 +1,4 @@
+interface ImportMetaEnv {
+  readonly VITE_GB_API_URL?: string;
+  readonly VITE_GB_BOT_USERNAMES?: string;
+}

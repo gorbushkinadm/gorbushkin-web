@@ -1,0 +1,180 @@
+import {
+  GB_WEEKDAYS,
+  type GbAuthResponse,
+  type GbAutoreplyTask,
+  type GbClaimReason,
+  type GbClaimResponse,
+  type GbClientConfig,
+  type GbClientSettings,
+  type GbDaySchedule,
+  type GbIngestResponse,
+  type GbSchedule,
+  type GbTimeRange,
+} from './types';
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const CLAIM_REASONS = new Set<string>([
+  'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found',
+] satisfies GbClaimReason[]);
+
+// Server answers and cached copies are checked before use: the server is developed separately,
+// and a cache can outlive a format change
+
+export function parseAuthResponse(value: unknown): GbAuthResponse | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { token, telegram_user_id: telegramUserId } = value;
+  if (typeof token !== 'string' || !token || !isNonNegativeNumber(telegramUserId)) return undefined;
+
+  return { token, telegram_user_id: telegramUserId };
+}
+
+export function parseClientConfig(value: unknown): GbClientConfig | undefined {
+  if (!isRecord(value) || !isRecord(value.autoreply) || !isRecord(value.ingest)) return undefined;
+
+  const {
+    enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds,
+  } = value.autoreply;
+  const {
+    allowed: isIngestAllowed, interval_seconds: intervalSeconds, max_batch: maxBatch, resync_seconds: resyncSeconds,
+  } = value.ingest;
+  if (
+    typeof isAutoreplyEnabled !== 'boolean' || typeof isIngestAllowed !== 'boolean'
+    || !isNonNegativeNumber(minIntervalSeconds) || !isNonNegativeNumber(maxAgeSeconds)
+    || !isNonNegativeNumber(intervalSeconds) || !isNonNegativeNumber(maxBatch) || !isNonNegativeNumber(resyncSeconds)
+  ) {
+    return undefined;
+  }
+
+  return {
+    autoreply: {
+      enabled: isAutoreplyEnabled,
+      min_interval_seconds: minIntervalSeconds,
+      max_age_seconds: maxAgeSeconds,
+    },
+    ingest: {
+      allowed: isIngestAllowed,
+      interval_seconds: intervalSeconds,
+      max_batch: maxBatch,
+      resync_seconds: resyncSeconds,
+    },
+  };
+}
+
+export function parseClientSettings(value: unknown): GbClientSettings | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const {
+    autoreply_enabled: isAutoreplyEnabled, ingest_enabled: isIngestEnabled, timezone,
+  } = value;
+  const schedule = parseSchedule(value.schedule);
+  if (
+    typeof isAutoreplyEnabled !== 'boolean' || typeof isIngestEnabled !== 'boolean'
+    || typeof timezone !== 'string' || !timezone || !schedule
+  ) {
+    return undefined;
+  }
+
+  return {
+    autoreply_enabled: isAutoreplyEnabled,
+    ingest_enabled: isIngestEnabled,
+    timezone,
+    schedule,
+  };
+}
+
+export function parseClaimResponse(value: unknown): GbClaimResponse | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { tasks, reason, paused_until: pausedUntil } = value;
+  if (tasks !== undefined && !Array.isArray(tasks)) return undefined;
+
+  return {
+    // The server has already assigned every returned task to this device, so the valid ones are kept
+    // even when a broken one comes with them
+    tasks: (tasks || []).map(parseAutoreplyTask).filter((task) => task !== undefined),
+    reason: typeof reason === 'string' && CLAIM_REASONS.has(reason) ? reason as GbClaimReason : '',
+    paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+  };
+}
+
+export function parseApprovedChatIds(value: unknown): number[] | undefined {
+  if (!isRecord(value) || !Array.isArray(value.chat_ids)) return undefined;
+
+  const chatIds = value.chat_ids;
+  return chatIds.every(isNonNegativeNumber) ? chatIds : undefined;
+}
+
+export function parseIngestResponse(value: unknown): GbIngestResponse | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { accepted, duplicates, filtered } = value;
+  if (!isNonNegativeNumber(accepted) || !isNonNegativeNumber(duplicates) || !isNonNegativeNumber(filtered)) {
+    return undefined;
+  }
+
+  return { accepted, duplicates, filtered };
+}
+
+function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const {
+    notification_id: notificationId, author_link: authorLink, message_link: messageLink, text,
+    author_fingerprint: authorFingerprint,
+  } = value;
+  if (!isNonNegativeNumber(notificationId) || typeof text !== 'string' || !text) return undefined;
+
+  return {
+    notification_id: notificationId,
+    author_link: typeof authorLink === 'string' ? authorLink : '',
+    message_link: typeof messageLink === 'string' ? messageLink : '',
+    text,
+    author_fingerprint: typeof authorFingerprint === 'string' ? authorFingerprint : '',
+  };
+}
+
+function parseSchedule(value: unknown): GbSchedule | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { mode, days: rawDays } = value;
+  const week = parseTimeRange(value.week);
+  if ((mode !== 'week' && mode !== 'days') || !week || !isRecord(rawDays)) return undefined;
+
+  const [mon, tue, wed, thu, fri, sat, sun] = GB_WEEKDAYS.map((weekday) => parseDaySchedule(rawDays[weekday]));
+  if (!mon || !tue || !wed || !thu || !fri || !sat || !sun) return undefined;
+
+  return {
+    mode,
+    week,
+    days: {
+      mon, tue, wed, thu, fri, sat, sun,
+    },
+  };
+}
+
+function parseDaySchedule(value: unknown): GbDaySchedule | undefined {
+  const range = parseTimeRange(value);
+  if (!range || !isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+
+  return { enabled: value.enabled, from: range.from, to: range.to };
+}
+
+function parseTimeRange(value: unknown): GbTimeRange | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { from, to } = value;
+  if (typeof from !== 'string' || typeof to !== 'string' || !TIME_RE.test(from) || !TIME_RE.test(to)) {
+    return undefined;
+  }
+
+  return { from, to };
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && Boolean(value) && !Array.isArray(value);
+}

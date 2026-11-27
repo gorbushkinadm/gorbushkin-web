@@ -1,0 +1,192 @@
+import { getGlobal } from '../global';
+
+import type {
+  GbAutoreplyResult,
+  GbClaimRequest,
+  GbClientSettings,
+  GbIngestMessage,
+} from './types';
+
+import { GB_API_URL } from './config';
+import {
+  parseApprovedChatIds,
+  parseAuthResponse,
+  parseClaimResponse,
+  parseClientConfig,
+  parseClientSettings,
+  parseIngestResponse,
+} from './parsers';
+import { clearJwt, getDeviceId, getJwt } from './storage';
+
+const REQUEST_TIMEOUT_MS = 15000;
+// An automatic rebind sends `/login` to the bot. The cooldown keeps a server that rejects fresh tokens
+// from triggering it on every request.
+const REBIND_COOLDOWN_MS = 10 * 60 * 1000;
+const STATUS_NO_ANSWER = 0;
+const STATUS_UNAUTHORIZED = 401;
+
+type RequestOptions = {
+  method?: 'GET' | 'POST' | 'PUT';
+  body?: unknown;
+  // The token exchange is the only endpoint that works without a JWT
+  isPublic?: true;
+};
+
+export class GbApiError extends Error {
+  // HTTP status, or 0 when there is no usable answer: the server is unreachable or the body breaks the contract
+  status: number;
+
+  // Sent with 429, can be fractional
+  retryAfterSeconds?: number;
+
+  constructor(status: number, message: string, retryAfterSeconds?: number) {
+    super(message);
+    this.name = 'GbApiError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+let rebindHandler: (() => Promise<boolean>) | undefined;
+let rebindPromise: Promise<boolean> | undefined;
+let lastRebindAt: number | undefined;
+
+// The binding flow calls this module itself, so it is plugged in from the outside
+export function setRebindHandler(handler: () => Promise<boolean>) {
+  rebindHandler = handler;
+}
+
+export async function exchangeAuthToken(token: string) {
+  const payload = await request(`/api/auth/${encodeURIComponent(token)}`, { isPublic: true });
+  return ensureParsed(parseAuthResponse(payload));
+}
+
+export async function fetchClientConfig() {
+  return ensureParsed(parseClientConfig(await request('/api/client/config')));
+}
+
+export async function fetchClientSettings() {
+  return ensureParsed(parseClientSettings(await request('/api/client/settings')));
+}
+
+export async function saveClientSettings(settings: GbClientSettings) {
+  const payload = await request('/api/client/settings', { method: 'PUT', body: settings });
+  return ensureParsed(parseClientSettings(payload));
+}
+
+export async function claimAutoreply(claim: GbClaimRequest) {
+  const payload = await request('/api/client/autoreply/claim', {
+    method: 'POST',
+    body: { device_id: getDeviceId(), bot_message_id: claim.bot_message_id, links: claim.links },
+  });
+  return ensureParsed(parseClaimResponse(payload));
+}
+
+// The server answers a repeated report the same way, so it is safe to send again after a lost response
+export async function reportAutoreplyResult(result: GbAutoreplyResult) {
+  await request('/api/client/autoreply/result', { method: 'POST', body: result });
+}
+
+export async function fetchApprovedIngestChats(chatIds: number[]) {
+  const payload = await request('/api/client/ingest/chats', { method: 'POST', body: { chat_ids: chatIds } });
+  return ensureParsed(parseApprovedChatIds(payload));
+}
+
+// After 429 (`retryAfterSeconds`), 502 or no answer the same batch can go again: the server drops repeats
+export async function sendIngestMessages(messages: GbIngestMessage[]) {
+  const payload = await request('/api/client/ingest', { method: 'POST', body: { messages } });
+  return ensureParsed(parseIngestResponse(payload));
+}
+
+// With a stored token this is a regular authorized request, so a rejected token goes through the 401 handling.
+// Without one, any HTTP answer, a refusal included, means that the server is reachable from this page.
+export async function checkBackend() {
+  if (!GB_API_URL) return false;
+
+  const { currentUserId } = getGlobal();
+  try {
+    if (currentUserId && getJwt(currentUserId)) {
+      await fetchClientConfig();
+    } else {
+      await fetch(`${GB_API_URL}/api/client/config`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    }
+
+    return true;
+  } catch (err) {
+    return err instanceof GbApiError && err.status !== STATUS_NO_ANSWER;
+  }
+}
+
+async function request(path: string, options: RequestOptions = {}, isRetry = false): Promise<unknown> {
+  if (!GB_API_URL) throw new GbApiError(STATUS_NO_ANSWER, '`VITE_GB_API_URL` is not set');
+
+  const { method = 'GET', body, isPublic } = options;
+  const { currentUserId } = getGlobal();
+  const jwt = !isPublic && currentUserId ? getJwt(currentUserId) : undefined;
+  if (!isPublic && !jwt) throw new GbApiError(STATUS_UNAUTHORIZED, 'Not bound to the bot');
+
+  const headers: Record<string, string> = {};
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  let response: Response;
+  try {
+    response = await fetch(`${GB_API_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new GbApiError(STATUS_NO_ANSWER, err instanceof Error ? err.message : 'Network error');
+  }
+
+  const payload = await readPayload(response);
+
+  if (response.status === STATUS_UNAUTHORIZED && jwt && currentUserId && !isRetry) {
+    // A parallel request may have replaced the rejected token already
+    const storedJwt = getJwt(currentUserId);
+    if (storedJwt === jwt) clearJwt();
+
+    const hasNewJwt = Boolean(storedJwt && storedJwt !== jwt) || await rebindOnce();
+    if (hasNewJwt) return request(path, options, true);
+  }
+
+  if (!response.ok) {
+    const { error, retry_after_seconds: retryAfterSeconds } = (payload || {}) as Record<string, unknown>;
+    throw new GbApiError(
+      response.status,
+      typeof error === 'string' && error ? error : response.statusText,
+      typeof retryAfterSeconds === 'number' ? retryAfterSeconds : undefined,
+    );
+  }
+
+  return payload;
+}
+
+async function readPayload(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function rebindOnce() {
+  if (!rebindHandler) return Promise.resolve(false);
+  if (rebindPromise) return rebindPromise;
+  if (lastRebindAt !== undefined && Date.now() - lastRebindAt < REBIND_COOLDOWN_MS) return Promise.resolve(false);
+
+  lastRebindAt = Date.now();
+  rebindPromise = rebindHandler().catch(() => false).finally(() => {
+    rebindPromise = undefined;
+  });
+
+  return rebindPromise;
+}
+
+function ensureParsed<T>(parsed: T | undefined) {
+  if (parsed === undefined) throw new GbApiError(STATUS_NO_ANSWER, 'Unexpected server response');
+
+  return parsed;
+}
