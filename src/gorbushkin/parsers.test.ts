@@ -48,6 +48,7 @@ const TASK = {
   author_link: 'https://t.me/buyer',
   message_link: 'https://t.me/c/1993415687/55',
   text: 'iPhone 17 Pro 256 — 95 000',
+  source_text: 'куплю срочно\n17 pro 256',
   author_fingerprint: 'a'.repeat(64),
 };
 
@@ -156,11 +157,11 @@ describe('Claim response parsing', () => {
     expect(response?.tasks).toEqual([TASK]);
   });
 
-  test('Fills absent links with empty strings', () => {
+  test('Fills absent optional fields with empty strings', () => {
     const response = parseClaimResponse({ tasks: [{ notification_id: 2, text: 'Привет' }] });
 
     expect(response?.tasks).toEqual([{
-      notification_id: 2, author_link: '', message_link: '', text: 'Привет', author_fingerprint: '',
+      notification_id: 2, author_link: '', message_link: '', text: 'Привет', source_text: '', author_fingerprint: '',
     }]);
   });
 

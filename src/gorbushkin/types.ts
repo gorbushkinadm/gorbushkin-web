@@ -49,7 +49,10 @@ export type GbAutoreplyTask = {
   notification_id: number;
   author_link: string;
   message_link: string;
+  // What the client writes to the author
   text: string;
+  // The author's own message as the notification shows it, used only to find that message by search
+  source_text: string;
   author_fingerprint: string;
 };
 

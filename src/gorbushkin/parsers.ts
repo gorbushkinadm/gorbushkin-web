@@ -121,7 +121,7 @@ function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {
 
   const {
     notification_id: notificationId, author_link: authorLink, message_link: messageLink, text,
-    author_fingerprint: authorFingerprint,
+    source_text: sourceText, author_fingerprint: authorFingerprint,
   } = value;
   if (!isNonNegativeNumber(notificationId) || typeof text !== 'string' || !text) return undefined;
 
@@ -130,6 +130,7 @@ function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {
     author_link: typeof authorLink === 'string' ? authorLink : '',
     message_link: typeof messageLink === 'string' ? messageLink : '',
     text,
+    source_text: typeof sourceText === 'string' ? sourceText : '',
     author_fingerprint: typeof authorFingerprint === 'string' ? authorFingerprint : '',
   };
 }
