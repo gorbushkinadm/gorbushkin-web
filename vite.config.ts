@@ -9,6 +9,7 @@ import { type Target, viteStaticCopy } from 'vite-plugin-static-copy';
 import { watchAndRun } from 'vite-plugin-watch-and-run';
 
 import buildGitInfoPlugin from './plugins/gitInfo.ts';
+import buildGorbushkinBrandingPlugin from './plugins/gorbushkinBranding.ts';
 import buildWebManifestPlugin from './plugins/webManifest.ts';
 import { createWidgetSandbox } from './src/lib/widget-sandbox/vite.ts';
 import packageJson from './package.json' with { type: 'json' };
@@ -109,6 +110,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
       id: isProductionApp ? publicUrl.pathname : undefined,
       isProductionApp,
     }),
+    buildGorbushkinBrandingPlugin(),
     viteStaticCopy({ targets: WATCHED_STATIC_COPY_TARGETS }),
     viteStaticCopy({
       targets: UNWATCHED_STATIC_COPY_TARGETS,
