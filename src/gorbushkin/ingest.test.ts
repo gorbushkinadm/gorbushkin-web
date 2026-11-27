@@ -8,6 +8,7 @@ import type { GbIngestMessage } from './types';
 const mocks = vi.hoisted(() => ({
   callApi: vi.fn(),
   fetchApprovedIngestChats: vi.fn(),
+  getIsOnline: vi.fn(),
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('./backend', async (importOriginal) => ({
   fetchApprovedIngestChats: mocks.fetchApprovedIngestChats,
   sendIngestMessages: mocks.sendIngestMessages,
 }));
+vi.mock('./lifecycle', () => ({ getIsOnline: mocks.getIsOnline }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./serverState', () => ({
   addServerStateListener: (listener: () => void) => {
@@ -116,6 +118,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 
   setState([GROUP_A, GROUP_B]);
+  mocks.getIsOnline.mockReturnValue(true);
   mocks.getJwt.mockReturnValue('jwt');
   mocks.getServerConfig.mockReturnValue({
     ingest: {
@@ -368,6 +371,23 @@ describe('Catching up', () => {
       ['requestChannelDifference', GROUP_A.id],
       ['requestChannelDifference', GROUP_B.id],
     ]);
+  });
+
+  test('Asks Telegram nothing while it is out of reach', async () => {
+    mocks.fetchApprovedIngestChats.mockResolvedValue([1993415687, 1629054363]);
+    await start();
+
+    mocks.getIsOnline.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(RESYNC_MS * 3);
+    expect(mocks.callApi).not.toHaveBeenCalled();
+
+    mocks.getIsOnline.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(RESYNC_MS);
+    expect(mocks.callApi).toHaveBeenCalledTimes(1);
+
+    mocks.getIsOnline.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(RESYNC_MS - 1);
+    expect(mocks.callApi).toHaveBeenCalledTimes(1);
   });
 
   test('Does not start a round while the previous one is still going', async () => {

@@ -11,10 +11,12 @@ const mocks = vi.hoisted(() => ({
   claimAutoreply: vi.fn(),
   findBuyer: vi.fn(),
   flushPendingReports: vi.fn(),
+  getIsOnline: vi.fn(),
   getIsUserBusy: vi.fn(),
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
+  onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
   sendText: vi.fn(),
@@ -28,6 +30,12 @@ vi.mock('../util/establishMultitabRole', () => ({ getCurrentTabId: () => 1 }));
 vi.mock('./activity', () => ({ getIsUserBusy: mocks.getIsUserBusy }));
 vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
+vi.mock('./lifecycle', () => ({
+  addOnlineListener: (listener: () => void) => {
+    mocks.onlineListeners.push(listener);
+  },
+  getIsOnline: mocks.getIsOnline,
+}));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./reports', () => ({ reportResult: mocks.reportResult, flushPendingReports: mocks.flushPendingReports }));
 vi.mock('./resolve', () => ({ findBuyer: mocks.findBuyer }));
@@ -81,8 +89,14 @@ function getReports() {
   return mocks.reportResult.mock.calls.map(([report]) => report);
 }
 
+function setIsOnline(isOnline: boolean) {
+  mocks.getIsOnline.mockReturnValue(isOnline);
+  mocks.onlineListeners.forEach((listener) => listener());
+}
+
 async function start() {
   vi.resetModules();
+  mocks.onlineListeners.length = 0;
   const autoReply = await import('./autoReply');
   autoReply.startAutoReply();
 
@@ -100,6 +114,7 @@ beforeEach(() => {
   mocks.claimAutoreply.mockResolvedValue(EMPTY);
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
   mocks.sendText.mockResolvedValue({ status: 'sent', message: {} });
+  mocks.getIsOnline.mockReturnValue(true);
   mocks.getIsUserBusy.mockReturnValue(false);
   mocks.getJwt.mockReturnValue('jwt');
   mocks.getServerConfig.mockReturnValue({
@@ -399,6 +414,90 @@ describe('Queue', () => {
   });
 });
 
+describe('Connection with Telegram', () => {
+  test('Does not ask the server about a message of the bot while Telegram is out of reach', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await flush();
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+
+    setIsOnline(true);
+    handleAutoReplyMessage(buildBotMessage(2));
+    await flush();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+  });
+
+  test('Holds the tasks until the connection is back', async () => {
+    const { checkNow, getAutoReplyState } = await start();
+    claimWith(buildTask(1), buildTask(2), buildTask(3));
+
+    await checkNow();
+    await flush();
+    setIsOnline(false);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().queueLength).toBe(2);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+
+    setIsOnline(true);
+    await flush();
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+    expect(getReports().map(({ notification_id: id, status }) => [id, status])).toEqual([
+      [1, 'sent'], [2, 'sent'], [3, 'sent'],
+    ]);
+  });
+
+  test('Gives up a task that has waited longer than the server lets a notification be answered', async () => {
+    const { checkNow } = await start();
+    claimWith(buildTask(1), buildTask(2));
+
+    await checkNow();
+    await flush();
+    setIsOnline(false);
+    await vi.advanceTimersByTimeAsync(900 * 1000 + 1);
+    setIsOnline(true);
+    await flush();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([
+      { notification_id: 1, status: 'sent', detail: undefined },
+      { notification_id: 2, status: 'failed', detail: 'skipped: stale' },
+    ]);
+  });
+
+  test('Counts the age of a task by the usual limit when the server has not named its own', async () => {
+    const { checkNow } = await start();
+    mocks.getServerConfig.mockReturnValue(undefined);
+
+    // The connection drops while the server is answering, so the task is taken and has to wait
+    async function claimOffline(notificationId: number) {
+      claimWith(buildTask(notificationId));
+      const check = checkNow();
+      setIsOnline(false);
+      await check;
+    }
+
+    await claimOffline(1);
+    await vi.advanceTimersByTimeAsync(900 * 1000 - 1000);
+    setIsOnline(true);
+    await flush();
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    await claimOffline(2);
+    await vi.advanceTimersByTimeAsync(900 * 1000 + 1);
+    setIsOnline(true);
+    await flush();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()[1]).toEqual({ notification_id: 2, status: 'failed', detail: 'skipped: stale' });
+  });
+});
+
 describe('Outcome of a task', () => {
   test.each([
     ['a buyer that is not found', undefined, { status: 'buyer_not_found', detail: undefined }],
@@ -509,6 +608,9 @@ describe('Manual check', () => {
 
     mocks.claimAutoreply.mockRejectedValueOnce(new Error('Network error'));
     expect(await checkNow()).toEqual({ taskCount: 0, error: 'Network error' });
+
+    setIsOnline(false);
+    expect(await checkNow()).toEqual({ taskCount: 0, error: 'OFFLINE' });
 
     stopAutoReply();
     expect(await checkNow()).toEqual({ taskCount: 0, error: 'NOT_RUNNING' });

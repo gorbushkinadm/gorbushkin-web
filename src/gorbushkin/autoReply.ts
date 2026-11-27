@@ -11,6 +11,7 @@ import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
 import { getErrorText } from './errors';
+import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
 import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer } from './resolve';
@@ -28,10 +29,14 @@ const NOT_FOUND_RETRY_DELAY_MS = 2000;
 const CLAIM_COOLDOWN_MS = 60000;
 // A longer wait ends the queue instead of holding it
 const MAX_FLOOD_WAIT_SECONDS = 300;
+// How long a taken task may wait when the server has not said it, as when its config got lost with the token
+const DEFAULT_MAX_AGE_SECONDS = 15 * 60;
 
 type QueueItem = {
   task: GbAutoreplyTask;
   hint: BuyerHint;
+  // Device clock in milliseconds. It goes on while the computer sleeps, which is when a task gets old.
+  claimedAt: number;
 };
 
 export type AutoReplyState = {
@@ -66,6 +71,10 @@ let lastEmptyReason: GbClaimReason | undefined;
 addServerStateListener(() => {
   if (isRunning) void flushPendingReports();
   notifyListeners();
+});
+// The tasks that waited for the connection go on when it is back
+addOnlineListener(() => {
+  if (getIsOnline()) void processQueue();
 });
 
 export function startAutoReply() {
@@ -105,6 +114,8 @@ export function addAutoReplyListener(listener: NoneToVoidFunction) {
 export function handleAutoReplyMessage(message: ApiMessage) {
   // The cheapest checks go first: this runs for every message of every chat
   if (!isRunning || message.isOutgoing || !selectIsGbBot(getGlobal(), message.chatId) || !getCanClaim()) return;
+  // A task taken without the connection would only wait and get old
+  if (!getIsOnline()) return;
 
   const { botMessageId, links, authorUserId } = parseBotMessage(message);
   // Without links the server would hand out every waiting notification, which is the manual check
@@ -116,6 +127,7 @@ export function handleAutoReplyMessage(message: ApiMessage) {
 // A claim without links: every fresh notification of the seller that nobody has taken
 export async function checkNow(): Promise<CheckResult> {
   if (!isRunning) return { taskCount: 0, error: 'NOT_RUNNING' };
+  if (!getIsOnline()) return { taskCount: 0, error: 'OFFLINE' };
 
   return claim({}, {});
 }
@@ -137,7 +149,7 @@ async function claim(request: GbClaimRequest, hint: BuyerHint, isRetry = false):
   if (tasks.length) {
     lastEmptyReason = undefined;
     // The tasks are this device's from now on, so even a stopped service has to account for them
-    enqueue(tasks.map((task) => ({ task, hint })), currentRunId);
+    enqueue(tasks.map((task) => ({ task, hint, claimedAt: Date.now() })), currentRunId);
     return { taskCount: tasks.length };
   }
 
@@ -175,47 +187,52 @@ async function processQueue() {
   if (isProcessing) return;
 
   isProcessing = true;
-  const currentRunId = runId;
   try {
-    while (queue.length && currentRunId === runId) {
+    // Without the connection the tasks wait, and its return starts the queue again.
+    // A stop empties the queue, which ends the loop as well.
+    while (queue.length && getIsOnline()) {
       const intervalMs = (getServerConfig()?.autoreply.min_interval_seconds || 0) * SECOND_MS;
       const waitMs = lastTaskAt === undefined ? 0 : lastTaskAt + intervalMs - performance.now();
       if (waitMs > 0) {
         await pause(waitMs);
-        // A stop during the pause has emptied the queue already
         continue;
       }
 
       const item = queue.shift()!;
       notifyListeners();
 
+      if (getIsStale(item)) {
+        // The buyer asked too long ago for an answer to be of use
+        finishTask(item.task, { status: 'failed', detail: 'skipped: stale' });
+        continue;
+      }
+
       const outcome = await runTask(item);
       lastTaskAt = performance.now();
       finishTask(item.task, outcome);
-      if (currentRunId !== runId) break;
 
       if (outcome.status === 'spam_limited') {
         // Telegram has limited the account: every further message would only make it worse
         skipQueue({ status: 'failed', detail: 'skipped: spam_limited' });
-        break;
-      }
-
-      if (outcome.status === 'flood_wait') {
+      } else if (outcome.status === 'flood_wait') {
         const waitSeconds = outcome.waitSeconds || 0;
         if (waitSeconds > MAX_FLOOD_WAIT_SECONDS) {
           skipQueue({ status: 'flood_wait', detail: outcome.detail });
-          break;
+        } else {
+          await pause(waitSeconds * SECOND_MS);
         }
-
-        await pause(waitSeconds * SECOND_MS);
       }
     }
   } finally {
     isProcessing = false;
     notifyListeners();
-    // Tasks taken after a restart were waiting for the task of the previous run to end
-    if (queue.length) void processQueue();
   }
+}
+
+function getIsStale({ claimedAt }: QueueItem) {
+  const maxAgeSeconds = getServerConfig()?.autoreply.max_age_seconds || DEFAULT_MAX_AGE_SECONDS;
+
+  return Date.now() - claimedAt > maxAgeSeconds * SECOND_MS;
 }
 
 async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerId?: string }> {

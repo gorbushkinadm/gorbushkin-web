@@ -14,10 +14,15 @@ const START_DELAY_MS = 1500;
 // One service per browser profile: the lock covers the moments when two tabs both believe they are the master
 const LOCK_NAME = 'gb-service';
 
-const listeners = new Set<NoneToVoidFunction>();
+const serviceListeners = new Set<NoneToVoidFunction>();
+const onlineListeners = new Set<NoneToVoidFunction>();
 
-let isEligible = false;
+// The account the service is starting or running for in this tab
+let serviceUserId: string | undefined;
+// Changes on every stop, so that a start which was on its way notices it
+let startId = 0;
 let isActive = false;
+let isOnline = false;
 let startTimeout: number | undefined;
 let lockRequestController: AbortController | undefined;
 let releaseLock: NoneToVoidFunction | undefined;
@@ -32,46 +37,70 @@ export function getIsServiceActive() {
   return isActive;
 }
 
+// Telegram is within reach: the connection is up and the account has caught up with what it missed.
+// Both lapse on every reconnect, so they hold the work back and never stop the service.
+export function getIsOnline() {
+  return isOnline;
+}
+
 export function addServiceListener(listener: NoneToVoidFunction) {
-  listeners.add(listener);
+  serviceListeners.add(listener);
 
   return () => {
-    listeners.delete(listener);
+    serviceListeners.delete(listener);
+  };
+}
+
+export function addOnlineListener(listener: NoneToVoidFunction) {
+  onlineListeners.add(listener);
+
+  return () => {
+    onlineListeners.delete(listener);
   };
 }
 
 function handleGlobalChange(global: GlobalState) {
-  const isNowEligible = selectIsServiceEligible(global);
-  if (isNowEligible === isEligible) return;
+  const userId = selectServiceUserId(global);
+  const isNowOnline = Boolean(global.isSynced && global.connectionState === 'connectionStateReady');
 
-  isEligible = isNowEligible;
-  if (isEligible) {
+  // The only reasons to stop: another tab has become the master, the account has logged out or is another one
+  if (serviceUserId !== undefined && userId !== serviceUserId) stopService();
+
+  // A start needs everything at once, the connection included
+  if (serviceUserId === undefined && userId !== undefined && isNowOnline) {
+    serviceUserId = userId;
     startTimeout = window.setTimeout(requestLock, START_DELAY_MS);
-  } else {
-    stopService();
+  }
+
+  if (isNowOnline !== isOnline) {
+    isOnline = isNowOnline;
+    onlineListeners.forEach((listener) => listener());
   }
 }
 
-function selectIsServiceEligible(global: GlobalState) {
-  return Boolean(
-    selectTabState(global, getCurrentTabId())?.isMasterTab
-    && global.auth.state === 'authorizationStateReady'
-    && global.isSynced
-    && global.connectionState === 'connectionStateReady',
-  );
+// The account this tab may act for, if any
+function selectServiceUserId(global: GlobalState) {
+  // The state is empty until the app has loaded it, and there is no tab to ask about yet
+  if (!('byTabId' in global)) return undefined;
+
+  const isMasterTab = selectTabState(global, getCurrentTabId())?.isMasterTab;
+
+  return isMasterTab && global.auth.state === 'authorizationStateReady' ? global.currentUserId : undefined;
 }
 
 async function requestLock() {
   startTimeout = undefined;
 
+  const currentStartId = startId;
   const controller = new AbortController();
   lockRequestController = controller;
 
   try {
     await navigator.locks.request(LOCK_NAME, { signal: controller.signal }, async () => {
+      // The right to run may have lapsed at the very moment another tab let the lock go
+      if (currentStartId !== startId) return;
+
       lockRequestController = undefined;
-      // The conditions may have lapsed while another tab was holding the lock
-      if (!isEligible) return;
 
       const released = new Deferred();
       releaseLock = released.resolve;
@@ -88,6 +117,9 @@ async function requestLock() {
 }
 
 function stopService() {
+  serviceUserId = undefined;
+  startId++;
+
   clearTimeout(startTimeout);
   startTimeout = undefined;
 
@@ -101,5 +133,5 @@ function stopService() {
 function setIsActive(isNowActive: boolean) {
   isActive = isNowActive;
   logGb(isActive ? 'Service started' : 'Service stopped');
-  listeners.forEach((listener) => listener());
+  serviceListeners.forEach((listener) => listener());
 }

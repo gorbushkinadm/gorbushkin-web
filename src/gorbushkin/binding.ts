@@ -8,7 +8,7 @@ import { selectBot } from '../global/selectors';
 import { callApi } from '../api/gramjs';
 import { findAuthToken } from './authLink';
 import { exchangeAuthToken, GbApiError } from './backend';
-import { getIsServiceActive } from './lifecycle';
+import { getIsOnline, getIsServiceActive } from './lifecycle';
 import { logGb } from './log';
 import { refreshServerState } from './serverState';
 import { addJournalEntry, setJwt } from './storage';
@@ -89,8 +89,8 @@ async function runBinding(): Promise<BindingResult> {
 
 async function requestJwt(): Promise<BindingResult> {
   if (!IS_GB_CONFIGURED) return { isBound: false, error: 'notConfigured' };
-  // Replies of the bot arrive as updates, and those reach only the tab that runs the service
-  if (!getIsServiceActive()) return { isBound: false, error: 'notReady' };
+  // Replies of the bot arrive as updates, and those reach only the tab that runs the service, while it is connected
+  if (!getIsServiceActive() || !getIsOnline()) return { isBound: false, error: 'notReady' };
 
   const { currentUserId } = getGlobal();
   const chat = await fetchChatByUsername(getGlobal(), GB_BOT_USERNAMES[0]);

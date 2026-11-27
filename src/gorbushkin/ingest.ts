@@ -12,6 +12,7 @@ import { callApi } from '../api/gramjs';
 import { fetchApprovedIngestChats, GbApiError, sendIngestMessages } from './backend';
 import { buildIngestMessage, INGEST_MAX_AGE_SECONDS } from './ingestMessage';
 import { IngestQueue, planIngestRetry } from './ingestQueue';
+import { getIsOnline } from './lifecycle';
 import { logGb } from './log';
 import { addServerStateListener, getServerConfig, getServerSettings, refreshServerState } from './serverState';
 import { getJwt } from './storage';
@@ -281,8 +282,9 @@ function handleRefusal(err: unknown) {
 
 // A safety net for updates that Telegram did not deliver: chats that stayed silent are asked for what they missed
 async function resyncQuietChats() {
-  // A round over many quiet chats can outlast the interval between two rounds
-  if (isResyncing) return;
+  // A round over many quiet chats can outlast the interval between two rounds.
+  // Without the connection the questions would only pile up, and Telegram catches up by itself once it is back.
+  if (isResyncing || !getIsOnline()) return;
 
   isResyncing = true;
   const currentRunId = runId;
@@ -296,7 +298,7 @@ async function resyncQuietChats() {
 
       void callApi('requestChannelDifference', chatId);
       await pause(RESYNC_PAUSE_MS);
-      if (currentRunId !== runId) return;
+      if (currentRunId !== runId || !getIsOnline()) return;
     }
   } finally {
     isResyncing = false;
