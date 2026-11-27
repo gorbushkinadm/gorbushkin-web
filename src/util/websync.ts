@@ -12,6 +12,8 @@ const WEBSYNC_URLS = [
 const WEBSYNC_VERSION = `${APP_VERSION} ${APP_CODE_NAME}`;
 const WEBSYNC_KEY = 'tgme_sync';
 const WEBSYNC_TIMEOUT = 86400;
+// Gorbushkin Chat lives on its own domain and never reports its login state to `t.me`
+const IS_WEBSYNC_DISABLED = true;
 
 const getTs = () => {
   return Math.floor(Number(new Date()) / 1000);
@@ -28,7 +30,7 @@ const saveSync = (authed: boolean) => {
 let lastTimeout: number | undefined;
 
 export const forceWebsync = (authed: boolean) => {
-  if (IS_TAURI) return undefined;
+  if (IS_WEBSYNC_DISABLED || IS_TAURI) return undefined;
   const currentTs = getTs();
 
   const { canRedirect, ts } = JSON.parse(localStorage.getItem(WEBSYNC_KEY) || '{}');
@@ -70,13 +72,13 @@ export const forceWebsync = (authed: boolean) => {
 };
 
 export function stopWebsync() {
-  if (DEBUG || IS_TAURI) return;
+  if (IS_WEBSYNC_DISABLED || DEBUG || IS_TAURI) return;
 
   if (lastTimeout) clearTimeout(lastTimeout);
 }
 
 export function startWebsync() {
-  if (DEBUG || IS_TAURI) {
+  if (IS_WEBSYNC_DISABLED || DEBUG || IS_TAURI) {
     return;
   }
 
