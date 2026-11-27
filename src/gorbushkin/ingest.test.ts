@@ -142,7 +142,9 @@ describe('Approved chats', () => {
 
     expect(mocks.fetchApprovedIngestChats).toHaveBeenCalledTimes(1);
     expect(mocks.fetchApprovedIngestChats).toHaveBeenCalledWith([1993415687, 1629054363]);
-    expect(getIngestState()).toMatchObject({ isEnabled: true, approvedChatCount: 1 });
+    expect(getIngestState()).toMatchObject({
+      isEnabled: true, approvedChatCount: 1, approvedChatIds: [GROUP_A.id],
+    });
   });
 
   test.each([

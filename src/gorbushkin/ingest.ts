@@ -34,6 +34,7 @@ export type IngestState = {
   // Allowed by the server, turned on by the seller, and the service runs
   isEnabled: boolean;
   approvedChatCount: number;
+  approvedChatIds: string[];
   bufferLength: number;
   // Counted since the page was opened
   acceptedCount: number;
@@ -89,6 +90,7 @@ export function getIngestState(): IngestState {
   return {
     isEnabled,
     approvedChatCount: approvedChatIds.size,
+    approvedChatIds: Array.from(approvedChatIds),
     bufferLength: queue.size,
     acceptedCount,
     duplicateCount,
