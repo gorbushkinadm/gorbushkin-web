@@ -8,6 +8,7 @@ import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoRep
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
 import { exchangeDevAuthToken } from './devAuth';
+import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
 import { handleSendUpdate } from './telegram';
@@ -40,8 +41,10 @@ function handleServiceChange() {
   if (getIsServiceActive()) {
     startServerState();
     startAutoReply();
+    startIngest();
     void exchangeDevAuthToken();
   } else {
+    stopIngest();
     stopAutoReply();
     stopServerState();
   }
@@ -51,4 +54,5 @@ function handleServiceChange() {
 function handleNewMessage(message: ApiMessage) {
   handleBindingMessage(message);
   handleAutoReplyMessage(message);
+  handleIngestMessage(message);
 }
