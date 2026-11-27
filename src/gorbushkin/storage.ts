@@ -91,6 +91,13 @@ export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) 
   writeJson(REPORTS_KEY, { userId, reports } satisfies StoredReports);
 }
 
+// Tells when another tab of this browser has replaced the token or the copy of the settings
+export function addSharedStorageListener(listener: NoneToVoidFunction) {
+  window.addEventListener('storage', ({ key }) => {
+    if (key === JWT_KEY || key === SETTINGS_KEY) listener();
+  });
+}
+
 function readJson<T extends object>(key: string) {
   const raw = localStorage.getItem(key);
   if (!raw) return undefined;

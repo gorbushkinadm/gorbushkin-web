@@ -4,7 +4,7 @@ import type { GbClientConfig, GbClientSettings } from './types';
 
 import { fetchClientConfig, fetchClientSettings } from './backend';
 import { logGb } from './log';
-import { getJwt, setCachedSettings } from './storage';
+import { addSharedStorageListener, getJwt, setCachedSettings } from './storage';
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -14,6 +14,12 @@ let config: GbClientConfig | undefined;
 let settings: GbClientSettings | undefined;
 let refreshInterval: number | undefined;
 let refreshId = 0;
+
+// The window of the module works in any tab. What it saves there, or a token it gets there,
+// has to reach the tab that runs the service without waiting for the next refresh.
+addSharedStorageListener(() => {
+  if (refreshInterval !== undefined) void refreshServerState();
+});
 
 // What the server allows and what the seller has turned on. Both are read when the service starts and then
 // every few minutes, so a message of the bot costs no extra request.

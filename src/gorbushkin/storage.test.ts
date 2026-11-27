@@ -1,11 +1,19 @@
 import {
-  beforeEach, describe, expect, test,
+  beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
 import type { GbClientSettings } from './types';
 
 import {
-  clearJwt, getCachedSettings, getDeviceId, getJwt, getPendingReports, setCachedSettings, setJwt, setPendingReports,
+  addSharedStorageListener,
+  clearJwt,
+  getCachedSettings,
+  getDeviceId,
+  getJwt,
+  getPendingReports,
+  setCachedSettings,
+  setJwt,
+  setPendingReports,
 } from './storage';
 
 const USER_ID = '7000000001';
@@ -143,5 +151,22 @@ describe('Settings cache', () => {
 
     expect(getCachedSettings(USER_ID)).toBeUndefined();
     expect(localStorage.getItem('gb:settings')).toBeNull();
+  });
+});
+
+describe('Changes made in another tab', () => {
+  test('Are told about when they touch the token or the settings, and nothing else', () => {
+    const listener = vi.fn();
+    addSharedStorageListener(listener);
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:settings' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:jwt' }));
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:reports' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tt-global-state' }));
+    // The whole storage has been cleared
+    window.dispatchEvent(new StorageEvent('storage'));
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });
