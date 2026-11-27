@@ -1,0 +1,310 @@
+import {
+  beforeEach, describe, expect, test, vi,
+} from 'vitest';
+
+import type { ApiChat, ApiMessage, ApiUser } from '../api/types';
+import type { GbAutoreplyTask } from './types';
+
+const mocks = vi.hoisted(() => ({
+  callApi: vi.fn(),
+  state: undefined as any,
+}));
+
+vi.mock('../global', async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  getGlobal: () => mocks.state,
+  setGlobal: (global: unknown) => {
+    mocks.state = global;
+  },
+}));
+vi.mock('../api/gramjs', () => ({ callApi: mocks.callApi }));
+vi.mock('./log', () => ({ logGb: () => {} }));
+
+const { findBuyer } = await import('./resolve');
+const { computeAuthorFingerprint } = await import('./fingerprint');
+
+const BOT_CHAT: ApiChat = {
+  id: '555', type: 'chatTypePrivate', title: 'Bot', accessHash: '5',
+};
+const GROUP: ApiChat = {
+  id: '-1001993415687', type: 'chatTypeSuperGroup', title: 'Горбушка PRO', accessHash: '9',
+};
+const PUBLIC_GROUP: ApiChat = {
+  id: '-1001629054363',
+  type: 'chatTypeSuperGroup',
+  title: 'Gorbushka chat',
+  accessHash: '8',
+  usernames: [{ username: 'gorbushka_chat', isActive: true }],
+};
+const USER: ApiUser = {
+  id: '777',
+  isMin: false,
+  type: 'userTypeRegular',
+  phoneNumber: '',
+  accessHash: '7',
+  usernames: [{ username: 'Ivan_Buyer', isActive: true }],
+};
+const USER_CHAT: ApiChat = {
+  id: '777', type: 'chatTypePrivate', title: 'Иван', accessHash: '7',
+};
+const BUYER = { user: USER, chat: USER_CHAT };
+const HINT = { botChatId: BOT_CHAT.id, botMessageId: 4821, authorUserId: USER.id };
+const SOURCE_TEXT = 'куплю срочно\n15 pro 256 blue';
+
+function buildTask(overrides: Partial<GbAutoreplyTask> = {}): GbAutoreplyTask {
+  return {
+    notification_id: 1,
+    author_link: '',
+    message_link: '',
+    text: '15 pro 256 - 79.000',
+    source_text: SOURCE_TEXT,
+    author_fingerprint: '',
+    ...overrides,
+  };
+}
+
+function setState({
+  users = [], chats = [], listedChatIds = [],
+}: {
+  users?: ApiUser[];
+  chats?: ApiChat[];
+  listedChatIds?: string[];
+}) {
+  mocks.state = {
+    users: { byId: Object.fromEntries(users.map((user) => [user.id, user])) },
+    chats: {
+      byId: Object.fromEntries(chats.map((chat) => [chat.id, chat])),
+      listIds: { active: listedChatIds },
+    },
+  };
+}
+
+function mockApi(methods: Record<string, (...args: any[]) => unknown>) {
+  mocks.callApi.mockImplementation((name: string, ...args: unknown[]) => {
+    if (!methods[name]) throw new Error(`Unexpected call of ${name}`);
+
+    return Promise.resolve().then(() => methods[name](...args));
+  });
+}
+
+function getCalls() {
+  return mocks.callApi.mock.calls.map(([name]) => name as string);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  setState({ chats: [BOT_CHAT] });
+});
+
+describe('By the author id from the message of the bot', () => {
+  test('Takes a user the account already knows in full without asking Telegram', async () => {
+    setState({ users: [USER], chats: [BOT_CHAT, USER_CHAT] });
+
+    expect(await findBuyer(buildTask(), HINT)).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('Asks for the full key of a user seen only in the message, and keeps the answer in the state', async () => {
+    setState({ users: [{ ...USER, isMin: true }], chats: [BOT_CHAT] });
+    mockApi({ fetchGbUserFromMessage: () => BUYER });
+
+    expect(await findBuyer(buildTask(), HINT)).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).toHaveBeenCalledWith('fetchGbUserFromMessage', {
+      chat: BOT_CHAT, messageId: 4821, userId: USER.id,
+    });
+    expect(mocks.state.users.byId[USER.id].isMin).toBe(false);
+    expect(mocks.state.chats.byId[USER.id]).toEqual(USER_CHAT);
+  });
+
+  test('Goes on to the links when the message of the bot names nobody', async () => {
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });
+
+    const search = await findBuyer(buildTask({ author_link: 'https://t.me/ivan_buyer' }), {
+      botChatId: BOT_CHAT.id, botMessageId: 4821,
+    });
+
+    expect(search).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
+  });
+});
+
+describe('By the username', () => {
+  test('Finds a known user by the username of the link, whatever its case and query', async () => {
+    setState({ users: [USER], chats: [USER_CHAT] });
+
+    expect(await findBuyer(buildTask({ author_link: 'https://t.me/ivan_buyer?text=%E2%80%8B' }), {}))
+      .toEqual({ buyer: BUYER });
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('Asks Telegram about an unknown username', async () => {
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });
+
+    expect(await findBuyer(buildTask({ author_link: 'https://t.me/ivan_buyer' }), {})).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).toHaveBeenCalledWith('fetchGbPeerByUsername', 'ivan_buyer');
+  });
+
+  test('Does not take a group or a channel for the buyer', async () => {
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: PUBLIC_GROUP, user: undefined }) });
+
+    expect(await findBuyer(buildTask({ author_link: 'https://t.me/gorbushka_chat' }), {})).toBeUndefined();
+  });
+});
+
+describe('By the link to the message', () => {
+  const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
+
+  test('Asks who wrote a message of a chat the account is in', async () => {
+    setState({ chats: [GROUP], listedChatIds: [GROUP.id] });
+    mockApi({ fetchGbMessageSender: () => BUYER });
+
+    expect(await findBuyer(buildTask({ message_link: MESSAGE_LINK }), {})).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).toHaveBeenCalledWith('fetchGbMessageSender', { chat: GROUP, messageId: 55 });
+  });
+
+  test('Takes the author link when it is the link to the message', async () => {
+    setState({ chats: [GROUP], listedChatIds: [GROUP.id] });
+    mockApi({ fetchGbMessageSender: () => BUYER });
+
+    expect(await findBuyer(buildTask({ author_link: MESSAGE_LINK }), {})).toEqual({ buyer: BUYER });
+  });
+
+  test('Leaves alone a chat without a username that the account is not in', async () => {
+    setState({ chats: [GROUP] });
+
+    expect(await findBuyer(buildTask({ message_link: MESSAGE_LINK }), {})).toBeUndefined();
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('Opens a public chat by its username', async () => {
+    mockApi({
+      fetchGbPeerByUsername: () => ({ chat: PUBLIC_GROUP, user: undefined }),
+      fetchGbMessageSender: () => BUYER,
+    });
+
+    const task = buildTask({ message_link: 'https://t.me/gorbushka_chat/55' });
+
+    expect(await findBuyer(task, {})).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).toHaveBeenLastCalledWith('fetchGbMessageSender', { chat: PUBLIC_GROUP, messageId: 55 });
+  });
+
+  test('Does not look for the message in the private chat of a user with that username', async () => {
+    setState({ chats: [{ ...USER_CHAT, usernames: USER.usernames }] });
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });
+
+    expect(await findBuyer(buildTask({ message_link: 'https://t.me/ivan_buyer/55' }), {})).toBeUndefined();
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
+  });
+
+  test('Finds nobody behind a post without a user', async () => {
+    setState({ chats: [GROUP], listedChatIds: [GROUP.id] });
+    mockApi({ fetchGbMessageSender: () => undefined });
+
+    expect(await findBuyer(buildTask({ message_link: MESSAGE_LINK }), {})).toBeUndefined();
+  });
+});
+
+describe('By the text', () => {
+  const MESSAGE_LINK = 'https://t.me/c/1111111111/5';
+
+  function buildFoundMessage(id: number, senderId: string, text = 'куплю срочно 15  pro 256 blue '): ApiMessage {
+    return {
+      id, chatId: GROUP.id, senderId, isOutgoing: false, date: 1764260000, content: { text: { text } },
+    };
+  }
+
+  async function buildSearchTask(senderId = USER.id) {
+    return buildTask({
+      message_link: MESSAGE_LINK,
+      author_fingerprint: await computeAuthorFingerprint(MESSAGE_LINK, senderId),
+    });
+  }
+
+  test('Takes the sender of the same text when the fingerprint is theirs', async () => {
+    mockApi({
+      searchGbMessages: () => ({
+        messages: [
+          buildFoundMessage(10, '888'),
+          buildFoundMessage(11, USER.id, 'куплю 15 pro 256 blue'),
+          buildFoundMessage(12, GROUP.id),
+          buildFoundMessage(13, USER.id),
+        ],
+        users: [],
+        chats: [GROUP],
+      }),
+      fetchGbUserFromMessage: () => BUYER,
+    });
+
+    expect(await findBuyer(await buildSearchTask(), {})).toEqual({ buyer: BUYER });
+    expect(mocks.callApi).toHaveBeenCalledWith('searchGbMessages', { query: '15 pro 256 blue', limit: 20 });
+    expect(mocks.callApi).toHaveBeenLastCalledWith('fetchGbUserFromMessage', {
+      chat: GROUP, messageId: 13, userId: USER.id,
+    });
+  });
+
+  test('Finds nobody when the same text is only somebody else\'s', async () => {
+    mockApi({
+      searchGbMessages: () => ({ messages: [buildFoundMessage(10, '888')], users: [], chats: [GROUP] }),
+    });
+
+    expect(await findBuyer(await buildSearchTask(), {})).toBeUndefined();
+    expect(getCalls()).toEqual(['searchGbMessages']);
+  });
+
+  test('Does not search without a fingerprint or without a text', async () => {
+    expect(await findBuyer(buildTask({ message_link: MESSAGE_LINK }), {})).toBeUndefined();
+    expect(await findBuyer({ ...await buildSearchTask(), source_text: '' }, {})).toBeUndefined();
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+});
+
+describe('Order and failures', () => {
+  const TASK = buildTask({
+    author_link: 'https://t.me/ivan_buyer',
+    message_link: 'https://t.me/c/1993415687/55',
+  });
+
+  test('Tries the ways in turn until one brings the buyer', async () => {
+    setState({
+      users: [{ ...USER, isMin: true, usernames: undefined }],
+      chats: [BOT_CHAT, GROUP],
+      listedChatIds: [GROUP.id],
+    });
+    mockApi({
+      fetchGbUserFromMessage: () => undefined,
+      fetchGbPeerByUsername: () => undefined,
+      fetchGbMessageSender: () => BUYER,
+    });
+
+    expect(await findBuyer(TASK, HINT)).toEqual({ buyer: BUYER });
+    expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbPeerByUsername', 'fetchGbMessageSender']);
+  });
+
+  test('Goes on after an error that is not a request to wait', async () => {
+    mockApi({
+      fetchGbUserFromMessage: () => Promise.reject({ message: 'MESSAGE_ID_INVALID' }),
+      fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }),
+    });
+
+    expect(await findBuyer(TASK, HINT)).toEqual({ buyer: BUYER });
+  });
+
+  test('Stops at a request to wait instead of calling the buyer not found', async () => {
+    mockApi({
+      fetchGbUserFromMessage: () => undefined,
+      fetchGbPeerByUsername: () => Promise.reject({ message: 'FLOOD_WAIT_73' }),
+    });
+
+    expect(await findBuyer(TASK, HINT)).toEqual({ waitSeconds: 73, detail: 'FLOOD_WAIT_73' });
+    expect(getCalls()).toEqual(['fetchGbUserFromMessage', 'fetchGbPeerByUsername']);
+  });
+
+  test('Finds nobody when every way fails', async () => {
+    mockApi({
+      fetchGbUserFromMessage: () => undefined,
+      fetchGbPeerByUsername: () => undefined,
+    });
+
+    expect(await findBuyer(TASK, HINT)).toBeUndefined();
+  });
+});
