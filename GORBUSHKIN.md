@@ -54,6 +54,151 @@ raised on the command line:
 npm run check:ts --node-options="--no-experimental-strip-types --max-old-space-size=8192"
 ```
 
+## Deploying
+
+The client is a static site. It is built on a machine with the Node that `package.json` asks for (24 from
+24.15 on, or 26) and npm 11.21 or newer, the finished folder is copied to the server, and nothing runs there.
+
+The `.env` of the build:
+
+| Variable | Value |
+| --- | --- |
+| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The application registered for this client at [my.telegram.org](https://my.telegram.org) |
+| `BASE_URL` | The public address, for example `https://chat.gorbushkinbot.ru/`; it goes into the links of `index.html` |
+| `VITE_GB_API_URL` | The origin under which `notification_api` answers, the same one the site of the bot uses |
+| `VITE_GB_BOT_USERNAMES` | The bot that sends the notifications and answers `/login` |
+
+The `NODE_ENV=development` line of `.env.example` must not be there: with it Vite makes a development build.
+The values are built into the files, so changing one means building again.
+
+```sh
+npm run build:production
+```
+
+The build is in `dist/gorbushkin/`, and the contents of that folder are what the server gets. Two things in
+it come from upstream and are not for this site: `get/`, the download pages of Telegram's own desktop apps,
+which nothing links to, and `img-apple-160/_unknowns.php`, a helper of the emoji set. Leave them out or close
+them on the server, as the example below does.
+
+The site is served over HTTPS from an origin of its own, not from a folder of the main site. The Telegram
+session of the seller is kept in the browser storage of that origin, and whatever else lives on the origin
+can read it. HTTPS is not optional: without it a browser gives the page neither a service worker nor the
+cryptography the module uses.
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name chat.gorbushkinbot.ru;
+
+    ssl_certificate     /etc/letsencrypt/live/chat.gorbushkinbot.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/chat.gorbushkinbot.ru/privkey.pem;
+
+    root /var/www/gorbushkin-chat;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css text/javascript application/javascript application/json application/wasm image/svg+xml;
+
+    # Everything without a hash in its name is asked about again every time: `index.html`, which names the
+    # files of the current build, and `version.txt`, by which an open tab learns about a new one, above all.
+    # A chat is addressed by the hash of the URL, so no path has to fall back to `index.html`.
+    location / {
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-cache";
+    }
+
+    # A file with a hash in its name never changes: the chunks in `assets/` and the workers next to
+    # `index.html`, the service worker (`service.worker-<hash>.js`) among them
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+    location ~ "^/[A-Za-z]+\.worker-[A-Za-z0-9_-]+\.js(\.map)?$" {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+    # The one file in `assets/` that has no hash
+    location = /assets/decoderWorker.min.wasm {
+        add_header Cache-Control "no-cache";
+    }
+
+    # Nothing runs here, the stray script of the emoji set included. Kept above the next rule,
+    # which would match it otherwise.
+    location ~ \.php$ {
+        return 404;
+    }
+    # Emoji pictures are named by their code points and change only with the emoji set of upstream
+    location ~ "^/img-apple-(64|160)/" {
+        add_header Cache-Control "public, max-age=2592000";
+    }
+    location /get/ {
+        return 404;
+    }
+}
+
+server {
+    listen 80;
+    server_name chat.gorbushkinbot.ru;
+    return 301 https://$host$request_uri;
+}
+```
+
+Things to know about what is served:
+
+- The service worker has no fixed name. It is `service.worker-<hash>.js` in the root of the build, gets a new
+  name with every build that changes it and needs no rule of its own.
+- An open tab offers to reload when `version.txt` differs from the version it was built with. That is the
+  `version` of `package.json`, kept in `public/version.txt`: a build deployed under the same number reaches
+  the open tabs only when they are reloaded.
+- A tab that has not reloaded yet asks for the chunks of its own build, so the `assets/` of the previous
+  build are better left on the server for a while.
+- The content security policy comes with `index.html` and lets the page talk to any HTTPS origin, the
+  backend included. A stricter policy added by the server would cut the client off from it.
+- Depending on its version, the `mime.types` of nginx may lack some of the types the build needs: `.wasm`
+  should be `application/wasm`, `.webmanifest` — `application/manifest+json`, `.avif` — `image/avif`.
+
+  ```sh
+  curl -sI https://chat.gorbushkinbot.ru/assets/decoderWorker.min.wasm | grep -i content-type
+  curl -sI https://chat.gorbushkinbot.ru/site.webmanifest | grep -i content-type
+  ```
+
+On the server of the bot, `CORS_ORIGIN` of `notification_api` has to name the origin of the client next to
+the origin of the site, comma-separated, and `notification_api` has to be restarted. The order in which the
+server side is rolled out is in `docs/client-api.md` of the bot repository, section "Rollout".
+
+`SOURCE_CODE_URL` in `src/gorbushkin/branding.ts` has to lead to the public repository of this fork. The
+client is given out to everybody who opens the site, and GPL-3.0 asks that the source of what is given out
+be available to them; the "unofficial client" notice links to it.
+
+## Live check on a developer machine
+
+A development build can be tried with a real Telegram account without the production server and without the
+real bot.
+
+1. The server is the isolated copy of the stack from the bot repository; `tests/client_api_e2e/run.py` there
+   tells how to start it. It listens on `http://127.0.0.1:18081`, and for a live check its
+   `notification_api` is started with `CLIENT_INGEST_MODE=all`.
+2. The `.env` of the client: the real `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`,
+   `VITE_GB_API_URL=http://127.0.0.1:18081`, and in `VITE_GB_BOT_USERNAMES` any bot the account can write to.
+   The client writes `/login` to that bot when its token is refused or "Подключить заново" is pressed, so it
+   is better a bot of one's own.
+3. `npm run dev`, open `http://localhost:1234` and sign in to Telegram by the QR code. The dev server listens
+   on every network interface; `npm run dev -- --host localhost` keeps it to this machine.
+4. In the bot repository, `python3 tests/client_api_e2e/live.py login <telegram id>` prints an address with
+   `?gb_auth=`. The id is the number after `#` in the address when Saved Messages is open. Open the printed
+   address in the very tab the client runs in, not in a new one: a token is taken only by the tab that holds
+   the Telegram connection, from its own address. The link works once, for ten minutes, and binds the client
+   to the local server.
+5. The rest is done from the bot repository, with the same script:
+
+   | Command | What it does |
+   | --- | --- |
+   | `live.py switch-on <id>` | Turns the auto-reply and the forwarding on, round the clock. The client learns it when its window is opened, when the page is reloaded, or within five minutes |
+   | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. "Проверить сейчас" in the window of the client answers it within 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
+   | `live.py approve <chat id>` | Approves a group for forwarding, by its bare id as in `t.me/c/<id>/<message>` |
+   | `live.py status` | Shows what the client reported and what it sent into the queue |
+
+`notify` makes the client send a real message to a real person, the one named by `--to`. That person has to
+be a second account of one's own.
+
 ## Changes to upstream files
 
 Everything else lives in new files (`src/gorbushkin/`, `src/api/gramjs/methods/gorbushkin.ts`,
