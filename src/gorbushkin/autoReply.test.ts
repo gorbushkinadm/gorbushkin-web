@@ -107,6 +107,18 @@ async function start() {
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
+// Lets a chain of requests that go one after another run to its end
+async function drain() {
+  for (let i = 0; i < 30; i++) {
+    await flush();
+  }
+}
+
+// The clock of Telegram, which dates the messages
+function getNow() {
+  return Math.floor(Date.now() / 1000);
+}
+
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
@@ -432,18 +444,158 @@ describe('Queue', () => {
 });
 
 describe('Connection with Telegram', () => {
-  test('Does not ask the server about a message of the bot while Telegram is out of reach', async () => {
+  test('Keeps a message of the bot that comes without the connection and asks about it once it is back', async () => {
     const { handleAutoReplyMessage } = await start();
     setIsOnline(false);
+    claimWith(buildTask(1));
 
-    handleAutoReplyMessage(buildBotMessage(1));
-    await flush();
+    handleAutoReplyMessage(buildBotMessage(4821, { date: getNow() }));
+    // The same message delivered twice is one question
+    handleAutoReplyMessage(buildBotMessage(4821, { date: getNow() }));
+    await vi.advanceTimersByTimeAsync(60000);
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
 
     setIsOnline(true);
-    handleAutoReplyMessage(buildBotMessage(2));
-    await flush();
+    await drain();
+
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledWith({ bot_message_id: 4821, links: [MESSAGE_LINK] });
+    expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1), {
+      botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
+    });
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+
+    setIsOnline(false);
+    setIsOnline(true);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+  });
+
+  test('Asks about nothing that has become too old for an answer while it waited', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() - 890 }));
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() - 100 }));
+    await vi.advanceTimersByTimeAsync(20000);
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledWith({ bot_message_id: 2, links: [MESSAGE_LINK] });
+  });
+
+  test('Keeps the twenty latest messages and asks about them in the order they came', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+
+    for (let id = 1; id <= 25; id++) {
+      handleAutoReplyMessage(buildBotMessage(id, { date: getNow() }));
+    }
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply.mock.calls.map(([request]) => request.bot_message_id))
+      .toEqual(Array.from({ length: 20 }, (_, i) => i + 6));
+  });
+
+  test('Asks one question at a time and keeps the rest when the connection is lost again', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+    let finishClaim!: (response: GbClaimResponse) => void;
+    mocks.claimAutoreply.mockReturnValueOnce(new Promise((resolve) => {
+      finishClaim = resolve;
+    }));
+
+    [1, 2, 3].forEach((id) => handleAutoReplyMessage(buildBotMessage(id, { date: getNow() })));
+    setIsOnline(true);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    setIsOnline(false);
+    finishClaim(EMPTY);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    setIsOnline(true);
+    await drain();
+    expect(mocks.claimAutoreply.mock.calls.map(([request]) => request.bot_message_id)).toEqual([1, 2, 3]);
+  });
+
+  test('Leaves the rest alone after an answer that puts the questions off', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'schedule' });
+
+    [1, 2, 3].forEach((id) => handleAutoReplyMessage(buildBotMessage(id, { date: getNow() })));
+    setIsOnline(true);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    // They are not kept for later: a message that comes while the questions are put off is not asked about
+    await vi.advanceTimersByTimeAsync(60000);
+    setIsOnline(false);
+    setIsOnline(true);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+  });
+
+  test('Asks about nothing when answers are off or the account is not bound as the connection returns', async () => {
+    const { handleAutoReplyMessage } = await start();
+
+    setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+    setIsOnline(true);
+    await drain();
+
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+    setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() }));
+    mocks.getJwt.mockReturnValue(undefined);
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Asks about a message that came while answers were off, if they are on as the connection returns', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+  });
+
+  test('Forgets the kept messages when the service stops', async () => {
+    const { handleAutoReplyMessage, stopAutoReply, startAutoReply } = await start();
+    setIsOnline(false);
+
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
+    stopAutoReply();
+    startAutoReply();
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Keeps nothing of a message that is not a notification of the bot', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow(), isOutgoing: true }));
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow(), chatId: '999' }));
+    handleAutoReplyMessage(buildBotMessage(3, { date: getNow(), inlineButtons: undefined }));
+    setIsOnline(true);
+    await drain();
+
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
   });
 
   test('Holds the tasks until the connection is back', async () => {

@@ -32,12 +32,22 @@ const CLAIM_COOLDOWN_MS = 60000;
 const MAX_FLOOD_WAIT_SECONDS = 300;
 // How long a taken task may wait when the server has not said it, as when its config got lost with the token
 const DEFAULT_MAX_AGE_SECONDS = 15 * 60;
+// How many messages of the bot are kept while Telegram is out of reach
+const PENDING_MESSAGE_LIMIT = 20;
 
 type QueueItem = {
   task: GbAutoreplyTask;
   hint: BuyerHint;
   // Device clock in milliseconds. It goes on while the computer sleeps, which is when a task gets old.
   claimedAt: number;
+};
+
+// A message of the bot the server has not been asked about yet
+type PendingMessage = {
+  request: GbClaimRequest;
+  hint: BuyerHint;
+  // Server time in seconds, as Telegram dates the message
+  date: number;
 };
 
 export type AutoReplyState = {
@@ -63,6 +73,8 @@ let isRunning = false;
 let runId = 0;
 let queue: QueueItem[] = [];
 let isProcessing = false;
+let pendingMessages: PendingMessage[] = [];
+let isClaimingPending = false;
 let lastTaskAt: number | undefined;
 let cooldownUntil: number | undefined;
 let pausedUntil: number | undefined;
@@ -73,9 +85,13 @@ addServerStateListener(() => {
   if (isRunning) void flushPendingReports();
   notifyListeners();
 });
-// The tasks that waited for the connection go on when it is back
+// What waited for the connection goes on when it is back: the tasks taken before it was lost,
+// and the messages of the bot that came without it
 addOnlineListener(() => {
-  if (getIsOnline()) void processQueue();
+  if (!getIsOnline()) return;
+
+  void processQueue();
+  void claimPendingMessages();
 });
 
 export function startAutoReply() {
@@ -89,6 +105,7 @@ export function stopAutoReply() {
   isRunning = false;
   runId++;
   skipQueue({ status: 'failed', detail: 'skipped: stopped' });
+  pendingMessages = [];
   cooldownUntil = undefined;
   // The next start may be for another account
   resetBuyerSearch();
@@ -116,15 +133,55 @@ export function addAutoReplyListener(listener: NoneToVoidFunction) {
 // Fed by the `apiUpdate` router with every new incoming message
 export function handleAutoReplyMessage(message: ApiMessage) {
   // The cheapest checks go first: this runs for every message of every chat
-  if (!isRunning || message.isOutgoing || !selectIsGbBot(getGlobal(), message.chatId) || !getCanClaim()) return;
-  // A task taken without the connection would only wait and get old
-  if (!getIsOnline()) return;
+  if (!isRunning || message.isOutgoing || !selectIsGbBot(getGlobal(), message.chatId)) return;
+
+  const isOnline = getIsOnline();
+  // Without the connection the question is put off, and whether answers are on is looked at when it is asked
+  if (isOnline && !getCanClaim()) return;
 
   const { botMessageId, links, authorUserId } = parseBotMessage(message);
   // Without links the server would hand out every waiting notification, which is the manual check
   if (!links.length) return;
 
-  void claim({ bot_message_id: botMessageId, links }, { botChatId: message.chatId, botMessageId, authorUserId });
+  const request: GbClaimRequest = { bot_message_id: botMessageId, links };
+  const hint: BuyerHint = { botChatId: message.chatId, botMessageId, authorUserId };
+
+  if (isOnline) {
+    void claim(request, hint);
+  } else {
+    rememberMessage({ request, hint, date: message.date });
+  }
+}
+
+// A task taken without the connection would only wait and get old, so the server is asked once it is back.
+// These are the messages Telegram sends right after a reconnect, before the account has caught up.
+function rememberMessage(pending: PendingMessage) {
+  const otherMessages = pendingMessages.filter(({ hint }) => (
+    hint.botMessageId !== pending.hint.botMessageId || hint.botChatId !== pending.hint.botChatId
+  ));
+
+  pendingMessages = [...otherMessages, pending].slice(-PENDING_MESSAGE_LIMIT);
+}
+
+// One question at a time, in the order the messages came: an answer of the server may put the rest off
+async function claimPendingMessages() {
+  if (isClaimingPending) return;
+
+  isClaimingPending = true;
+  try {
+    // A stop empties the list, which ends the loop as well
+    while (pendingMessages.length && getIsOnline()) {
+      const [{ request, hint, date }, ...restMessages] = pendingMessages;
+      pendingMessages = restMessages;
+
+      // The buyer asked too long ago, and a message that comes while answers are off or paused is not asked about
+      if (getIsOutdated(date) || !getCanClaim()) continue;
+
+      await claim(request, hint);
+    }
+  } finally {
+    isClaimingPending = false;
+  }
 }
 
 // A claim without links: every fresh notification of the seller that nobody has taken
@@ -233,9 +290,16 @@ async function processQueue() {
 }
 
 function getIsStale({ claimedAt }: QueueItem) {
-  const maxAgeSeconds = getServerConfig()?.autoreply.max_age_seconds || DEFAULT_MAX_AGE_SECONDS;
+  return Date.now() - claimedAt > getMaxAgeSeconds() * SECOND_MS;
+}
 
-  return Date.now() - claimedAt > maxAgeSeconds * SECOND_MS;
+// For a message of the bot, by the clock of Telegram that has dated it
+function getIsOutdated(date: number) {
+  return getServerTime() - date > getMaxAgeSeconds();
+}
+
+function getMaxAgeSeconds() {
+  return getServerConfig()?.autoreply.max_age_seconds || DEFAULT_MAX_AGE_SECONDS;
 }
 
 async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerId?: string }> {
