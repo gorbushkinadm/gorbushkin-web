@@ -66,10 +66,23 @@ describe('Server state', () => {
     expect(getServerConfig()).toEqual(CONFIG);
     expect(getServerSettings()).toEqual(SETTINGS);
     expect(mocks.setCachedSettings).toHaveBeenCalledWith('1000', SETTINGS);
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+
+  test('Starts from nothing, whatever the window has read before the start', async () => {
+    const { refreshServerState, startServerState, getServerSettings } = await load();
+    await refreshServerState();
+    expect(getServerSettings()).toEqual(SETTINGS);
+
+    mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, ingest_enabled: true });
+    startServerState();
+    expect(getServerSettings()).toBeUndefined();
+
+    await flush();
+    expect(getServerSettings()).toEqual({ ...SETTINGS, ingest_enabled: true });
   });
 
   test('Keeps the last answers when the server does not answer', async () => {
@@ -113,7 +126,7 @@ describe('Server state', () => {
     stopServerState();
 
     expect(getServerConfig()).toBeUndefined();
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(3);
 
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS * 2);
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);

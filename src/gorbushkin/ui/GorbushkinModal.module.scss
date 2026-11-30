@@ -1,3 +1,13 @@
+.section {
+  margin-bottom: 1.5rem;
+}
+
+.title {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: var(--font-weight-medium);
+}
+
 .row {
   display: flex;
   gap: 1rem;
@@ -5,28 +15,166 @@
   padding: 0.375rem 0;
 }
 
-.label {
-  color: var(--color-text-secondary);
+.hint,
+.status,
+.error,
+.warning {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
+.label,
 .hint {
-  margin: 0.75rem 0 0;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
   color: var(--color-text-secondary);
 }
 
-.error {
-  margin: 0.75rem 0 0;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+.error,
+.failure {
   color: var(--color-error);
 }
 
 .button {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
 }
 
 .notice {
   margin-top: 1.5rem;
+}
+
+.switchRow {
+  margin: 0 -0.5rem;
+
+  :global(.ListItem-button) {
+    gap: 1rem;
+    justify-content: space-between;
+  }
+}
+
+.switchLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dayRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+
+  min-height: 2.75rem;
+
+  // On a phone the hours go under the name of the day
+  @media (max-width: 600px) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.25rem 0;
+  }
+}
+
+.dayName {
+  overflow: hidden;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.timeRange {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.timeLabel {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+
+  margin: 0;
+
+  color: var(--color-text-secondary);
+}
+
+.time {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--color-borders-input);
+  border-radius: var(--border-radius-default-small);
+
+  font: inherit;
+  color: var(--color-text);
+
+  background: var(--color-background);
+
+  &:focus {
+    border-color: var(--color-primary);
+    outline: none;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+// A line of its own across the row, so that every day keeps its hours in the same place
+.rangeNote {
+  grid-column: 1 / -1;
+
+  margin-top: -0.25rem;
+
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  text-align: end;
+
+  @media (max-width: 600px) {
+    margin-top: 0;
+    text-align: start;
+  }
+}
+
+.chatList {
+  overflow-y: auto;
+
+  max-height: 9rem;
+  margin: 0.5rem 0 0;
+  padding: 0 0 0 1.25rem;
+
+  font-size: 0.875rem;
+}
+
+.chatItem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journal {
+  overflow-y: auto;
+  max-height: 16rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.journalRow {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.journalTime {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.journalText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.journalDetail {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.success {
+  color: var(--color-text-green);
 }

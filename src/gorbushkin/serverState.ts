@@ -40,6 +40,9 @@ export function addServerStateListener(listener: NoneToVoidFunction) {
 }
 
 export function startServerState() {
+  // The window of the module may have read the settings for itself while the service was not running here.
+  // The service acts only on what the server tells after its start.
+  resetServerState();
   void refreshServerState();
   refreshInterval = window.setInterval(refreshServerState, REFRESH_INTERVAL_MS);
 }
