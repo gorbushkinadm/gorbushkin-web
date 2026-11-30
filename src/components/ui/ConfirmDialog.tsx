@@ -3,6 +3,7 @@ import { memo, useCallback, useRef } from '../../lib/teact/teact';
 
 import type { TextPart } from '../../types';
 
+import { PAGE_TITLE } from '../../config';
 import buildClassName from '../../util/buildClassName';
 
 import useKeyboardListNavigation from '../../hooks/useKeyboardListNavigation';
@@ -66,7 +67,7 @@ const ConfirmDialog: FC<OwnProps> = ({
   return (
     <Modal
       className={buildClassName('confirm', className)}
-      title={(title || (!noDefaultTitle ? lang('Telegram') : undefined))}
+      title={(title || (!noDefaultTitle ? PAGE_TITLE : undefined))}
       header={header}
       isOpen={isOpen}
       onClose={onClose}

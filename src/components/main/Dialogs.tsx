@@ -12,6 +12,7 @@ import type {
 import type { MessageList } from '../../types';
 import type { LangFn } from '../../util/localization';
 
+import { PAGE_TITLE } from '../../config';
 import { selectCurrentMessageList, selectTabState } from '../../global/selectors';
 import getReadableErrorText from '../../util/getReadableErrorText';
 import { renderTextWithEntities } from '../common/helpers/renderTextWithEntities';
@@ -88,7 +89,7 @@ const Dialogs = ({ dialogs, currentMessageList }: StateProps) => {
     );
   };
 
-  const renderTextDialog = (renderedText: TeactNode, title = 'Telegram') => {
+  const renderTextDialog = (renderedText: TeactNode, title = PAGE_TITLE) => {
     return (
       <Modal
         isOpen={isModalOpen}
@@ -151,7 +152,7 @@ function getErrorHeader(lang: LangFn, error: ApiDialogError) {
   }
 
   if (!error.hasErrorKey) {
-    return 'Telegram';
+    return PAGE_TITLE;
   }
 
   return lang('SomethingWentWrong');

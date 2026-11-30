@@ -5,6 +5,7 @@ import type {
   MediaContent,
 } from '../api/types';
 
+import { PAGE_TITLE } from '../config';
 import {
   getAudioHasCover, getChatAvatarHash, getChatTitle, getMediaHash, getMessageContent,
 } from '../global/helpers';
@@ -30,7 +31,7 @@ const useMessageMediaMetadata = (
   const { audio, voice } = message ? getMessageContent(message) : {} satisfies MediaContent;
   const title = audio ? (audio.title || audio.fileName) : voice ? lang('AttachAudio') : '';
   const artist = audio?.performer || (sender && getPeerTitle(lang, sender));
-  const album = (chat && getChatTitle(lang, chat)) || 'Telegram';
+  const album = (chat && getChatTitle(lang, chat)) || PAGE_TITLE;
 
   const audioCoverHash = (audio && getAudioHasCover(audio) && getMediaHash(audio, 'pictogram'));
   const avatarHash = sender && getChatAvatarHash(sender, 'big');

@@ -5,6 +5,7 @@ import { getActions } from '../../global';
 
 import type { ApiUser } from '../../api/types';
 
+import { PAGE_TITLE } from '../../config';
 import { getUserFullName } from '../../global/helpers';
 import renderText from '../common/helpers/renderText';
 
@@ -34,7 +35,7 @@ const BotTrustModal = ({ bot, type, shouldRequestWriteAccess }: OwnProps) => {
     cancelBotTrustRequest();
   }, []);
 
-  const title = type === 'game' ? lang('Telegram') : lang('BotOpenPageTitle');
+  const title = type === 'game' ? PAGE_TITLE : lang('BotOpenPageTitle');
   const text = useMemo(() => {
     switch (type) {
       case 'game':
