@@ -15,7 +15,14 @@ While the page is open in the tab that holds the Telegram connection, the module
 - sends the messages of the group chats the server has approved to the server, where the bot recognizes
   devices in them (`ingest.ts`).
 
-Both are off until the seller turns them on, and both stop when the tab is closed.
+Both are off until the seller turns them on, and both stop when the tab is closed. A reconnect does not stop
+them: while Telegram is out of reach the module only holds its work back, and it stops when another tab takes
+the connection over or the account logs out (`lifecycle.ts`).
+
+The seller runs the module from its window, the "Горбушкин" item of the main menu (`ui/`). The window binds
+the account to the bot, turns the auto-reply and the forwarding on, each after a consent, edits the hours of
+the auto-reply and shows the journal of what the module has done (`journal.ts`). It opens in any tab; the
+strings of the window are in Russian and live in the module, not in the language packs of Telegram.
 
 ## Setup
 
