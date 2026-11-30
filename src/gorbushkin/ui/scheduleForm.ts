@@ -1,0 +1,154 @@
+import {
+  GB_WEEKDAYS, type GbClientSettings, type GbSchedule, type GbTimeRange, type GbWeekday,
+} from '../types';
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TIME_LENGTH = 5;
+
+export type TimeRangeFields = {
+  from: string;
+  to: string;
+};
+
+export type DayFields = TimeRangeFields & {
+  isEnabled: boolean;
+};
+
+// The hours as the form holds them: whatever the inputs give, a time or not yet
+export type ScheduleForm = {
+  mode: GbSchedule['mode'];
+  timezone: string;
+  week: TimeRangeFields;
+  days: Record<GbWeekday, DayFields>;
+};
+
+export const WEEKDAY_LABELS: Record<GbWeekday, string> = {
+  mon: 'Понедельник',
+  tue: 'Вторник',
+  wed: 'Среда',
+  thu: 'Четверг',
+  fri: 'Пятница',
+  sat: 'Суббота',
+  sun: 'Воскресенье',
+};
+
+export function buildScheduleForm({ timezone, schedule }: GbClientSettings): ScheduleForm {
+  const { mode, week, days } = schedule;
+  const buildDay = (weekday: GbWeekday): DayFields => ({
+    isEnabled: days[weekday].enabled,
+    from: days[weekday].from,
+    to: days[weekday].to,
+  });
+
+  return {
+    mode,
+    timezone,
+    week: { from: week.from, to: week.to },
+    days: {
+      mon: buildDay('mon'),
+      tue: buildDay('tue'),
+      wed: buildDay('wed'),
+      thu: buildDay('thu'),
+      fri: buildDay('fri'),
+      sat: buildDay('sat'),
+      sun: buildDay('sun'),
+    },
+  };
+}
+
+// The switches stay as the server has them: the form edits the hours only.
+// The server keeps both the hours of the week and the hours of the days whatever the mode is, so the part
+// the form does not show, or a day that is off, goes back as it was when the form holds no time for it.
+export function applyScheduleForm(settings: GbClientSettings, form: ScheduleForm): GbClientSettings {
+  const { week, days } = settings.schedule;
+  const buildDay = (weekday: GbWeekday) => ({
+    enabled: form.days[weekday].isEnabled,
+    ...pickTimeRange(form.days[weekday], days[weekday]),
+  });
+
+  return {
+    ...settings,
+    timezone: form.timezone,
+    schedule: {
+      mode: form.mode,
+      week: pickTimeRange(form.week, week),
+      days: {
+        mon: buildDay('mon'),
+        tue: buildDay('tue'),
+        wed: buildDay('wed'),
+        thu: buildDay('thu'),
+        fri: buildDay('fri'),
+        sat: buildDay('sat'),
+        sun: buildDay('sun'),
+      },
+    },
+  };
+}
+
+// What stops the form from being saved, in the seller's words. Only what the seller sees and has turned on
+// is checked: the rest is saved as it was.
+export function getScheduleFormError(form: ScheduleForm) {
+  if (!form.timezone) return 'Укажите часовой пояс.';
+
+  if (form.mode === 'week') {
+    return isValidTimeRange(form.week) ? undefined : 'Укажите время «с» и «по».';
+  }
+
+  const brokenDay = GB_WEEKDAYS.find((weekday) => (
+    form.days[weekday].isEnabled && !isValidTimeRange(form.days[weekday])
+  ));
+
+  return brokenDay ? `${WEEKDAY_LABELS[brokenDay]}: укажите время «с» и «по».` : undefined;
+}
+
+// A schedule that is correct and still lets no answer out
+export function getScheduleFormWarning(form: ScheduleForm) {
+  if (form.mode !== 'days' || GB_WEEKDAYS.some((weekday) => form.days[weekday].isEnabled)) return undefined;
+
+  return 'Ни один день не включён: автоответ не будет работать.';
+}
+
+export function getIsScheduleFormChanged(settings: GbClientSettings, form: ScheduleForm) {
+  const saved = buildScheduleForm(settings);
+
+  return form.mode !== saved.mode
+    || form.timezone !== saved.timezone
+    || !isSameTimeRange(form.week, saved.week)
+    || GB_WEEKDAYS.some((weekday) => (
+      form.days[weekday].isEnabled !== saved.days[weekday].isEnabled
+      || !isSameTimeRange(form.days[weekday], saved.days[weekday])
+    ));
+}
+
+// How the server reads hours that are not a plain stretch of one day
+export function describeTimeRange({ from, to }: TimeRangeFields) {
+  if (!isValidTime(from) || !isValidTime(to)) return undefined;
+  if (from === to) return 'круглые сутки';
+  // Times of one format compare as strings
+  if (to < from) return `до ${to} следующего дня`;
+
+  return undefined;
+}
+
+export function isValidTime(value: string) {
+  return TIME_RE.test(value);
+}
+
+// A time input can add seconds to its value. The server takes hours and minutes.
+export function normalizeTimeInput(value: string) {
+  const time = value.slice(0, TIME_LENGTH);
+
+  return isValidTime(time) ? time : value;
+}
+
+function isValidTimeRange({ from, to }: TimeRangeFields) {
+  return isValidTime(from) && isValidTime(to);
+}
+
+function isSameTimeRange(a: TimeRangeFields, b: TimeRangeFields) {
+  return a.from === b.from && a.to === b.to;
+}
+
+function pickTimeRange(fields: TimeRangeFields, saved: GbTimeRange): GbTimeRange {
+  return isValidTimeRange(fields) ? { from: fields.from, to: fields.to } : { from: saved.from, to: saved.to };
+}

@@ -1,0 +1,187 @@
+import type { ApiUser } from '../../api/types';
+import type { AutoReplyState, CheckResult } from '../autoReply';
+import type { BindingError } from '../binding';
+import type { GbJournalEntry } from '../journal';
+import type { GbAutoreplyStatus, GbClientConfig, GbClientSettings } from '../types';
+
+const STATUS_NO_ANSWER = 0;
+const STATUS_BAD_REQUEST = 400;
+const STATUS_UNAUTHORIZED = 401;
+
+// Where the service of the module is, as seen from this tab
+export type ServiceStatus = 'active' | 'offline' | 'otherTab' | 'starting';
+
+export const SERVICE_STATUS_LABELS: Record<ServiceStatus, string> = {
+  active: 'работает',
+  offline: 'ждёт связи с Telegram',
+  otherTab: 'работает в другой вкладке',
+  starting: 'подключается',
+};
+
+export const BINDING_ERROR_LABELS: Record<BindingError, string> = {
+  notConfigured: 'Клиент собран без адреса сервера или имени бота.',
+  notReady: 'Клиент ещё подключается к Telegram или работает в другой вкладке.',
+  botNotFound: 'Бот не найден в Telegram.',
+  sendFailed: 'Не удалось отправить боту команду /login.',
+  noLink: 'Бот не прислал ссылку для входа.',
+  linkExpired: 'Ссылка для входа истекла или уже использована. Попробуйте ещё раз.',
+  serverUnavailable: 'Сервер не ответил. Попробуйте позже.',
+  accountMismatch: 'Бот выдал ссылку для другого аккаунта.',
+  unexpected: 'Не удалось подключиться.',
+};
+
+export const AUTOREPLY_STATUS_LABELS: Record<GbAutoreplyStatus, string> = {
+  sent: 'Отправлено',
+  buyer_not_found: 'Покупатель не найден',
+  buyer_refused: 'Покупатель закрыл личку',
+  flood_wait: 'Telegram попросил подождать',
+  spam_limited: 'Telegram ограничил аккаунт',
+  unknown: 'Итог неизвестен',
+  failed: 'Ошибка',
+};
+
+export function getServiceStatus({
+  isActive, isOnline, isMasterTab,
+}: {
+  isActive: boolean;
+  isOnline: boolean;
+  isMasterTab: boolean;
+}): ServiceStatus {
+  // Telegram updates reach one tab only, and the service runs there
+  if (!isMasterTab) return 'otherTab';
+  if (!isActive) return 'starting';
+
+  return isOnline ? 'active' : 'offline';
+}
+
+export function getServerStatusLabel(isConfigured: boolean, isAvailable?: boolean) {
+  if (!isConfigured) return 'не настроен';
+  if (isAvailable === undefined) return 'проверяем…';
+
+  return isAvailable ? 'доступен' : 'недоступен';
+}
+
+// One line about the auto-reply. The schedule and the pause are known from the last answer of the server:
+// the client does not count the hours itself.
+export function getAutoReplyStatusLabel({
+  state, config, settings, serviceStatus, timeZone,
+}: {
+  state: AutoReplyState;
+  config?: GbClientConfig;
+  settings?: GbClientSettings;
+  serviceStatus: ServiceStatus;
+  timeZone?: string;
+}) {
+  if (!config || !settings) return 'Настройки ещё не получены с сервера';
+  if (!config.autoreply.enabled) return 'Выключен на сервере';
+  if (!settings.autoreply_enabled) return 'Выключен';
+
+  if (serviceStatus === 'otherTab') return 'Включён, отвечает вкладка, в которой работает служба';
+  if (serviceStatus === 'starting') return 'Включён, служба подключается';
+
+  const queue = state.queueLength ? `, в очереди: ${state.queueLength}` : '';
+  if (serviceStatus === 'offline') return `Включён, ждёт связи с Telegram${queue}`;
+  if (state.pausedUntil) {
+    return `Пауза до ${formatDateTime(state.pausedUntil, timeZone)} после ограничения Telegram${queue}`;
+  }
+
+  switch (state.lastEmptyReason) {
+    case 'server_disabled':
+      return `Выключен на сервере${queue}`;
+    case 'disabled':
+      return `Выключен${queue}`;
+    case 'schedule':
+      return `Вне расписания${queue}`;
+    default:
+      return `Работает${queue}`;
+  }
+}
+
+// The answer to "Check now", in the seller's words
+export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
+  if (taskCount) {
+    return `Взято ${taskCount} ${pluralize(taskCount, 'задание', 'задания', 'заданий')}, ответы уходят по очереди.`;
+  }
+
+  if (error === 'NOT_RUNNING') return 'Служба работает в другой вкладке или ещё подключается.';
+  if (error === 'OFFLINE') return 'Нет связи с Telegram.';
+  if (error) return `Не удалось спросить сервер: ${error}`;
+
+  switch (reason) {
+    case 'server_disabled':
+      return 'Автоответ выключен на сервере.';
+    case 'disabled':
+      return 'Автоответ выключен.';
+    case 'schedule':
+      return 'Сейчас время вне расписания.';
+    case 'paused':
+      return 'Действует пауза после ограничения Telegram.';
+    default:
+      return 'Новых заявок, на которые у вас есть цены, нет.';
+  }
+}
+
+export function getSaveErrorLabel(status: number | undefined, message: string) {
+  if (status === STATUS_BAD_REQUEST) return `Сервер не принял настройки: ${message}`;
+  if (status === STATUS_UNAUTHORIZED) return 'Бот не подключён.';
+  if (status === STATUS_NO_ANSWER) return 'Сервер не ответил. Попробуйте позже.';
+
+  return `Не удалось сохранить: ${message}`;
+}
+
+// What happened, for a journal line
+export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
+  if (type === 'autoreply') return 'Автоответ';
+  if (type === 'bound' || type === 'bindingFailed') return 'Подключение к боту';
+
+  return type;
+}
+
+// How it ended
+export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+  if (type === 'bound') return 'Подключено';
+  if (type === 'bindingFailed') return 'Ошибка';
+
+  return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
+}
+
+export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+  return type === 'bindingFailed' || (type === 'autoreply' && status !== 'sent');
+}
+
+// The name the seller knows the buyer by, or at least their id
+export function getPeerName(user?: Pick<ApiUser, 'firstName' | 'lastName' | 'usernames'>, peerId?: string) {
+  const fullName = [user?.firstName, user?.lastName].filter(Boolean).join(' ');
+  if (fullName) return fullName;
+
+  const username = user?.usernames?.find(({ isActive }) => isActive)?.username;
+  if (username) return `@${username}`;
+
+  return peerId ? `id ${peerId}` : '';
+}
+
+// Day, month and time of the device, or of `timeZone`
+export function formatDateTime(date: number, timeZone?: string, withSeconds = false) {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: withSeconds ? '2-digit' : undefined,
+    hourCycle: 'h23',
+    timeZone,
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
+  const time = [get('hour'), get('minute'), withSeconds ? get('second') : undefined].filter(Boolean).join(':');
+
+  return `${time} ${get('day')}.${get('month')}`;
+}
+
+export function pluralize(count: number, one: string, few: string, many: string) {
+  const lastTwo = Math.abs(count) % 100;
+  const last = lastTwo % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return many;
+  if (last === 1) return one;
+
+  return last >= 2 && last <= 4 ? few : many;
+}
