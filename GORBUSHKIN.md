@@ -75,10 +75,9 @@ The values are built into the files, so changing one means building again.
 npm run build:production
 ```
 
-The build is in `dist/gorbushkin/`, and the contents of that folder are what the server gets. Two things in
-it come from upstream and are not for this site: `get/`, the download pages of Telegram's own desktop apps,
-which nothing links to, and `img-apple-160/_unknowns.php`, a helper of the emoji set. Leave them out or close
-them on the server, as the example below does.
+The build is in `dist/gorbushkin/`, and the contents of that folder are what the server gets. The branding
+plugin has already taken out of it what upstream ships for itself: `get/`, the download pages of Telegram's
+own desktop apps, and a helper script of the emoji set.
 
 The site is served over HTTPS from an origin of its own, not from a folder of the main site. The Telegram
 session of the seller is kept in the browser storage of that origin, and whatever else lives on the origin
@@ -120,17 +119,9 @@ server {
         add_header Cache-Control "no-cache";
     }
 
-    # Nothing runs here, the stray script of the emoji set included. Kept above the next rule,
-    # which would match it otherwise.
-    location ~ \.php$ {
-        return 404;
-    }
     # Emoji pictures are named by their code points and change only with the emoji set of upstream
     location ~ "^/img-apple-(64|160)/" {
         add_header Cache-Control "public, max-age=2592000";
-    }
-    location /get/ {
-        return 404;
     }
 }
 
@@ -212,7 +203,9 @@ is added with `git add -f`.
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
 | `src/components/left/main/LeftSideMenuItems.tsx` | Menu item that opens the module window |
 | `src/components/auth/Auth.tsx` | "Unofficial client" notice on the login screens |
-| `src/util/localization/index.ts` | Renames the app in the login screen titles |
+| `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
+| `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |
+| `src/hooks/useMessageMediaMetadata.ts`, `src/util/passcode/passkey.ts` | The name of the app in the media controls of the system and in a passkey |
 | `src/util/websync.ts` | No login state sync with `t.me` |
 | `vite.config.ts` | Branding plugin; no `_websync_` script sources in the CSP |
 | `public/favicon*`, `public/apple-touch-icon*`, `public/icon-*`, `src/assets/telegram-logo*.svg` | Placeholder icons under the upstream names |
@@ -228,5 +221,15 @@ npm run check
 npm run test
 ```
 
-The branding plugin fails the build when `index.html` gains a new mention of Telegram, which is the signal
-to update its replacements.
+The client never calls itself Telegram: that is a condition of Telegram for third-party clients, and a site
+that does gets marked as phishing. Telegram as the service the client works with is named freely. After an
+update from upstream three things watch over this:
+
+- The branding plugin (`plugins/gorbushkinBranding.ts`) fails the build, and for `index.html` the dev server
+  as well, when a static page mentions Telegram: `index.html`, the manifests, the page of a failed share, the
+  page of an unsupported browser, or a page upstream has added. It also fails when a page it rewrites has
+  changed. Its lists of replacements and of allowed mentions are what to update.
+- `src/gorbushkin/branding.test.ts` fails when the fallback language file gains a string in which the app
+  names itself. Such a string gets its key into `src/gorbushkin/branding.ts`.
+- The same test fails when the code titles something with `lang('Telegram')` or a literal `'Telegram'`. Such
+  a place takes `PAGE_TITLE` of `src/config.ts`.
