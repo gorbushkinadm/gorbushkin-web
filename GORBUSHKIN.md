@@ -24,6 +24,14 @@ the account to the bot, turns the auto-reply and the forwarding on, each after a
 the auto-reply and shows the journal of what the module has done (`journal.ts`). It opens in any tab; the
 strings of the window are in Russian and live in the module, not in the language packs of Telegram.
 
+The client and the main site of the bot are two sites with one pair of tabs, "Отвечать вручную" and
+"Отвечать автоматически" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
+first tab is the current one there; here the second one is, and the first is a link to the main site. The
+tabs stand at the top of the left column, above the search and the chat list, on the chat list screen of
+both the desktop and the phone layout. The login screens carry the same link next to the "unofficial client"
+notice, for whoever does not want to sign in to Telegram here. The link always opens a new browser tab: the
+client answers only while its page stays open, so the main site must not replace it.
+
 ## Setup
 
 ```sh
@@ -38,6 +46,7 @@ npm i
 | `BASE_URL` | Public address of the deployment; a build without it fails |
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
+| `VITE_GB_SITE_URL` | Address of the main site, where the "Отвечать вручную" tab leads; without it no tabs are shown |
 
 A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
 binds the account with it. Production builds do not contain this code.
@@ -67,6 +76,7 @@ The `.env` of the build:
 | `BASE_URL` | The public address, for example `https://auto.gorbushkinbot.ru/`; it goes into the links of `index.html` |
 | `VITE_GB_API_URL` | The origin under which `notification_api` answers, the same one the site of the bot uses |
 | `VITE_GB_BOT_USERNAMES` | The bot that sends the notifications and answers `/login` |
+| `VITE_GB_SITE_URL` | The address of the main site, for example `https://gorbushkinbot.ru` |
 
 The `NODE_ENV=development` line of `.env.example` must not be there: with it Vite makes a development build.
 The values are built into the files, so changing one means building again.
@@ -202,7 +212,8 @@ is added with `git add -f`.
 | `src/global/actions/all.ts` | Imports the module |
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
 | `src/components/left/main/LeftSideMenuItems.tsx` | Menu item that opens the module window |
-| `src/components/auth/Auth.tsx` | "Unofficial client" notice on the login screens |
+| `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column |
+| `src/components/auth/Auth.tsx` | "Unofficial client" notice on the login screens, with the link to the main site |
 | `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
 | `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |
 | `src/hooks/useMessageMediaMetadata.ts`, `src/util/passcode/passkey.ts` | The name of the app in the media controls of the system and in a passkey |

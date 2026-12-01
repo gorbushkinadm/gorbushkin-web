@@ -26,7 +26,20 @@
   }
 }
 
+// The link back to the main site stands in the same line, so that the notice takes no more of a screen
+// than it did; the name only tells the rule below that the notice has grown longer
+.siteLink {
+  white-space: nowrap;
+}
+
 // The login forms scroll under the notice, so they keep room for their last control above it
 :global(.Auth .auth-form) {
   padding-bottom: 3.5rem;
+}
+
+// On a phone the longer notice can take a third line
+@media (max-width: 600px) {
+  :global(.Auth):has(.siteLink) :global(.auth-form) {
+    padding-bottom: 4.75rem;
+  }
 }

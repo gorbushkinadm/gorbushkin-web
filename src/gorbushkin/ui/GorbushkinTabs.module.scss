@@ -1,0 +1,55 @@
+// The look of the same tabs on the main site: two labels in the middle of a thin bar,
+// a line under the current one
+
+.root {
+  // The tabs look at the width of the column they stand in, which the seller can drag
+  container-type: inline-size;
+  display: flex;
+  // The left column gives the rest of its height to the chat list, which shrinks by this bar and scrolls as before
+  flex-shrink: 0;
+  justify-content: center;
+
+  height: 2.25rem;
+  padding: 0 0.25rem;
+  border-bottom: 1px solid var(--color-borders);
+
+  background: var(--color-background);
+}
+
+.tab {
+  overflow: hidden;
+  flex-shrink: 1;
+
+  min-width: 0;
+  padding: 0 0.75rem;
+  // The same line under both, so that the current one does not shift its label
+  border-bottom: 2px solid transparent;
+
+  font-size: 0.8125rem;
+  line-height: calc(2.25rem - 3px);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  transition: color 150ms;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--color-text);
+    text-decoration: none;
+  }
+}
+
+.current {
+  border-bottom-color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+
+// The left column can be as narrow as 16rem, where both labels fit only when set tighter
+@container (max-width: 20.5rem) {
+  .tab {
+    padding: 0 0.25rem;
+    font-size: 0.6875rem;
+  }
+}

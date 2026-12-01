@@ -4,6 +4,8 @@ export const GB_API_URL = (import.meta.env.VITE_GB_API_URL || '').trim().replace
 // The first bot receives `/login`; a message from any of them is a signal for the client
 export const GB_BOT_USERNAMES = parseBotUsernames(import.meta.env.VITE_GB_BOT_USERNAMES);
 export const IS_GB_CONFIGURED = Boolean(GB_API_URL && GB_BOT_USERNAMES.length);
+// The main site, where the seller answers by hand. Empty when the build names none.
+export const GB_SITE_URL = parseSiteUrl(import.meta.env.VITE_GB_SITE_URL);
 
 export function parseBotUsernames(value?: string) {
   const usernames = (value || '')
@@ -12,4 +14,18 @@ export function parseBotUsernames(value?: string) {
     .filter(Boolean);
 
   return Array.from(new Set(usernames));
+}
+
+// The address becomes a link on the page, so only a web address is taken
+export function parseSiteUrl(value?: string) {
+  const address = (value || '').trim();
+
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return '';
+  }
+
+  return url.protocol === 'https:' || url.protocol === 'http:' ? address : '';
 }
