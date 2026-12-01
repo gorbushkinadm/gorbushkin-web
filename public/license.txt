@@ -1,0 +1,10 @@
+Gorbushkin Chat is an unofficial web client for Telegram, built from the source
+code of Telegram Web A. It is free software, distributed under the terms of the
+GNU General Public License, version 3 (GPL-3.0):
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+The complete source code of this build, with the changes made to the original,
+is available at:
+https://github.com/gorbushkinadm/gorbushkin-web
+
+Gorbushkin Chat is not affiliated with Telegram.

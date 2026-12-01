@@ -167,7 +167,9 @@ server side is rolled out is in `docs/client-api.md` of the bot repository, sect
 
 `SOURCE_CODE_URL` in `src/gorbushkin/branding.ts` has to lead to the public repository of this fork. The
 client is given out to everybody who opens the site, and GPL-3.0 asks that the source of what is given out
-be available to them; the "unofficial client" notice links to it.
+be available to them. Two places point to it: the "unofficial client" notice in the window of the module,
+and `license.txt` in the root of the build (`public/license.txt`), for whoever has not signed in. The login
+screens carry no such link. When the address changes, it changes in both; a test compares them.
 
 ## Live check on a developer machine
 

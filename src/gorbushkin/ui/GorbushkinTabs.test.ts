@@ -82,10 +82,34 @@ describe('Notice of the unofficial client', () => {
     expect(container.textContent).toContain('Неофициальный клиент. Работает на Telegram API');
   });
 
-  test('Stays as it was in a build that names no main site', async () => {
+  test('Is plain text on the login screens of a build that names no main site', async () => {
     const container = await render('', true);
 
-    expect(container.textContent).not.toContain('Отвечать вручную');
-    expect(container.querySelectorAll('a').length).toBe(1);
+    expect(container.textContent).toBe('Неофициальный клиент. Работает на Telegram API');
+    expect(container.querySelectorAll('a').length).toBe(0);
+  });
+
+  test('Leads to the source code from the window of the module, and not from the login screens', async () => {
+    const { SOURCE_CODE_URL } = await import('../branding');
+
+    const inWindow = await render(SITE_URL, false);
+    const sourceLink = getLinkTo(inWindow, SOURCE_CODE_URL)!;
+    expect(sourceLink.textContent).toBe('Исходный код');
+    expect(sourceLink.getAttribute('target')).toBe('_blank');
+
+    const onLogin = await render(SITE_URL, true);
+    expect(getLinkTo(onLogin, SOURCE_CODE_URL)).toBeUndefined();
+    expect(onLogin.textContent).not.toContain('Исходный код');
+  });
+
+  // Whoever is handed the build without signing in still has to be told where its source is
+  test('Is backed by `license.txt` of the build, which names the license and the same address', async () => {
+    const { readFileSync } = await import('fs');
+    const { resolve } = await import('path');
+    const { SOURCE_CODE_URL } = await import('../branding');
+
+    const notice = readFileSync(resolve(process.cwd(), 'public/license.txt'), 'utf8');
+    expect(notice).toContain(SOURCE_CODE_URL);
+    expect(notice).toContain('GNU General Public License, version 3');
   });
 });
