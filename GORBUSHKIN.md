@@ -64,7 +64,7 @@ The `.env` of the build:
 | Variable | Value |
 | --- | --- |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The application registered for this client at [my.telegram.org](https://my.telegram.org) |
-| `BASE_URL` | The public address, for example `https://chat.gorbushkinbot.ru/`; it goes into the links of `index.html` |
+| `BASE_URL` | The public address, for example `https://auto.gorbushkinbot.ru/`; it goes into the links of `index.html` |
 | `VITE_GB_API_URL` | The origin under which `notification_api` answers, the same one the site of the bot uses |
 | `VITE_GB_BOT_USERNAMES` | The bot that sends the notifications and answers `/login` |
 
@@ -87,10 +87,10 @@ cryptography the module uses.
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name chat.gorbushkinbot.ru;
+    server_name auto.gorbushkinbot.ru;
 
-    ssl_certificate     /etc/letsencrypt/live/chat.gorbushkinbot.ru/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/chat.gorbushkinbot.ru/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/auto.gorbushkinbot.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/auto.gorbushkinbot.ru/privkey.pem;
 
     root /var/www/gorbushkin-chat;
     index index.html;
@@ -127,7 +127,7 @@ server {
 
 server {
     listen 80;
-    server_name chat.gorbushkinbot.ru;
+    server_name auto.gorbushkinbot.ru;
     return 301 https://$host$request_uri;
 }
 ```
@@ -147,8 +147,8 @@ Things to know about what is served:
   should be `application/wasm`, `.webmanifest` — `application/manifest+json`, `.avif` — `image/avif`.
 
   ```sh
-  curl -sI https://chat.gorbushkinbot.ru/assets/decoderWorker.min.wasm | grep -i content-type
-  curl -sI https://chat.gorbushkinbot.ru/site.webmanifest | grep -i content-type
+  curl -sI https://auto.gorbushkinbot.ru/assets/decoderWorker.min.wasm | grep -i content-type
+  curl -sI https://auto.gorbushkinbot.ru/site.webmanifest | grep -i content-type
   ```
 
 On the server of the bot, `CORS_ORIGIN` of `notification_api` has to name the origin of the client next to
