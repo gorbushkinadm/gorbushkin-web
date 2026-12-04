@@ -7,10 +7,12 @@ import type { GlobalState } from '../../global/types';
 
 import { IS_TAURI } from '../../util/browser/globalEnvironment';
 import { IS_MAC_OS, PLATFORM_ENV } from '../../util/browser/windowEnvironment';
+import useLandingGate from '../../gorbushkin/ui/useLandingGate';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useHistoryBack from '../../hooks/useHistoryBack';
 
+import GorbushkinLanding from '../../gorbushkin/ui/GorbushkinLanding';
 import GorbushkinNotice from '../../gorbushkin/ui/GorbushkinNotice';
 import Transition from '../ui/Transition';
 import AuthCode from './AuthCode.async';
@@ -53,6 +55,11 @@ const Auth = ({
     authState !== 'authorizationStateReady' ? authState : undefined,
     true,
   );
+
+  const [hasEnteredClient, enterClient] = useLandingGate();
+  if (!hasEnteredClient) {
+    return <GorbushkinLanding onEnter={enterClient} />;
+  }
 
   function getScreen() {
     switch (renderingAuthState) {

@@ -1,0 +1,112 @@
+// The page that introduces the client. It is laid out on its own and not on the classes of the login
+// screens: it is meant to look like this site, not like the app it is built from.
+
+.root {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+
+  height: 100%;
+  padding: 2rem 1rem 1rem;
+
+  color: var(--color-text);
+
+  background: var(--color-background);
+}
+
+.card {
+  width: 100%;
+  max-width: 32rem;
+  margin: auto 0;
+}
+
+.logo {
+  display: block;
+
+  width: 6rem;
+  height: 6rem;
+  margin: 0 auto 1.25rem;
+  border-radius: 1.5rem;
+}
+
+.title {
+  margin: 0 0 0.5rem;
+
+  font-size: 1.75rem;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.lead {
+  margin: 0 0 1.5rem;
+
+  font-size: 1rem;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.features {
+  margin: 0 0 1.5rem;
+  padding: 0 0 0 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.feature {
+  margin-bottom: 0.5rem;
+}
+
+.disclaimer {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-borders);
+  border-radius: 0.75rem;
+
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.enter {
+  cursor: pointer;
+
+  display: block;
+
+  width: 100%;
+  height: 3.25rem;
+  border: none;
+  border-radius: 0.75rem;
+
+  font-size: 1rem;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-white);
+
+  background: var(--color-primary);
+
+  transition: background-color 150ms;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--color-primary-shade);
+  }
+}
+
+.footer {
+  margin: 1.5rem 0 0;
+
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.link {
+  color: var(--color-links);
+
+  &:hover {
+    text-decoration: underline;
+  }
+}

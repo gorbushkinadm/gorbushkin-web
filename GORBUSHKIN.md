@@ -32,6 +32,13 @@ both the desktop and the phone layout. The login screens carry the same link nex
 notice, for whoever does not want to sign in to Telegram here. The link always opens a new browser tab: the
 client answers only while its page stays open, so the main site must not replace it.
 
+A visitor who is not signed in does not land on the login screens. The first page is the client's own
+(`ui/GorbushkinLanding.tsx`): what the site is, whose it is, what it does with the account, that it is not
+Telegram, and one button that leads to the login. A page that opens straight on a Telegram login on a domain
+that is not Telegram's is what a phishing page looks like: two days after the first deployment Google Safe
+Browsing marked the address as deceptive, and browsers put a red warning in front of it. The step past the
+page is remembered for the browser tab only (`landingGate.ts`), so every new visit starts from it.
+
 ## Setup
 
 ```sh
@@ -215,7 +222,7 @@ is added with `git add -f`.
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
 | `src/components/left/main/LeftSideMenuItems.tsx` | Menu item that opens the module window |
 | `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column |
-| `src/components/auth/Auth.tsx` | "Unofficial client" notice on the login screens, with the link to the main site |
+| `src/components/auth/Auth.tsx` | The page that introduces the client, shown before the login screens; the "unofficial client" notice on them, with the link to the main site |
 | `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
 | `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |
 | `src/hooks/useMessageMediaMetadata.ts`, `src/util/passcode/passkey.ts` | The name of the app in the media controls of the system and in a passkey |
