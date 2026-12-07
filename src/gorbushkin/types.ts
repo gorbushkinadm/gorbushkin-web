@@ -41,8 +41,48 @@ export type GbSchedule = {
 export type GbClientSettings = {
   autoreply_enabled: boolean;
   ingest_enabled: boolean;
+  // Whether the answered dialogs are gathered in a chat folder of Telegram. 'unasked' until the seller has
+  // said yes or no, which is `null` on the wire. Absent when the server knows no folders: then the client
+  // offers none.
+  folder_enabled?: boolean | 'unasked';
   timezone: string;
   schedule: GbSchedule;
+};
+
+export type GbFolderChat = {
+  // The buyer's Telegram id, which is also the id of the dialog with them
+  chat_id: number;
+  // Unix seconds, when the client last answered there
+  added_at: number;
+  // Whether the folder of Telegram names the dialog. The rest is shown in the folder by this client alone.
+  in_telegram: boolean;
+};
+
+// What the server keeps about the folder of the answers. The dialogs come the oldest first, and the first one
+// that is in the folder of Telegram is the next to be moved out of it.
+export type GbFolder = {
+  // The id Telegram knows the folder by. Absent until a client has made it, which is `null` on the wire.
+  folder_id?: number;
+  chats: GbFolderChat[];
+};
+
+export type GbFolderChatUpdate = {
+  chat_id: number;
+  in_telegram: boolean;
+  // The client has just answered there: the dialog becomes the newest of the list
+  fresh?: true;
+};
+
+export type GbFolderUpdate = {
+  // The folder this client has made. The server keeps it only when it keeps none.
+  folder_id?: number;
+  // The folder is gone from Telegram; with `disable` the seller's switch goes off in the same step
+  forget?: true;
+  disable?: true;
+  chats?: GbFolderChatUpdate[];
+  // Marked as being in the folder of Telegram and not found there
+  missing?: number[];
+  removed?: number[];
 };
 
 export type GbAutoreplyTask = {

@@ -24,6 +24,7 @@ import useFlag from '../../hooks/useFlag';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AutoReplySection from './AutoReplySection';
+import FolderSection from './FolderSection';
 import GorbushkinNotice from './GorbushkinNotice';
 import IngestSection from './IngestSection';
 import JournalSection from './JournalSection';
@@ -136,6 +137,15 @@ const GorbushkinPanel = () => {
             isSaving={isSaving}
             onSave={handleSave}
           />
+          {/* A server that knows no folders says nothing about the switch, and there is nothing to offer */}
+          {settings.folder_enabled !== undefined && (
+            <FolderSection
+              settings={settings}
+              serviceStatus={serviceStatus}
+              isSaving={isSaving}
+              onSave={handleSave}
+            />
+          )}
           <ScheduleSection settings={settings} isSaving={isSaving} onSave={handleSave} />
           {Boolean(config?.ingest.allowed) && (
             <IngestSection

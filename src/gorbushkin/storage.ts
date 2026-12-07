@@ -7,6 +7,21 @@ const JWT_KEY = `${KEY_PREFIX}jwt`;
 const DEVICE_ID_KEY = `${KEY_PREFIX}device_id`;
 const SETTINGS_KEY = `${KEY_PREFIX}settings`;
 const REPORTS_KEY = `${KEY_PREFIX}reports`;
+const FOLDER_KEY = `${KEY_PREFIX}folder`;
+
+// What every tab needs to show the folder of the answers. The tab of the service writes it, the rest read it.
+export type GbFolderView = {
+  // The id Telegram knows the folder by, when there is one
+  folderId?: number;
+  // The dialogs of the folder that the folder of Telegram does not name
+  extraChatIds: string[];
+};
+
+type StoredFolderView = GbFolderView & {
+  userId: string;
+};
+
+const folderViewListeners = new Set<NoneToVoidFunction>();
 
 type StoredJwt = {
   userId: string;
@@ -67,6 +82,8 @@ export function getCachedSettings(currentUserId: string) {
 
 export function setCachedSettings(userId: string, settings: GbClientSettings) {
   writeJson(SETTINGS_KEY, { userId, settings } satisfies StoredSettings);
+  // The seller's switch of the folder is a part of the settings
+  notifyFolderViewListeners();
 }
 
 // Reports the server has not confirmed yet. They outlive a reload: the server answers a repeated one the same.
@@ -91,11 +108,48 @@ export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) 
   writeJson(REPORTS_KEY, { userId, reports } satisfies StoredReports);
 }
 
+export function getCachedFolderView(currentUserId: string): GbFolderView | undefined {
+  const stored = readJson<Partial<StoredFolderView>>(FOLDER_KEY);
+  if (!stored) return undefined;
+
+  const { userId, folderId, extraChatIds } = stored;
+  const isValid = userId === currentUserId
+    && (folderId === undefined || typeof folderId === 'number')
+    && Array.isArray(extraChatIds) && extraChatIds.every((id) => typeof id === 'string');
+  if (!isValid) {
+    localStorage.removeItem(FOLDER_KEY);
+    return undefined;
+  }
+
+  return { folderId, extraChatIds };
+}
+
+export function setCachedFolderView(userId: string, view: GbFolderView) {
+  writeJson(FOLDER_KEY, { userId, ...view } satisfies StoredFolderView);
+  notifyFolderViewListeners();
+}
+
 // Tells when another tab of this browser has replaced the token or the copy of the settings
 export function addSharedStorageListener(listener: NoneToVoidFunction) {
   window.addEventListener('storage', ({ key }) => {
     if (key === JWT_KEY || key === SETTINGS_KEY) listener();
   });
+}
+
+// Tells when what the folder of the answers looks like has been written anew: its dialogs, or the seller's
+// switch. The browser reports a write to every tab but the one that made it, so that tab is told from here.
+export function addFolderViewStorageListener(listener: NoneToVoidFunction) {
+  if (!folderViewListeners.size) {
+    window.addEventListener('storage', ({ key }) => {
+      if (key === FOLDER_KEY || key === SETTINGS_KEY) notifyFolderViewListeners();
+    });
+  }
+
+  folderViewListeners.add(listener);
+}
+
+function notifyFolderViewListeners() {
+  folderViewListeners.forEach((listener) => listener());
 }
 
 function readJson<T extends object>(key: string) {

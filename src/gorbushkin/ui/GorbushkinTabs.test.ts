@@ -6,9 +6,11 @@ const SITE_URL = 'https://gorbushkinbot.ru';
 
 // The address is read from the build settings when the module loads, so every case loads the modules anew,
 // the renderer among them: a component is drawn by the copy of the renderer it was built with
-async function render(siteUrl: string, isOnAuthScreen?: boolean) {
+async function render(siteUrl: string, isOnAuthScreen?: boolean, folderLinkId?: number) {
   vi.resetModules();
   vi.doMock('../config', () => ({ GB_SITE_URL: siteUrl }));
+  // The folder the way into the settings stands under is known from the state of the app and of the module
+  vi.doMock('./useGbFolderLinkId', () => ({ default: () => folderLinkId }));
 
   const { createElement } = await import('../../lib/teact/teact');
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
@@ -43,6 +45,7 @@ afterEach(() => {
   document.body.innerHTML = '';
   vi.doUnmock('../config');
   vi.doUnmock('./GorbushkinModal');
+  vi.doUnmock('./useGbFolderLinkId');
 });
 
 describe('Tabs of the two sites', () => {
@@ -94,6 +97,58 @@ describe('Way into the settings of the auto-reply', () => {
     const container = await render('');
 
     expect(container.textContent).toBe('Настройки автоответов');
+  });
+
+  test('Leaves this place while the seller has the folder of the answers, and the tabs stay', async () => {
+    const container = await render(SITE_URL, undefined, 2);
+
+    expect(container.querySelector('button')).toBeNull();
+    expect(Array.from(container.querySelector('nav')!.children).map((tab) => tab.textContent))
+      .toEqual(['Автоответчик', 'Ручные ответы']);
+  });
+});
+
+describe('Way into the settings under the folder of the answers', () => {
+  async function renderFolderLink(folderId: number | undefined, folderLinkId: number | undefined) {
+    vi.resetModules();
+    vi.doMock('../config', () => ({ GB_SITE_URL: SITE_URL }));
+    vi.doMock('./useGbFolderLinkId', () => ({ default: () => folderLinkId }));
+
+    const { createElement } = await import('../../lib/teact/teact');
+    const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
+    vi.doMock('./GorbushkinModal', () => ({
+      default: ({ isOpen }: { isOpen: boolean }) => (
+        isOpen ? createElement('div', { className: 'settings-window' }) : undefined
+      ),
+    }));
+    const { default: GorbushkinFolderLink } = await import('./GorbushkinFolderLink');
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    TeactDOM.render(createElement(GorbushkinFolderLink, { folderId }), container);
+
+    return container;
+  }
+
+  test('Stands there and opens the window of the module', async () => {
+    const container = await renderFolderLink(2, 2);
+
+    const button = container.querySelector('button')!;
+    expect(button.textContent).toBe('Настройки автоответов');
+
+    button.click();
+    await vi.waitFor(() => expect(container.querySelector('.settings-window')).not.toBeNull());
+  });
+
+  test.each([
+    ['another folder', 3, 2],
+    ['all the chats', undefined, 2],
+    ['any folder of a seller who keeps none for the answers', 2, undefined],
+    ['all the chats of a seller who keeps no such folder', undefined, undefined],
+  ])('Is not shown under %s', async (_, folderId, folderLinkId) => {
+    const container = await renderFolderLink(folderId, folderLinkId);
+
+    expect(container.textContent).toBe('');
   });
 });
 

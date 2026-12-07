@@ -1,0 +1,439 @@
+import { getActions, getGlobal } from '../global';
+
+import type { ApiChatFolder } from '../api/types';
+import type { GbFolder, GbFolderChatUpdate, GbFolderUpdate } from './types';
+
+import { GB_BOT_USERNAMES } from './config';
+import { fetchChatByUsername } from '../global/actions/api/chats';
+import { selectBot, selectUser } from '../global/selectors';
+import { selectCurrentLimit } from '../global/selectors/limits';
+import { callApi } from '../api/gramjs';
+import { FOLDER_TITLE } from './ui/labels';
+import { fetchFolder, updateFolder } from './backend';
+import { getErrorText } from './errors';
+import { planFolderChange } from './folderPlan';
+import { setGbFolderView } from './folderView';
+import { addJournalEntry } from './journal';
+import { addOnlineListener, getIsOnline } from './lifecycle';
+import { logGb } from './log';
+import { addServerStateListener, getServerSettings, refreshServerState } from './serverState';
+import { getJwt } from './storage';
+
+// The folder of the answers: a chat folder in the seller's Telegram with the bot pinned and every dialog the
+// auto-reply has answered in. It is made and filled by the tab of the service, and only while the seller has
+// it switched on. The folder is Telegram's own, so every app of the seller shows it.
+//
+// Telegram limits how many chats a folder names. When the folder is full, the oldest dialog this client put
+// there makes way for a new one. The server of the module remembers every dialog, the ones moved out
+// included, and this client shows the folder with all of them (`folderView.ts`).
+
+// The dialogs answered in within this time get into the folder of Telegram by one request
+const FLUSH_DELAY_MS = 20000;
+// A folder that is not in the list of Telegram is looked for once more before it is taken for removed
+const RECHECK_DELAY_MS = 30000;
+const TOO_MANY_FOLDERS_ERROR = 'DIALOG_FILTERS_TOO_MUCH';
+
+export type FolderStatus =
+  // The seller has not switched the folder on, or the server knows no folders
+  'off'
+  // Switched on, and the service has not got to it yet
+  | 'waiting'
+  | 'ready'
+  // Telegram has no room for one more folder
+  | 'noRoom'
+  // The bot to pin there was not found
+  | 'noBot'
+  | 'failed';
+
+export type FolderState = {
+  status: FolderStatus;
+  // Raw error text
+  detail?: string;
+};
+
+type MadeFolder = {
+  id: number;
+  folder: ApiChatFolder;
+  // Made by this very call, and not found among the folders as made before
+  isNew: boolean;
+};
+
+const listeners = new Set<NoneToVoidFunction>();
+
+let isRunning = false;
+// Changes on every stop, so that whatever was waiting notices it
+let runId = 0;
+let state: FolderState = { status: 'waiting' };
+// The last answer of the server
+let kept: GbFolder | undefined;
+// The dialogs answered in that the folder of Telegram has not been asked to take yet, in the order of the answers
+const pendingIds = new Set<string>();
+let isSyncing = false;
+let isSyncRequested = false;
+let flushTimeout: number | undefined;
+let recheckTimeout: number | undefined;
+// The seller's switch as the previous look at the settings found it
+let wasEnabled: boolean | undefined;
+// A folder the server knows that the list of Telegram did not have at the last look
+let suspect: { folderId: number; isSwitchedOn: boolean } | undefined;
+// Reports go to the server one at a time: each answer is the whole of the folder, and the last one is kept
+let reportQueue: Promise<unknown> = Promise.resolve();
+
+// The settings are read at the start, every few minutes and after every save, the seller's switch among them
+addServerStateListener(() => {
+  if (isRunning) requestSync();
+});
+addOnlineListener(() => {
+  if (isRunning && getIsOnline()) requestSync();
+});
+
+export function startFolder() {
+  isRunning = true;
+  requestSync();
+}
+
+export function stopFolder() {
+  isRunning = false;
+  runId++;
+
+  clearTimeout(flushTimeout);
+  clearTimeout(recheckTimeout);
+  flushTimeout = undefined;
+  recheckTimeout = undefined;
+
+  // The next start may be for another account
+  pendingIds.clear();
+  kept = undefined;
+  wasEnabled = undefined;
+  suspect = undefined;
+  setState({ status: 'waiting' });
+}
+
+export function getFolderState() {
+  return state;
+}
+
+export function addFolderListener(listener: NoneToVoidFunction) {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+// Called by the auto-reply when Telegram has confirmed an answer
+export function noteAnsweredChat(chatId: string) {
+  if (!isRunning || getServerSettings()?.folder_enabled !== true) return;
+
+  // Answered in again, the dialog is the newest
+  pendingIds.delete(chatId);
+  pendingIds.add(chatId);
+
+  flushTimeout ??= window.setTimeout(() => {
+    flushTimeout = undefined;
+    requestSync();
+  }, FLUSH_DELAY_MS);
+
+  void reportAnsweredChat(chatId);
+}
+
+// Fed by the `apiUpdate` router. A folder removed in another app of the seller is noticed at once.
+export function handleFolderUpdate(folderId: number, hasFolder: boolean) {
+  if (isRunning && !hasFolder && kept?.folder_id === folderId) requestSync();
+}
+
+// The server learns about the dialog before the folder of Telegram does. A tab closed in between leaves
+// the dialog in the folder as this client shows it, and out of the folder of Telegram.
+async function reportAnsweredChat(chatId: string) {
+  const { currentUserId, chatFolders } = getGlobal();
+  const folderId = kept?.folder_id;
+  // Without a folder there is no list. The sync that makes the folder takes the dialog from the pending ones.
+  if (!currentUserId || folderId === undefined) return;
+
+  const currentRunId = runId;
+  const folder = chatFolders.byId[folderId];
+  const isInTelegram = Boolean(folder?.includedChatIds.includes(chatId) || folder?.pinnedChatIds?.includes(chatId));
+
+  try {
+    const answer = await report({ chats: [{ chat_id: Number(chatId), in_telegram: isInTelegram, fresh: true }] });
+    if (currentRunId !== runId) return;
+
+    kept = answer;
+    showFolder(currentUserId);
+  } catch (err) {
+    logGb('Folder report failed', err);
+  }
+}
+
+function requestSync() {
+  if (isSyncing) {
+    isSyncRequested = true;
+    return;
+  }
+
+  void runSync();
+}
+
+async function runSync() {
+  const currentRunId = runId;
+
+  isSyncing = true;
+  try {
+    do {
+      isSyncRequested = false;
+      await sync(currentRunId);
+    } while (isSyncRequested && currentRunId === runId);
+  } catch (err) {
+    // The next look at the settings, in a few minutes at most, starts it again
+    logGb('Folder sync failed', err);
+  } finally {
+    isSyncing = false;
+    // A stop and a start may have happened while this one was on its way
+    if (isSyncRequested && isRunning) requestSync();
+  }
+}
+
+// Brings the folder of Telegram and the list of the server to what the seller has asked for. Every step
+// reads what the previous one has left, so a sync that fails halfway is simply run again.
+async function sync(currentRunId: number) {
+  const { currentUserId } = getGlobal();
+  const settings = getServerSettings();
+  // Without any of these there is nothing to act on, and each of them tells when it changes
+  if (!currentUserId || !getJwt(currentUserId) || !settings || !getIsOnline()) return;
+
+  const { folder_enabled: folderSetting } = settings;
+  const isEnabled = folderSetting === true;
+  const isSwitchedOn = isEnabled && wasEnabled === false;
+  wasEnabled = isEnabled;
+
+  // The server knows no folders, or nobody has asked the seller yet: there is nothing kept to look at
+  if (folderSetting === undefined || folderSetting === 'unasked') {
+    pendingIds.clear();
+    setState({ status: 'off' });
+    return;
+  }
+
+  kept = await fetchFolder();
+  if (currentRunId !== runId) return;
+
+  if (kept.folder_id === undefined && !isEnabled) {
+    pendingIds.clear();
+    showFolder(currentUserId);
+    setState({ status: 'off' });
+    return;
+  }
+
+  const telegram = await callApi('fetchChatFolders');
+  if (currentRunId !== runId || !telegram) return;
+
+  let folder = kept.folder_id !== undefined ? telegram.byId[kept.folder_id] : undefined;
+
+  if (kept.folder_id !== undefined && !folder) {
+    // One list without the folder is not taken for its removal: what goes with it is the whole list of
+    // the dialogs. The second look comes after a while.
+    if (suspect?.folderId !== kept.folder_id) {
+      suspect = { folderId: kept.folder_id, isSwitchedOn };
+      recheckTimeout ??= window.setTimeout(() => {
+        recheckTimeout = undefined;
+        requestSync();
+      }, RECHECK_DELAY_MS);
+      return;
+    }
+
+    // A seller who has just switched the folder on wants one, so the folder that is gone is only forgotten.
+    // Otherwise they removed it themselves while it was on, and making another one would bring back
+    // what they removed: the switch goes off with it.
+    const isRemovedBySeller = isEnabled && !isSwitchedOn && !suspect.isSwitchedOn;
+    suspect = undefined;
+    kept = await report(isRemovedBySeller ? { forget: true, disable: true } : { forget: true });
+    if (currentRunId !== runId) return;
+
+    if (isRemovedBySeller) {
+      void addJournalEntry(currentUserId, { date: Date.now(), type: 'folder', status: 'removed' });
+      wasEnabled = false;
+      pendingIds.clear();
+      showFolder(currentUserId);
+      setState({ status: 'off' });
+      // The window of the module shows the switch as the server has it now
+      await refreshServerState();
+      return;
+    }
+  }
+  suspect = undefined;
+
+  if (!isEnabled) {
+    // The folder stays where it is, with what this client shows in it. Nothing more is added.
+    pendingIds.clear();
+    showFolder(currentUserId);
+    setState({ status: 'off' });
+    return;
+  }
+
+  if (kept.folder_id === undefined) {
+    const made = await makeFolder(telegram.byId, currentUserId);
+    if (currentRunId !== runId || !made) return;
+
+    kept = await report({ folder_id: made.id });
+    if (currentRunId !== runId) return;
+
+    if (kept.folder_id !== made.id) {
+      // Another browser of the seller has made its folder a moment earlier, and that one is the folder
+      if (made.isNew) await callApi('deleteChatFolder', made.id);
+      isSyncRequested = true;
+      return;
+    }
+
+    if (made.isNew) void addJournalEntry(currentUserId, { date: Date.now(), type: 'folder', status: 'created' });
+    folder = made.folder;
+  }
+
+  if (!folder || kept.folder_id === undefined) return;
+
+  const folderId = kept.folder_id;
+  const pinnedIds = folder.pinnedChatIds || [];
+  const includedIds = folder.includedChatIds;
+  const namedIds = new Set([...pinnedIds, ...includedIds]);
+
+  // The marks of the server are put right by what the folder of Telegram names. A dialog marked as being
+  // there and not found was taken out by the seller in another app.
+  const missing = kept.chats
+    .filter((chat) => chat.in_telegram && !namedIds.has(String(chat.chat_id)))
+    .map((chat) => chat.chat_id);
+
+  const global = getGlobal();
+  const newIds = Array.from(pendingIds);
+  const plan = planFolderChange({
+    pinnedIds,
+    includedIds,
+    excludedIds: folder.excludedChatIds,
+    // Whatever the mark of a dialog says: a mark that is behind the folder of Telegram is put right below,
+    // and until then the dialog is as much the client's own as the others
+    ownIds: kept.chats.map((chat) => String(chat.chat_id)),
+    // Telegram takes a chat into a folder only with its key
+    newIds: newIds.filter((id) => namedIds.has(id) || selectUser(global, id)?.accessHash),
+    limit: selectCurrentLimit(global, 'dialogFiltersChats'),
+  });
+
+  const evictedIds = new Set(plan.evictIds);
+  const marks: GbFolderChatUpdate[] = [
+    ...kept.chats
+      .filter(({ chat_id: chatId, in_telegram: isInTelegram }) => (
+        !isInTelegram && namedIds.has(String(chatId)) && !evictedIds.has(String(chatId))
+      ))
+      .map((chat) => ({ chat_id: chat.chat_id, in_telegram: true })),
+    // A dialog is marked as moved out before it is: if the tab closes in between, the dialog is found in the
+    // folder of Telegram the next time and marked back. Marked after, it would look like one the seller removed.
+    ...plan.evictIds.map((id) => ({ chat_id: Number(id), in_telegram: false })),
+  ];
+  if (missing.length || marks.length) {
+    kept = await report({ ...(missing.length && { missing }), ...(marks.length && { chats: marks }) });
+    if (currentRunId !== runId) return;
+  }
+
+  if (plan.addIds.length || plan.evictIds.length) {
+    const addPeers = plan.addIds.map((id) => ({ id, accessHash: selectUser(global, id)?.accessHash }));
+    const updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, removeIds: plan.evictIds });
+    if (currentRunId !== runId) return;
+
+    if (!updatedFolder) {
+      // Removed while this sync was on its way
+      isSyncRequested = true;
+      return;
+    }
+
+    // Telegram tells the other apps of the account and not the one that made the change
+    getActions().apiUpdate({ '@type': 'updateChatFolder', id: folderId, folder: updatedFolder });
+  }
+
+  if (newIds.length) {
+    const inTelegramIds = new Set([...plan.addIds, ...plan.presentIds]);
+    kept = await report({
+      chats: newIds.map((id) => ({ chat_id: Number(id), in_telegram: inTelegramIds.has(id), fresh: true })),
+    });
+    if (currentRunId !== runId) return;
+
+    newIds.forEach((id) => pendingIds.delete(id));
+  }
+
+  showFolder(currentUserId);
+  setState({ status: 'ready' });
+}
+
+// Answers with the folder to use, or with nothing after it has said why there is none
+async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: string): Promise<MadeFolder | undefined> {
+  const chat = await fetchChatByUsername(getGlobal(), GB_BOT_USERNAMES[0]);
+  const bot = chat && selectBot(getGlobal(), chat.id);
+  if (!bot) {
+    setState({ status: 'noBot' });
+    return undefined;
+  }
+
+  // A folder made before, when the server was not told about it: the request to Telegram went through and
+  // the one to the server did not. Without this look every such failure would leave one more folder.
+  const madeBefore = Object.values(foldersById).find((item) => (
+    !item.isChatList && item.title.text === FOLDER_TITLE && item.pinnedChatIds?.includes(bot.id)
+  ));
+  if (madeBefore) return { id: madeBefore.id, folder: madeBefore, isNew: false };
+
+  // The limit counts "all chats", and the list of the folders does not have them
+  if (Object.keys(foldersById).length >= selectCurrentLimit(getGlobal(), 'dialogFilters') - 1) {
+    setFailure(userId, 'noRoom');
+    return undefined;
+  }
+
+  let created;
+  try {
+    created = await callApi('createGbChatFolder', {
+      title: FOLDER_TITLE,
+      pinnedPeer: { id: bot.id, accessHash: bot.accessHash },
+    });
+  } catch (err) {
+    const detail = getErrorText(err);
+    setFailure(userId, detail.includes(TOO_MANY_FOLDERS_ERROR) ? 'noRoom' : 'failed', detail);
+    return undefined;
+  }
+
+  if (!created) {
+    setFailure(userId, 'failed');
+    return undefined;
+  }
+
+  const { id, folder, orderedIds } = created;
+  // Telegram tells the other apps of the account and not the one that made the change
+  getActions().apiUpdate({ '@type': 'updateChatFolder', id, folder });
+  if (orderedIds) getActions().apiUpdate({ '@type': 'updateChatFoldersOrder', orderedIds });
+
+  return { id, folder, isNew: true };
+}
+
+function report(update: GbFolderUpdate) {
+  const answer = reportQueue.then(() => updateFolder(update));
+  reportQueue = answer.catch(() => undefined);
+
+  return answer;
+}
+
+function showFolder(userId: string) {
+  setGbFolderView(userId, {
+    folderId: kept?.folder_id,
+    extraChatIds: (kept?.chats || []).filter((chat) => !chat.in_telegram).map((chat) => String(chat.chat_id)),
+  });
+}
+
+// A failure is tried again every few minutes, and written to the journal once
+function setFailure(userId: string, status: 'noRoom' | 'failed', detail?: string) {
+  if (state.status !== status) {
+    void addJournalEntry(userId, {
+      date: Date.now(), type: 'folder', status, detail,
+    });
+  }
+
+  setState({ status, detail });
+}
+
+function setState(newState: FolderState) {
+  if (newState.status === state.status && newState.detail === state.detail) return;
+
+  state = newState;
+  listeners.forEach((listener) => listener());
+}

@@ -13,17 +13,20 @@ While the page is open in the tab that holds the Telegram connection, the module
 - answers the buyers the bot has notified the seller of, with the text the server hands out for each
   notification (`autoReply.ts`, `resolve.ts`);
 - sends the messages of the group chats the server has approved to the server, where the bot recognizes
-  devices in them (`ingest.ts`).
+  devices in them (`ingest.ts`);
+- gathers the dialogs it has answered in into a chat folder of the seller's Telegram (`folder.ts`).
 
-Both are off until the seller turns them on, and both stop when the tab is closed. A reconnect does not stop
-them: while Telegram is out of reach the module only holds its work back, and it stops when another tab takes
-the connection over or the account logs out (`lifecycle.ts`).
+All of them are off until the seller turns them on, and all stop when the tab is closed. A reconnect does not
+stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
+takes the connection over or the account logs out (`lifecycle.ts`).
 
-The seller runs the module from its window, which the "Настройки автоответов" link under the tabs of the
-left column opens (`ui/GorbushkinSettingsLink.tsx`); the main menu is upstream's own. The window binds
-the account to the bot, turns the auto-reply and the forwarding on, each after a consent, edits the hours of
-the auto-reply and shows the journal of what the module has done (`journal.ts`). It opens in any tab; the
-strings of the window are in Russian and live in the module, not in the language packs of Telegram.
+The seller runs the module from its window, which the "Настройки автоответов" link opens
+(`ui/GorbushkinSettingsLink.tsx`); the main menu is upstream's own. The link stands under the tabs of the
+left column, and once the seller has the folder of the answers, under the name of that folder instead. The
+window binds the account to the bot, turns the auto-reply and the forwarding on, each after a consent, turns
+the folder on and off, edits the hours of the auto-reply and shows the journal of what the module has done
+(`journal.ts`). It opens in any tab; the strings of the window are in Russian and live in the module, not in
+the language packs of Telegram.
 
 Binding gives the client a token of the backend, which has to know whose account asks (`binding.ts`). There
 are two ways to get one:
@@ -37,6 +40,32 @@ are two ways to get one:
   the reply. Only on the seller's click, or when a token the backend used to take is refused. It is what a
   build without the app does, and what the button of the window falls back to when the launch data gave no
   token.
+
+The folder of the answers is a chat folder of Telegram named "Автоответы". The client makes it when the
+seller agrees: in the consent to the auto-reply, where the box is checked from the start, or by the switch
+of the window. It goes right after "all chats", with the bot pinned, and every dialog the auto-reply answers
+in is added to it. The folder is Telegram's own, so every app of the seller shows it. Telegram saves a folder
+whole and limits how many chats one folder names, 100 or 200 with Premium, the pinned ones counted, which
+shapes the rest:
+
+- The folder is changed by a request of the module (`editGbChatFolder`), which reads the folder from
+  Telegram and changes its list of chats alone. Upstream's request builds the folder from the chats this
+  session happens to know and silently drops the others, a chat the seller added in another app among them.
+- When the folder is full, the oldest dialog the client has put there makes way for a new one
+  (`folderPlan.ts`). Pinned chats and chats the seller added themselves are never taken out. A folder that
+  is all the seller's own is left as it is.
+- The backend remembers every answered dialog, the ones moved out or never taken in included, and this
+  client shows the folder with all of them (`folderView.ts`, which upstream's folder manager asks). No other
+  app of the seller does. Such a dialog cannot be removed from the folder by hand yet.
+- The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
+  from the browser storage.
+
+Turned off, the switch stops new dialogs from being added and leaves the folder alone: the seller removes it
+in Telegram like any other. A folder removed in Telegram while the switch is on turns the switch off, after
+a second look half a minute later, and the client makes no other one until the seller turns it on again.
+While the seller has the folder, the link to the window stands under its name and nowhere else
+(`ui/GorbushkinFolderLink.tsx`). A server that knows no folders is offered none: the switch and the box are
+not shown.
 
 The client and the main site of the bot are two sites with one pair of tabs, "Автоответчик" and
 "Ручные ответы" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
@@ -237,6 +266,8 @@ is added with `git add -f`.
 | `src/global/actions/all.ts` | Imports the module |
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
 | `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column, and under them the link that opens the module window |
+| `src/components/left/main/ChatFolders.tsx` | The same link between the row of the folder tabs and the chats, shown under the folder of the answers |
+| `src/util/folderManager.ts` | A folder is built with the chats the module adds: the dialogs of the folder of the answers that the folder of Telegram does not name |
 | `src/components/auth/Auth.tsx` | The page that introduces the client, shown before the login screens; the "unofficial client" notice on them, with the link to the main site |
 | `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
 | `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |

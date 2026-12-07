@@ -4,6 +4,7 @@ import type {
   GbAutoreplyResult,
   GbClaimRequest,
   GbClientSettings,
+  GbFolderUpdate,
   GbIngestMessage,
 } from './types';
 
@@ -14,6 +15,7 @@ import {
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
+  parseFolder,
   parseIngestResponse,
 } from './parsers';
 import { clearJwt, getDeviceId, getJwt } from './storage';
@@ -80,8 +82,24 @@ export async function fetchClientSettings() {
 }
 
 export async function saveClientSettings(settings: GbClientSettings) {
-  const payload = await request('/api/client/settings', { method: 'PUT', body: settings });
+  // "Not asked about the folder yet" is not an answer to save. A body without the switch keeps what the
+  // server has, which is what a save of the hours or of another switch should do to it.
+  const { folder_enabled: isFolderEnabled, ...rest } = settings;
+  const body = typeof isFolderEnabled === 'boolean' ? settings : rest;
+
+  const payload = await request('/api/client/settings', { method: 'PUT', body });
   return ensureParsed(parseClientSettings(payload));
+}
+
+// What the server keeps about the folder of the answers
+export async function fetchFolder() {
+  return ensureParsed(parseFolder(await request('/api/client/folder')));
+}
+
+// Answers with the folder as it stands after the report, what other browsers of the seller reported included
+export async function updateFolder(update: GbFolderUpdate) {
+  const payload = await request('/api/client/folder', { method: 'POST', body: update });
+  return ensureParsed(parseFolder(payload));
 }
 
 export async function claimAutoreply(claim: GbClaimRequest) {

@@ -9,6 +9,7 @@ import {
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
+  parseFolder,
   parseIngestResponse,
 } from './parsers';
 
@@ -85,6 +86,73 @@ describe('Client settings parsing', () => {
     ['nothing', undefined],
   ])('Rejects %s', (_, value) => {
     expect(parseClientSettings(value)).toBeUndefined();
+  });
+
+  test.each([true, false])('Keeps the seller’s answer about the folder: %s', (isFolderEnabled) => {
+    expect(parseClientSettings({ ...SETTINGS, folder_enabled: isFolderEnabled })?.folder_enabled)
+      .toBe(isFolderEnabled);
+  });
+
+  test('Tells a seller who has not been asked about the folder from a server that knows no folders', () => {
+    const raw: unknown = JSON.parse(JSON.stringify(SETTINGS).replace('{', '{"folder_enabled":null,'));
+    expect(parseClientSettings(raw)?.folder_enabled).toBe('unasked');
+
+    const parsed = parseClientSettings(SETTINGS);
+    expect(parsed && 'folder_enabled' in parsed).toBe(false);
+  });
+
+  // The copy kept in the browser is read by the same parser
+  test('Reads back its own word for "not asked"', () => {
+    const kept: unknown = JSON.parse(JSON.stringify({ ...SETTINGS, folder_enabled: 'unasked' }));
+
+    expect(parseClientSettings(kept)?.folder_enabled).toBe('unasked');
+  });
+
+  test.each(['yes', 1, {}])('Offers no folder when the server says %j about it', (value) => {
+    const parsed = parseClientSettings({ ...SETTINGS, folder_enabled: value });
+
+    expect(parsed).toEqual(SETTINGS);
+    expect(parsed && 'folder_enabled' in parsed).toBe(false);
+  });
+});
+
+describe('Folder parsing', () => {
+  const CHAT = { chat_id: 701, added_at: 1796630400, in_telegram: true };
+
+  test('Accepts the contract shape and drops unknown fields', () => {
+    const raw: unknown = JSON.parse(JSON.stringify({
+      folder_id: 2,
+      chats: [CHAT, { ...CHAT, chat_id: 702, in_telegram: false, extra: 1 }],
+      extra: 1,
+    }));
+
+    expect(parseFolder(raw)).toEqual({ folder_id: 2, chats: [CHAT, { ...CHAT, chat_id: 702, in_telegram: false }] });
+  });
+
+  test('Has no id while no client has made the folder', () => {
+    const raw: unknown = JSON.parse('{"folder_id":null,"chats":[]}');
+    const parsed = parseFolder(raw);
+
+    expect(parsed).toEqual({ chats: [] });
+    expect(parsed?.folder_id).toBeUndefined();
+  });
+
+  test.each([
+    ['"all chats" as the folder', { folder_id: 0, chats: [] }],
+    ['the archive as the folder', { folder_id: 1, chats: [] }],
+    ['a fractional folder id', { folder_id: 2.5, chats: [] }],
+    ['a folder id as text', { folder_id: '2', chats: [] }],
+    ['no folder id at all', { chats: [] }],
+    ['no list of the dialogs', { folder_id: 2 }],
+    ['a group among the dialogs', { folder_id: 2, chats: [{ ...CHAT, chat_id: -1001993415687 }] }],
+    ['a dialog without an id', { folder_id: 2, chats: [{ ...CHAT, chat_id: 0 }] }],
+    ['a dialog without the mark', { folder_id: 2, chats: [{ ...CHAT, in_telegram: undefined }] }],
+    ['a dialog without the time', { folder_id: 2, chats: [{ ...CHAT, added_at: '2026-12-07' }] }],
+    ['a dialog that is not an object', { folder_id: 2, chats: [701] }],
+    ['an array', [{ folder_id: 2, chats: [] }]],
+    ['nothing', undefined],
+  ])('Rejects %s', (_, value) => {
+    expect(parseFolder(value)).toBeUndefined();
   });
 });
 

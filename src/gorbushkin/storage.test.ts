@@ -5,12 +5,15 @@ import {
 import type { GbClientSettings } from './types';
 
 import {
+  addFolderViewStorageListener,
   addSharedStorageListener,
   clearJwt,
+  getCachedFolderView,
   getCachedSettings,
   getDeviceId,
   getJwt,
   getPendingReports,
+  setCachedFolderView,
   setCachedSettings,
   setJwt,
   setPendingReports,
@@ -151,6 +154,60 @@ describe('Settings cache', () => {
 
     expect(getCachedSettings(USER_ID)).toBeUndefined();
     expect(localStorage.getItem('gb:settings')).toBeNull();
+  });
+});
+
+describe('Folder of the answers as the tabs show it', () => {
+  const VIEW = { folderId: 2, extraChatIds: ['701', '702'] };
+
+  test('Is kept for its account under the `gb:` prefix', () => {
+    setCachedFolderView(USER_ID, VIEW);
+
+    expect(getCachedFolderView(USER_ID)).toEqual(VIEW);
+    expect(Object.keys(localStorage)).toEqual(['gb:folder']);
+  });
+
+  test('Is kept without a folder as well', () => {
+    setCachedFolderView(USER_ID, { extraChatIds: [] });
+
+    expect(getCachedFolderView(USER_ID)).toEqual({ folderId: undefined, extraChatIds: [] });
+  });
+
+  test('Is dropped for another account', () => {
+    setCachedFolderView(USER_ID, VIEW);
+
+    expect(getCachedFolderView(OTHER_USER_ID)).toBeUndefined();
+    expect(getCachedFolderView(USER_ID)).toBeUndefined();
+  });
+
+  test.each([
+    ['dialogs that are not ids', { userId: USER_ID, folderId: 2, extraChatIds: [701] }],
+    ['no dialogs', { userId: USER_ID, folderId: 2 }],
+    ['a folder id as text', { userId: USER_ID, folderId: '2', extraChatIds: [] }],
+  ])('Is dropped when it is kept with %s', (_, stored) => {
+    localStorage.setItem('gb:folder', JSON.stringify(stored));
+
+    expect(getCachedFolderView(USER_ID)).toBeUndefined();
+    expect(localStorage.getItem('gb:folder')).toBeNull();
+  });
+
+  // The browser reports a write to every tab but the one that made it
+  test('Is told about when it or the seller’s switch is written, in this tab or in another', () => {
+    const listener = vi.fn();
+    addFolderViewStorageListener(listener);
+
+    setCachedFolderView(USER_ID, VIEW);
+    setCachedSettings(USER_ID, SETTINGS);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:folder' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:settings' }));
+    expect(listener).toHaveBeenCalledTimes(4);
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'gb:jwt' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tt-global-state' }));
+    setPendingReports(USER_ID, [{ notification_id: 1, status: 'sent' }]);
+    expect(listener).toHaveBeenCalledTimes(4);
   });
 });
 

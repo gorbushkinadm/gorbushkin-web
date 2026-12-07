@@ -1,12 +1,24 @@
 import { memo } from '../../lib/teact/teact';
 
 import Button from '../../components/ui/Button';
+import Checkbox from '../../components/ui/Checkbox';
 import Modal from '../../components/ui/Modal';
+
+import styles from './GorbushkinModal.module.scss';
+
+// One more thing the seller may agree to in the same window
+export type ConsentOption = {
+  label: string;
+  hint: string;
+  isChecked: boolean;
+  onCheck: (isChecked: boolean) => void;
+};
 
 type OwnProps = {
   isOpen: boolean;
   title: string;
   text: string;
+  option?: ConsentOption;
   onConfirm: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
 };
@@ -14,7 +26,7 @@ type OwnProps = {
 // The regular confirm dialog takes the caption of its second button from the language pack of Telegram.
 // What the seller agrees to is written in Russian, and so are both buttons.
 const ConsentDialog = ({
-  isOpen, title, text, onConfirm, onClose,
+  isOpen, title, text, option, onConfirm, onClose,
 }: OwnProps) => {
   return (
     <Modal
@@ -26,6 +38,15 @@ const ConsentDialog = ({
       onClose={onClose}
     >
       <p>{text}</p>
+      {option && (
+        <Checkbox
+          className={styles.consentOption}
+          label={option.label}
+          subLabel={option.hint}
+          checked={option.isChecked}
+          onCheck={option.onCheck}
+        />
+      )}
       <div className="dialog-buttons mt-2">
         <Button className="confirm-dialog-button" isText inline onClick={onConfirm}>
           Включить

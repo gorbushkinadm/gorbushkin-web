@@ -11,6 +11,7 @@ import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
 import { getErrorText } from './errors';
+import { noteAnsweredChat } from './folder';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
@@ -324,7 +325,12 @@ async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerI
 
     for (let i = 0; i < parts.length; i++) {
       const result = await sendText(chat, parts[i]);
-      if (result.status === 'sent') continue;
+      if (result.status === 'sent') {
+        // The dialog goes into the folder of the answers, when the seller keeps one. From the first part
+        // that has gone the buyer has a message of the seller, whatever becomes of the rest.
+        if (i === 0) noteAnsweredChat(peerId);
+        continue;
+      }
 
       const outcome: TaskOutcome = result.status === 'unknown'
         ? { status: 'unknown' }

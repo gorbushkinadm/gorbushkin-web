@@ -53,7 +53,9 @@
 
 .switchLabel {
   overflow: hidden;
-  text-overflow: ellipsis;
+  // A label that does not fit goes onto a second line: cut short, it would not say what the switch does
+  line-height: 1.25rem;
+  white-space: normal;
 }
 
 .dayRow {
@@ -177,4 +179,10 @@
 
 .success {
   color: var(--color-text-green);
+}
+
+// A checkbox of the app is a list row with margins of its own. Under the text of a consent it keeps
+// only the gap from that text.
+.consentOption {
+  margin: 0.75rem 0 0;
 }

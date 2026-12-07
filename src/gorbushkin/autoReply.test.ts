@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
+  noteAnsweredChat: vi.fn(),
   onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../util/establishMultitabRole', () => ({ getCurrentTabId: () => 1 }));
 vi.mock('./activity', () => ({ getIsUserBusy: mocks.getIsUserBusy }));
 vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
+vi.mock('./folder', () => ({ noteAnsweredChat: mocks.noteAnsweredChat }));
 vi.mock('./journal', () => ({ addJournalEntry: mocks.addJournalEntry }));
 vi.mock('./lifecycle', () => ({
   addOnlineListener: (listener: () => void) => {
@@ -159,6 +161,9 @@ describe('Signal from the bot', () => {
     expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
       type: 'autoreply', status: 'sent', notificationId: 1, peerId: '777',
     }));
+    // The dialog is for the folder of the answers
+    expect(mocks.noteAnsweredChat).toHaveBeenCalledTimes(1);
+    expect(mocks.noteAnsweredChat).toHaveBeenCalledWith('777');
   });
 
   test.each([
@@ -696,6 +701,7 @@ describe('Outcome of a task', () => {
 
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.openChat).not.toHaveBeenCalled();
+    expect(mocks.noteAnsweredChat).not.toHaveBeenCalled();
     expect(getReports()).toEqual([{ notification_id: 1, ...report }]);
   });
 
@@ -718,6 +724,7 @@ describe('Outcome of a task', () => {
     await vi.advanceTimersByTimeAsync(600000);
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(mocks.noteAnsweredChat).not.toHaveBeenCalled();
     expect(getReports()).toEqual([{ notification_id: 1, ...report }]);
   });
 
@@ -759,6 +766,9 @@ describe('Outcome of a task', () => {
     expect(getReports()).toEqual([{
       notification_id: 1, status: 'flood_wait', detail: 'part 2/3: FLOOD_WAIT_90',
     }]);
+    // The buyer has the first part, so the dialog is one of the answered
+    expect(mocks.noteAnsweredChat).toHaveBeenCalledTimes(1);
+    expect(mocks.noteAnsweredChat).toHaveBeenCalledWith('777');
   });
 
   test('Names the part after which nothing is known', async () => {

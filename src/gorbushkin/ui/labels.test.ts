@@ -1,12 +1,18 @@
 import { describe, expect, test } from 'vitest';
 
 import type { AutoReplyState } from '../autoReply';
+import type { FolderState } from '../folder';
 import type { GbClientConfig, GbClientSettings } from '../types';
 
 import {
+  FOLDER_CONSENT_HINT,
+  FOLDER_HINT,
+  FOLDER_TITLE,
   formatDateTime,
   getAutoReplyStatusLabel,
   getCheckResultLabel,
+  getFolderStatusLabel,
+  getIsFolderFailure,
   getIsJournalFailure,
   getJournalEventLabel,
   getJournalOutcomeLabel,
@@ -133,6 +139,63 @@ describe('Answer to a manual check', () => {
     expect(getCheckResultLabel({ taskCount: 0, error: 'OFFLINE' })).toBe('Нет связи с Telegram.');
     expect(getCheckResultLabel({ taskCount: 0, error: 'Failed to fetch' }))
       .toBe('Не удалось спросить сервер: Failed to fetch');
+  });
+});
+
+describe('Folder of the answers', () => {
+  // Telegram takes no longer name for a folder
+  test('Has a name of twelve characters at most, the same in every text about it', () => {
+    expect(FOLDER_TITLE.length).toBeLessThanOrEqual(12);
+    expect(FOLDER_HINT).toContain(`«${FOLDER_TITLE}»`);
+    expect(FOLDER_CONSENT_HINT).toContain(`«${FOLDER_TITLE}»`);
+  });
+
+  test.each<[FolderState, string]>([
+    [{ status: 'ready' }, 'Папка «Автоответы» есть в Telegram'],
+    [{ status: 'waiting' }, 'Включено, ждёт ответа сервера'],
+    [{ status: 'off' }, 'Включено, ждёт ответа сервера'],
+    [{ status: 'noBot' }, 'Папка не создана: бот не найден в Telegram.'],
+    [
+      { status: 'noRoom' },
+      'Папка не создана: в Telegram не осталось места для новых папок. Удалите одну из своих, '
+      + 'и через несколько минут клиент попробует снова.',
+    ],
+    [
+      { status: 'failed', detail: 'FLOOD_WAIT_30' },
+      'Папка не создана: FLOOD_WAIT_30. Через несколько минут клиент попробует снова.',
+    ],
+    [{ status: 'failed' }, 'Папка не создана. Через несколько минут клиент попробует снова.'],
+  ])('Tells how it stands in the tab of the service: %j', (state, label) => {
+    expect(getFolderStatusLabel(state, 'active')).toBe(label);
+  });
+
+  // The folder is made and filled by the tab of the service alone
+  test.each<[ServiceStatus, string]>([
+    ['otherTab', 'Включено, папку ведёт вкладка, в которой работает служба'],
+    ['starting', 'Включено, служба подключается'],
+    ['offline', 'Включено, ждёт связи с Telegram'],
+  ])('Tells where the service is when it is not at work in this tab: %s', (serviceStatus, label) => {
+    expect(getFolderStatusLabel({ status: 'failed', detail: 'boom' }, serviceStatus)).toBe(label);
+    expect(getIsFolderFailure({ status: 'failed', detail: 'boom' }, serviceStatus)).toBe(false);
+  });
+
+  test('Marks a folder that is not made as a failure', () => {
+    expect(getIsFolderFailure({ status: 'noRoom' }, 'active')).toBe(true);
+    expect(getIsFolderFailure({ status: 'noBot' }, 'active')).toBe(true);
+    expect(getIsFolderFailure({ status: 'failed' }, 'active')).toBe(true);
+    expect(getIsFolderFailure({ status: 'ready' }, 'active')).toBe(false);
+    expect(getIsFolderFailure({ status: 'waiting' }, 'active')).toBe(false);
+  });
+
+  test.each([
+    ['created', 'Создана', false],
+    ['removed', 'Удалена в Telegram, сбор диалогов выключен', false],
+    ['noRoom', 'Не создана: в Telegram нет места для новой папки', true],
+    ['failed', 'Не создана', true],
+  ])('Is written to the journal as "%s"', (status, label, isFailure) => {
+    expect(getJournalEventLabel({ type: 'folder' })).toBe('Папка диалогов');
+    expect(getJournalOutcomeLabel({ type: 'folder', status })).toBe(label);
+    expect(getIsJournalFailure({ type: 'folder', status })).toBe(isFailure);
   });
 });
 

@@ -23,6 +23,7 @@ import {
   selectTopics,
 } from '../global/selectors';
 import { selectDraft, selectThreadReadState } from '../global/selectors/threads';
+import { addGbFolderChats } from '../gorbushkin/folderView';
 import { areRecordsShallowEqual } from './areShallowEqual';
 import { createCallbackManager } from './callbacks';
 import { areSortedArraysEqual, unique } from './iteratees';
@@ -442,7 +443,8 @@ function buildFolderSummary(folder: ApiChatFolder): FolderSummary {
     ...folder,
     orderedPinnedIds: folder.pinnedChatIds,
     excludedChatIds: new Set(folder.excludedChatIds),
-    includedChatIds: new Set(folder.includedChatIds),
+    // Gorbushkin: the folder of the answers is shown with the dialogs that found no room in the folder of Telegram
+    includedChatIds: new Set(addGbFolderChats(folder.id, folder.includedChatIds)),
     pinnedChatIds: new Set(folder.pinnedChatIds),
   };
 }

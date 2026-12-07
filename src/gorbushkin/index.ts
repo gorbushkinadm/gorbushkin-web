@@ -8,6 +8,7 @@ import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoRep
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
 import { exchangeDevAuthToken } from './devAuth';
+import { handleFolderUpdate, startFolder, stopFolder } from './folder';
 import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
@@ -29,6 +30,10 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         handleNewMessage(update.message);
       }
       break;
+
+    case 'updateChatFolder':
+      handleFolderUpdate(update.id, Boolean(update.folder));
+      break;
   }
 });
 
@@ -42,8 +47,10 @@ function handleServiceChange() {
     startServerState();
     startAutoReply();
     startIngest();
+    startFolder();
     void exchangeDevAuthToken();
   } else {
+    stopFolder();
     stopIngest();
     stopAutoReply();
     stopServerState();

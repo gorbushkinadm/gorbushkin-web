@@ -1,6 +1,7 @@
 import type { ApiUser } from '../../api/types';
 import type { AutoReplyState, CheckResult } from '../autoReply';
 import type { BindingError } from '../binding';
+import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
 import type { GbAutoreplyStatus, GbClientConfig, GbClientSettings } from '../types';
 
@@ -39,6 +40,24 @@ export const AUTOREPLY_STATUS_LABELS: Record<GbAutoreplyStatus, string> = {
   spam_limited: 'Telegram ограничил аккаунт',
   unknown: 'Итог неизвестен',
   failed: 'Ошибка',
+};
+
+// The name the folder of the answers gets in Telegram, which takes 12 characters for it
+export const FOLDER_TITLE = 'Автоответы';
+export const FOLDER_SWITCH_LABEL = 'Собирать диалоги автоответчика в отдельную папку';
+export const FOLDER_HINT = `Папка «${FOLDER_TITLE}» появится во всех ваших приложениях Telegram, второй после `
+  + '«Все чаты». В ней закреплён бот и собраны диалоги, в которых ответил автоответчик. Telegram ограничивает '
+  + 'число чатов в папке: когда место закончится, самые старые диалоги уйдут из папки в других приложениях, '
+  + 'а здесь останутся в ней все.';
+export const FOLDER_CONSENT_LABEL = 'Собирать эти диалоги в отдельную папку';
+export const FOLDER_CONSENT_HINT = `Папка «${FOLDER_TITLE}» появится во всех ваших приложениях Telegram. `
+  + 'Выключить можно в настройках автоответов.';
+
+const FOLDER_JOURNAL_LABELS: Record<string, string> = {
+  created: 'Создана',
+  removed: 'Удалена в Telegram, сбор диалогов выключен',
+  noRoom: 'Не создана: в Telegram нет места для новой папки',
+  failed: 'Не создана',
 };
 
 export function getServiceStatus({
@@ -122,6 +141,33 @@ export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
   }
 }
 
+// One line about the folder of the answers while the seller has it switched on. The folder is made and
+// filled by the tab of the service, so any other tab knows only that it is on.
+export function getFolderStatusLabel(state: FolderState, serviceStatus: ServiceStatus) {
+  if (serviceStatus === 'otherTab') return 'Включено, папку ведёт вкладка, в которой работает служба';
+  if (serviceStatus === 'starting') return 'Включено, служба подключается';
+  if (serviceStatus === 'offline') return 'Включено, ждёт связи с Telegram';
+
+  switch (state.status) {
+    case 'ready':
+      return `Папка «${FOLDER_TITLE}» есть в Telegram`;
+    case 'noRoom':
+      return 'Папка не создана: в Telegram не осталось места для новых папок. Удалите одну из своих, '
+        + 'и через несколько минут клиент попробует снова.';
+    case 'noBot':
+      return 'Папка не создана: бот не найден в Telegram.';
+    case 'failed':
+      return `Папка не создана${state.detail ? `: ${state.detail}` : ''}. `
+        + 'Через несколько минут клиент попробует снова.';
+    default:
+      return 'Включено, ждёт ответа сервера';
+  }
+}
+
+export function getIsFolderFailure({ status }: FolderState, serviceStatus: ServiceStatus) {
+  return serviceStatus === 'active' && (status === 'noRoom' || status === 'noBot' || status === 'failed');
+}
+
 export function getSaveErrorLabel(status: number | undefined, message: string) {
   if (status === STATUS_BAD_REQUEST) return `Сервер не принял настройки: ${message}`;
   if (status === STATUS_UNAUTHORIZED) return 'Бот не подключён.';
@@ -134,6 +180,7 @@ export function getSaveErrorLabel(status: number | undefined, message: string) {
 export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
   if (type === 'autoreply') return 'Автоответ';
   if (type === 'bound' || type === 'bindingFailed') return 'Подключение к боту';
+  if (type === 'folder') return 'Папка диалогов';
 
   return type;
 }
@@ -142,11 +189,14 @@ export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
 export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
   if (type === 'bound') return 'Подключено';
   if (type === 'bindingFailed') return 'Ошибка';
+  if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
 
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
 }
 
 export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+  if (type === 'folder') return status === 'noRoom' || status === 'failed';
+
   return type === 'bindingFailed' || (type === 'autoreply' && status !== 'sent');
 }
 

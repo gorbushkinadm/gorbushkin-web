@@ -9,6 +9,8 @@ import {
   type GbClientConfig,
   type GbClientSettings,
   type GbDaySchedule,
+  type GbFolder,
+  type GbFolderChat,
   type GbIngestResponse,
   type GbSchedule,
   type GbTimeRange,
@@ -70,7 +72,7 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
   if (!isRecord(value)) return undefined;
 
   const {
-    autoreply_enabled: isAutoreplyEnabled, ingest_enabled: isIngestEnabled, timezone,
+    autoreply_enabled: isAutoreplyEnabled, ingest_enabled: isIngestEnabled, folder_enabled: isFolderEnabled, timezone,
   } = value;
   const schedule = parseSchedule(value.schedule);
   if (
@@ -83,9 +85,32 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
   return {
     autoreply_enabled: isAutoreplyEnabled,
     ingest_enabled: isIngestEnabled,
+    // A server that knows no folders sends no such key, and the key stays absent here. `null` is an answer
+    // of a server that does, about a seller nobody has asked yet; a copy kept in the browser has it as a word.
+    ...(typeof isFolderEnabled === 'boolean' && { folder_enabled: isFolderEnabled }),
+    ...((isNull(isFolderEnabled) || isFolderEnabled === 'unasked') && { folder_enabled: 'unasked' as const }),
     timezone,
     schedule,
   };
+}
+
+export function parseFolder(value: unknown): GbFolder | undefined {
+  if (!isRecord(value) || !Array.isArray(value.chats)) return undefined;
+
+  const { folder_id: folderId } = value;
+  if (!isNull(folderId) && !isFolderId(folderId)) return undefined;
+
+  const chats: GbFolderChat[] = [];
+  for (const item of value.chats) {
+    if (!isRecord(item)) return undefined;
+
+    const { chat_id: chatId, added_at: addedAt, in_telegram: isInTelegram } = item;
+    if (!isChatId(chatId) || !isNonNegativeNumber(addedAt) || typeof isInTelegram !== 'boolean') return undefined;
+
+    chats.push({ chat_id: chatId, added_at: addedAt, in_telegram: isInTelegram });
+  }
+
+  return { folder_id: isNull(folderId) ? undefined : folderId, chats };
 }
 
 export function parseClaimResponse(value: unknown): GbClaimResponse | undefined {
@@ -198,6 +223,22 @@ function parseTimeRange(value: unknown): GbTimeRange | undefined {
   }
 
   return { from, to };
+}
+
+// The app keeps no `null` of its own, and the server sends it for "no folder" and for "not asked"
+function isNull(value: unknown): value is null {
+  // eslint-disable-next-line no-null/no-null
+  return value === null;
+}
+
+// 0 is "all chats" and 1 the archive
+function isFolderId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 2;
+}
+
+// Only dialogs with users get into the folder of the answers
+function isChatId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
 function isNonNegativeNumber(value: unknown): value is number {
