@@ -125,7 +125,7 @@ const GorbushkinPanel = () => {
         onBindingEnd={refreshServerSnapshot}
       />
       {!isBound && (
-        <p className={styles.hint}>Подключите бота, чтобы настроить автоответ и пересылку чатов.</p>
+        <p className={styles.hint}>Подключите бота, чтобы настроить автоответ.</p>
       )}
       {isBound && !settings && (
         <p className={styles.hint}>Настройки ещё не получены с сервера.</p>

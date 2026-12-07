@@ -13,6 +13,13 @@ async function render(siteUrl: string, isOnAuthScreen?: boolean) {
   const { createElement } = await import('../../lib/teact/teact');
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
 
+  // The window itself talks to the server and to Telegram; here it is enough to see whether it is open
+  vi.doMock('./GorbushkinModal', () => ({
+    default: ({ isOpen }: { isOpen: boolean }) => (
+      isOpen ? createElement('div', { className: 'settings-window' }) : undefined
+    ),
+  }));
+
   const container = document.createElement('div');
   document.body.appendChild(container);
 
@@ -35,6 +42,7 @@ function getLinkTo(container: HTMLElement, href: string) {
 afterEach(() => {
   document.body.innerHTML = '';
   vi.doUnmock('../config');
+  vi.doUnmock('./GorbushkinModal');
 });
 
 describe('Tabs of the two sites', () => {
@@ -42,9 +50,9 @@ describe('Tabs of the two sites', () => {
     const container = await render(SITE_URL);
 
     const tabs = Array.from(container.querySelector('nav')!.children);
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Отвечать вручную', 'Отвечать автоматически']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Автоответчик', 'Ручные ответы']);
 
-    const [manualTab, autoTab] = tabs;
+    const [autoTab, manualTab] = tabs;
     expect(manualTab.tagName).toBe('A');
     expect(manualTab.getAttribute('href')).toBe(SITE_URL);
     // The client answers only while its page stays open, so the site must not replace it
@@ -60,7 +68,32 @@ describe('Tabs of the two sites', () => {
     const container = await render('');
 
     expect(container.querySelector('nav')).toBeNull();
-    expect(container.textContent).toBe('');
+    expect(container.querySelectorAll('a').length).toBe(0);
+  });
+});
+
+describe('Way into the settings of the auto-reply', () => {
+  test('Stands under the tabs and opens the window of the module', async () => {
+    const container = await render(SITE_URL);
+
+    const button = container.querySelector('button')!;
+    expect(button.textContent).toBe('Настройки автоответов');
+    expect(button.getAttribute('type')).toBe('button');
+    // After the tabs, not among them: it is not one of the two sites
+    expect(container.querySelector('nav')!.contains(button)).toBe(false);
+    expect(container.querySelector('nav')!.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+
+    expect(container.querySelector('.settings-window')).toBeNull();
+    button.click();
+    await vi.waitFor(() => expect(container.querySelector('.settings-window')).not.toBeNull());
+  });
+
+  // The main menu no longer leads to the window, so this is the only way in
+  test('Is there in a build that names no main site as well', async () => {
+    const container = await render('');
+
+    expect(container.textContent).toBe('Настройки автоответов');
   });
 });
 
@@ -69,7 +102,7 @@ describe('Notice of the unofficial client', () => {
     const container = await render(SITE_URL, true);
 
     const siteLink = getLinkTo(container, SITE_URL)!;
-    expect(siteLink.textContent).toBe('Отвечать вручную');
+    expect(siteLink.textContent).toBe('Ручные ответы');
     expect(siteLink.getAttribute('target')).toBe('_blank');
     expect(siteLink.getAttribute('rel')).toBe('noopener');
     expect(container.textContent).toContain('Неофициальный клиент. Работает на Telegram API');

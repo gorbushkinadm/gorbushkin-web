@@ -19,14 +19,15 @@ Both are off until the seller turns them on, and both stop when the tab is close
 them: while Telegram is out of reach the module only holds its work back, and it stops when another tab takes
 the connection over or the account logs out (`lifecycle.ts`).
 
-The seller runs the module from its window, the "Горбушкин" item of the main menu (`ui/`). The window binds
+The seller runs the module from its window, which the "Настройки автоответов" link under the tabs of the
+left column opens (`ui/GorbushkinSettingsLink.tsx`); the main menu is upstream's own. The window binds
 the account to the bot, turns the auto-reply and the forwarding on, each after a consent, edits the hours of
 the auto-reply and shows the journal of what the module has done (`journal.ts`). It opens in any tab; the
 strings of the window are in Russian and live in the module, not in the language packs of Telegram.
 
-The client and the main site of the bot are two sites with one pair of tabs, "Отвечать вручную" and
-"Отвечать автоматически" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
-first tab is the current one there; here the second one is, and the first is a link to the main site. The
+The client and the main site of the bot are two sites with one pair of tabs, "Автоответчик" and
+"Ручные ответы" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
+second tab is the current one there; here the first one is, and the second is a link to the main site. The
 tabs stand at the top of the left column, above the search and the chat list, on the chat list screen of
 both the desktop and the phone layout. The login screens carry the same link next to the "unofficial client"
 notice, for whoever does not want to sign in to Telegram here. The link always opens a new browser tab: the
@@ -53,7 +54,7 @@ npm i
 | `BASE_URL` | Public address of the deployment; a build without it fails |
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
-| `VITE_GB_SITE_URL` | Address of the main site, where the "Отвечать вручную" tab leads; without it no tabs are shown |
+| `VITE_GB_SITE_URL` | Address of the main site, where the "Ручные ответы" tab leads; without it no tabs are shown |
 
 A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
 binds the account with it. Production builds do not contain this code.
@@ -220,8 +221,7 @@ is added with `git add -f`.
 | --- | --- |
 | `src/global/actions/all.ts` | Imports the module |
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
-| `src/components/left/main/LeftSideMenuItems.tsx` | Menu item that opens the module window |
-| `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column |
+| `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column, and under them the link that opens the module window |
 | `src/components/auth/Auth.tsx` | The page that introduces the client, shown before the login screens; the "unofficial client" notice on them, with the link to the main site |
 | `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
 | `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |

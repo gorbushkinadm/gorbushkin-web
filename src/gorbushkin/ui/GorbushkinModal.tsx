@@ -8,7 +8,8 @@ type OwnProps = {
   onClose: NoneToVoidFunction;
 };
 
-const MODAL_TITLE = 'Горбушкин';
+// The words of the link that opens it
+const MODAL_TITLE = 'Настройки автоответов';
 
 const GorbushkinModal = ({ isOpen, onClose }: OwnProps) => {
   return (

@@ -3,28 +3,33 @@ import { memo } from '../../lib/teact/teact';
 import { GB_SITE_URL } from '../config';
 import buildClassName from '../../util/buildClassName';
 
+import GorbushkinSettingsLink from './GorbushkinSettingsLink';
 import ManualReplyLink from './ManualReplyLink';
 
 import styles from './GorbushkinTabs.module.scss';
 
-const AUTO_REPLY_LABEL = 'Отвечать автоматически';
+const AUTO_REPLY_LABEL = 'Автоответчик';
 const TABS_LABEL = 'Способ ответа';
 
 // Two sites, one pair of tabs. On the main site the seller answers by hand, and this client answers by
 // itself. The client is a site of its own: the Telegram session lives in the browser storage of its origin,
 // out of reach of the code of the main site. So the tabs are links between the two, in the same order
-// on both, and here "Отвечать автоматически" is the current one.
-// A build that names no main site shows no tabs.
+// on both, and here "Автоответчик" is the current one.
+// A build that names no main site shows no tabs. The way into the window of the module stands under them
+// in any build: there is no other one.
 const GorbushkinTabs = () => {
-  if (!GB_SITE_URL) return undefined;
-
   return (
-    <nav className={styles.root} aria-label={TABS_LABEL}>
-      <ManualReplyLink className={styles.tab} />
-      <span className={buildClassName(styles.tab, styles.current)} aria-current="page">
-        {AUTO_REPLY_LABEL}
-      </span>
-    </nav>
+    <div className={styles.root}>
+      {Boolean(GB_SITE_URL) && (
+        <nav className={styles.tabs} aria-label={TABS_LABEL}>
+          <span className={buildClassName(styles.tab, styles.current)} aria-current="page">
+            {AUTO_REPLY_LABEL}
+          </span>
+          <ManualReplyLink className={styles.tab} />
+        </nav>
+      )}
+      <GorbushkinSettingsLink className={styles.settings} />
+    </div>
   );
 };
 

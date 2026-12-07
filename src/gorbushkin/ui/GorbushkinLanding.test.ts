@@ -66,7 +66,7 @@ describe('The page that introduces the client', () => {
     const container = await render('');
 
     expect(container.textContent).not.toContain('Сайт сервиса —');
-    expect(container.textContent).not.toContain('Отвечать вручную');
+    expect(container.textContent).not.toContain('Ручные ответы');
     expect(container.querySelectorAll('a').length).toBe(1);
   });
 });

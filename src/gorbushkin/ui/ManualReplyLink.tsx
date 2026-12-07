@@ -6,7 +6,7 @@ type OwnProps = {
   className?: string;
 };
 
-const MANUAL_REPLY_LABEL = 'Отвечать вручную';
+const MANUAL_REPLY_LABEL = 'Ручные ответы';
 
 // The way to the main site, where the seller answers by hand. It opens a new browser tab on purpose:
 // the client answers only while its page stays open, and a link that replaced the page would stop the answers.
