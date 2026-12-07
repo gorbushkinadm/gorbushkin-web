@@ -50,6 +50,9 @@ import { debounce, pause, throttle } from '../../../util/schedulers';
 import { extractCurrentThemeParams } from '../../../util/themeStyle';
 import { callApi } from '../../../api/gramjs';
 import {
+  getGbFolderSaveMethod, takeGbFolderEdits, toggleGbFolderChatPinned,
+} from '../../../gorbushkin/folderEdit';
+import {
   getIsSavedDialog,
   getUserFirstOrLastName,
   isChatArchived,
@@ -1245,6 +1248,9 @@ addActionHandler('toggleChatPinned', (global, actions, payload): ActionReturnTyp
   const limit = selectCurrentLimit(global, 'dialogFolderPinned');
 
   if (folderId) {
+    // Gorbushkin: the folder of the answers is changed by the module, see `folderEdit.ts`
+    if (toggleGbFolderChatPinned(folderId, id, tabId)) return;
+
     const folder = selectChatFolder(global, folderId);
     if (folder) {
       const shouldBePinned = !selectIsChatPinned(global, id, folderId);
@@ -1380,9 +1386,9 @@ addActionHandler('toggleDialogFilterTags', async (global, actions, payload): Pro
 });
 
 addActionHandler('editChatFolders', (global, actions, payload): ActionReturnType => {
-  const {
-    chatId, idsToRemove, idsToAdd, tabId = getCurrentTabId(),
-  } = payload;
+  const { chatId, tabId = getCurrentTabId() } = payload;
+  // Gorbushkin: the folder of the answers is changed by the module, see `folderEdit.ts`
+  const { idsToRemove, idsToAdd } = takeGbFolderEdits(payload, tabId);
   const limit = selectCurrentLimit(global, 'dialogFiltersChats');
 
   const isLimitReached = idsToAdd
@@ -1425,7 +1431,8 @@ addActionHandler('editChatFolder', (global, actions, payload): ActionReturnType 
   const folder = selectChatFolder(global, id);
 
   if (folder) {
-    void callApi('editChatFolder', {
+    // Gorbushkin: the folder of the answers is saved with the chats this session does not know
+    void callApi(getGbFolderSaveMethod(id), {
       id,
       folderUpdate: {
         id,

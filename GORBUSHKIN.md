@@ -49,16 +49,34 @@ whole and limits how many chats one folder names, 100 or 200 with Premium, the p
 shapes the rest:
 
 - The folder is changed by a request of the module (`editGbChatFolder`), which reads the folder from
-  Telegram and changes its list of chats alone. Upstream's request builds the folder from the chats this
-  session happens to know and silently drops the others, a chat the seller added in another app among them.
+  Telegram and changes its lists of chats alone (`folderLists.ts`). Upstream's request builds the folder
+  from the chats this session happens to know and silently drops the others, a chat the seller added in
+  another app among them. The changes go one at a time, each reading what the one before has saved.
 - When the folder is full, the oldest dialog the client has put there makes way for a new one
   (`folderPlan.ts`). Pinned chats and chats the seller added themselves are never taken out. A folder that
   is all the seller's own is left as it is.
 - The backend remembers every answered dialog, the ones moved out or never taken in included, and this
   client shows the folder with all of them (`folderView.ts`, which upstream's folder manager asks). No other
-  app of the seller does. Such a dialog cannot be removed from the folder by hand yet.
+  app of the seller does.
 - The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
   from the browser storage.
+
+The seller changes the folder by hand through the regular menus of the app, and upstream's handlers hand
+this folder over to the module (`folderEdit.ts`), in whichever tab the seller clicks:
+
+- "Add to folder" of a chat puts any chat into the folder of Telegram. Such a chat is the seller's own: the
+  backend is not told, and the chat is not moved out. Once the auto-reply answers in it, it is a dialog of
+  the client like the others, the newest of them. In a full folder the oldest dialog of the client makes
+  way for the chat; when there is none to move, upstream's window of the limit is shown. A chat is counted
+  against the limit of a folder whether it is pinned or not.
+- Unticked in that window, a chat leaves the folder for good: the folder of Telegram and what the backend
+  remembers, a dialog that only this client showed there included. A dialog the auto-reply answers in again
+  comes back as a new one. A chat the seller deletes leaves the folder the same way.
+- "Pin" works inside the folder as in any other. A dialog the folder of Telegram did not name gets into it
+  by being pinned, and a pinned chat is never moved out.
+- The screen of the folder in the settings saves the folder whole. For this folder the save goes by
+  `saveGbChatFolder`, which keeps the chats the session does not know. That screen shows the chats of the
+  folder of Telegram alone and takes no chat into a full folder.
 
 Turned off, the switch stops new dialogs from being added and leaves the folder alone: the seller removes it
 in Telegram like any other. A folder removed in Telegram while the switch is on turns the switch off, after
@@ -268,6 +286,9 @@ is added with `git add -f`.
 | `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column, and under them the link that opens the module window |
 | `src/components/left/main/ChatFolders.tsx` | The same link between the row of the folder tabs and the chats, shown under the folder of the answers |
 | `src/util/folderManager.ts` | A folder is built with the chats the module adds: the dialogs of the folder of the answers that the folder of Telegram does not name |
+| `src/components/left/ChatFolderModal.tsx` | The window "add to folder" shows the folder of the answers as ticked for those dialogs too |
+| `src/global/actions/api/chats.ts` | `editChatFolders`, `toggleChatPinned` and `editChatFolder` hand the folder of the answers over to the module |
+| `src/global/actions/api/messages.ts` | `deleteHistory` lets the module take the deleted chat out of the folder of the answers |
 | `src/components/auth/Auth.tsx` | The page that introduces the client, shown before the login screens; the "unofficial client" notice on them, with the link to the main site |
 | `src/util/localization/index.ts` | Renames the app in the strings in which it calls itself Telegram |
 | `src/components/ui/ConfirmDialog.tsx`, `src/components/main/Dialogs.tsx`, `src/components/main/BotTrustModal.tsx` | Dialogs without a title of their own are titled with the name of the app |

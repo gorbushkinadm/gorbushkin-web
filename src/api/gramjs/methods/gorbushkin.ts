@@ -1,18 +1,28 @@
 import { Api as GramJs } from '../../../lib/gramjs';
 import { RPCError } from '../../../lib/gramjs/errors';
 
-import type { ApiChat, ApiUser } from '../../types';
+import type { NewFolderEntry } from '../../../gorbushkin/folderLists';
+import type { ApiChat, ApiChatFolder, ApiUser } from '../../types';
 
 import { ALL_FOLDER_ID, WEB_APP_PLATFORM } from '../../../config';
+import { changeFolderLists } from '../../../gorbushkin/folderLists';
 import { buildApiChatFolder, buildApiChatFromPreview } from '../apiBuilders/chats';
 import { buildApiMessage } from '../apiBuilders/messages';
 import { buildApiPeerId, getApiChatIdFromMtpPeer } from '../apiBuilders/peers';
 import { buildApiUser } from '../apiBuilders/users';
 import {
-  buildInputChannel, buildInputPeer, buildInputUser, buildMtpPeerId, DEFAULT_PRIMITIVES, getEntityTypeById,
+  buildFilterFromApiFolder,
+  buildInputChannel,
+  buildInputPeer,
+  buildInputPeerFromLocalDb,
+  buildInputUser,
+  buildMtpPeerId,
+  DEFAULT_PRIMITIVES,
+  getEntityTypeById,
 } from '../gramjsBuilders';
 import { addUserToLocalDb } from '../helpers/localDb';
 import { isChatFolder } from '../helpers/misc';
+import { sendApiUpdate } from '../updates/apiUpdateEmitter';
 import { invokeRequest } from './client';
 
 const UNKNOWN_USERNAME_ERRORS = new Set(['USERNAME_NOT_OCCUPIED', 'USERNAME_INVALID']);
@@ -24,6 +34,12 @@ type GbFolderPeer = {
   id: string;
   accessHash?: string;
 };
+
+type ChatFolderFilter = GramJs.DialogFilter | GramJs.DialogFilterChatlist;
+
+// A change of a folder reads it from Telegram and saves it whole. Two of them at once, from two tabs or from
+// the service and the seller, would each save what it has read, and the first change would be lost.
+let folderChangeQueue: Promise<unknown> = Promise.resolve();
 
 // Methods of the Gorbushkin auto-reply (`src/gorbushkin`). The regular ones show a dialog on an error and
 // answer with `undefined`. These throw instead, so the caller tells "not found" from a request to wait.
@@ -167,38 +183,111 @@ export async function createGbChatFolder({ title, pinnedPeer }: { title: string;
   return { id, folder: buildApiChatFolder(filter), orderedIds: isOrdered ? orderedIds : undefined };
 }
 
-// Adds chats to a folder and takes chats out of it. Telegram has no such request: a folder is saved whole.
-// The regular `editChatFolder` builds the whole from the chats this session happens to know and silently
-// drops the rest, a chat the seller added in another app among them. This one reads the folder from
-// Telegram, with every chat as Telegram names it, changes the list of included chats alone and saves that.
+// Changes the chats of a folder: adds, takes out, pins, unpins. Telegram has no such request: a folder is
+// saved whole. The regular `editChatFolder` builds the whole from the chats this session happens to know and
+// silently drops the rest, a chat the seller added in another app among them. This one reads the folder from
+// Telegram, with every chat as Telegram names it, changes its lists of chats alone and saves that.
 // Answers with `undefined` when there is no such folder anymore.
-export async function editGbChatFolder({
-  id, addPeers, removeIds,
+export function editGbChatFolder({
+  id, addPeers = [], pinPeers = [], unpinIds, evictIds, removeIds,
 }: {
   id: number;
-  addPeers: GbFolderPeer[];
-  removeIds: string[];
+  // To name among the included chats
+  addPeers?: GbFolderPeer[];
+  // To make the first of the pinned chats
+  pinPeers?: GbFolderPeer[];
+  // To move from the pinned chats to the included ones
+  unpinIds?: string[];
+  // To take out of the included chats; a chat that got pinned meanwhile stays
+  evictIds?: string[];
+  // To take out of the folder wherever it names them
+  removeIds?: string[];
 }) {
-  const result = await invokeRequest(new GramJs.messages.GetDialogFilters(), { shouldThrow: true });
-  const filter = result?.filters.filter(isChatFolder).find((item) => item.id === id);
-  if (!filter) return undefined;
+  return queueFolderChange(async () => {
+    const filter = await fetchFilter(id, true);
+    if (!filter) return undefined;
 
-  const removedIds = new Set(removeIds);
-  const includePeers = filter.includePeers.filter((peer) => !removedIds.has(getApiChatIdFromMtpPeer(peer)));
-  const namedIds = new Set([...filter.pinnedPeers, ...includePeers].map(getApiChatIdFromMtpPeer));
+    const lists = changeFolderLists({
+      pinned: filter.pinnedPeers.map(buildFolderEntry),
+      included: filter.includePeers.map(buildFolderEntry),
+      excluded: getExcludePeers(filter).map(buildFolderEntry),
+    }, {
+      add: addPeers.map(buildNewFolderEntry),
+      pin: pinPeers.map(buildNewFolderEntry),
+      unpinIds,
+      evictIds,
+      removeIds,
+    });
 
-  addPeers.forEach((peer) => {
-    // Without the key the request cannot be built, a basic group apart: it has none
-    if (namedIds.has(peer.id) || (!peer.accessHash && getEntityTypeById(peer.id) !== 'chat')) return;
+    filter.pinnedPeers = lists.pinned.map(({ peer }) => peer);
+    filter.includePeers = lists.included.map(({ peer }) => peer);
+    if (filter instanceof GramJs.DialogFilter) filter.excludePeers = lists.excluded.map(({ peer }) => peer);
 
-    namedIds.add(peer.id);
-    includePeers.push(buildInputPeer(peer.id, peer.accessHash));
+    await invokeRequest(new GramJs.messages.UpdateDialogFilter({ id, filter }), { shouldThrow: true });
+
+    return buildApiChatFolder(filter);
   });
+}
 
-  filter.includePeers = includePeers;
-  await invokeRequest(new GramJs.messages.UpdateDialogFilter({ id, filter }), { shouldThrow: true });
+// The regular `editChatFolder` for a folder that has chats this session may not know: the screen of a
+// folder in the settings saves the folder whole. A chat Telegram names in the folder already goes back as
+// Telegram names it, and only a chat new to the folder is looked up in this session.
+export function saveGbChatFolder({ id, folderUpdate }: { id: number; folderUpdate: ApiChatFolder }) {
+  return queueFolderChange(async () => {
+    const current = await fetchFilter(id);
+    // Removed meanwhile: saving it would make it anew
+    if (!current) return;
 
-  return buildApiChatFolder(filter);
+    // Telegram ignores excluded chats if they are also in the included list
+    folderUpdate.excludedChatIds = folderUpdate.excludedChatIds.filter((chatId) => (
+      !folderUpdate.includedChatIds.includes(chatId)
+    ));
+
+    const namedPeers = new Map<string, GramJs.TypeInputPeer>();
+    [...current.pinnedPeers, ...current.includePeers, ...getExcludePeers(current)].forEach((peer) => {
+      namedPeers.set(getApiChatIdFromMtpPeer(peer), peer);
+    });
+    const buildPeers = (chatIds?: string[]) => (chatIds || [])
+      .map((chatId) => namedPeers.get(chatId) || buildInputPeerFromLocalDb(chatId))
+      .filter(Boolean);
+
+    const filter = buildFilterFromApiFolder(folderUpdate);
+    filter.pinnedPeers = buildPeers(folderUpdate.pinnedChatIds);
+    filter.includePeers = buildPeers(folderUpdate.includedChatIds);
+    if (filter instanceof GramJs.DialogFilter) filter.excludePeers = buildPeers(folderUpdate.excludedChatIds);
+
+    const isSaved = await invokeRequest(new GramJs.messages.UpdateDialogFilter({ id, filter }));
+    if (isSaved) sendApiUpdate({ '@type': 'updateChatFolder', id, folder: folderUpdate });
+  });
+}
+
+function queueFolderChange<T>(change: () => Promise<T>) {
+  const result = folderChangeQueue.then(change);
+  folderChangeQueue = result.catch(() => undefined);
+
+  return result;
+}
+
+async function fetchFilter(id: number, shouldThrow?: true): Promise<ChatFolderFilter | undefined> {
+  const result = await invokeRequest(new GramJs.messages.GetDialogFilters(), { shouldThrow });
+
+  return result?.filters.filter(isChatFolder).find((item) => item.id === id);
+}
+
+// A folder shared by a link has no excluded chats
+function getExcludePeers(filter: ChatFolderFilter) {
+  return filter instanceof GramJs.DialogFilter ? filter.excludePeers : [];
+}
+
+function buildFolderEntry(peer: GramJs.TypeInputPeer) {
+  return { id: getApiChatIdFromMtpPeer(peer), peer };
+}
+
+function buildNewFolderEntry({ id, accessHash }: GbFolderPeer): NewFolderEntry<GramJs.TypeInputPeer> {
+  // Without the key the peer cannot be built, a basic group apart: it has none
+  const hasPeer = Boolean(accessHash) || getEntityTypeById(id) === 'chat';
+
+  return { id, peer: hasPeer ? buildInputPeer(id, accessHash) : undefined };
 }
 
 function buildUserWithChat(mtpUser?: GramJs.TypeUser) {

@@ -11,7 +11,7 @@ import { callApi } from '../api/gramjs';
 import { FOLDER_TITLE } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
 import { getErrorText } from './errors';
-import { planFolderChange } from './folderPlan';
+import { buildFolderView, planFolderChange } from './folderPlan';
 import { setGbFolderView } from './folderView';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
@@ -135,6 +135,12 @@ export function noteAnsweredChat(chatId: string) {
   }, FLUSH_DELAY_MS);
 
   void reportAnsweredChat(chatId);
+}
+
+// Called when the seller has changed the folder by hand in this tab (`folderEdit.ts`). What a sync on its way
+// has read is behind by that change, so another one follows it.
+export function noteFolderEdited() {
+  if (isRunning) requestSync();
 }
 
 // Fed by the `apiUpdate` router. A folder removed in another app of the seller is noticed at once.
@@ -332,7 +338,7 @@ async function sync(currentRunId: number) {
 
   if (plan.addIds.length || plan.evictIds.length) {
     const addPeers = plan.addIds.map((id) => ({ id, accessHash: selectUser(global, id)?.accessHash }));
-    const updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, removeIds: plan.evictIds });
+    const updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, evictIds: plan.evictIds });
     if (currentRunId !== runId) return;
 
     if (!updatedFolder) {
@@ -414,10 +420,7 @@ function report(update: GbFolderUpdate) {
 }
 
 function showFolder(userId: string) {
-  setGbFolderView(userId, {
-    folderId: kept?.folder_id,
-    extraChatIds: (kept?.chats || []).filter((chat) => !chat.in_telegram).map((chat) => String(chat.chat_id)),
-  });
+  setGbFolderView(userId, buildFolderView(kept));
 }
 
 // A failure is tried again every few minutes, and written to the journal once

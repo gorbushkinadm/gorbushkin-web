@@ -158,11 +158,11 @@ function callTelegram(name: string, payload?: unknown) {
     case 'editGbChatFolder': {
       if (editError) return Promise.reject(editError);
 
-      const { id, addPeers, removeIds } = payload as { id: number; addPeers: TestPeer[]; removeIds: string[] };
+      const { id, addPeers, evictIds } = payload as { id: number; addPeers: TestPeer[]; evictIds: string[] };
       const folder = telegram[id];
       if (!folder) return Promise.resolve(undefined);
 
-      const includedChatIds = folder.includedChatIds.filter((chatId) => !removeIds.includes(chatId));
+      const includedChatIds = folder.includedChatIds.filter((chatId) => !evictIds.includes(chatId));
       addPeers.forEach((peer) => {
         if (peer.accessHash && !includedChatIds.includes(peer.id)) includedChatIds.push(peer.id);
       });
@@ -489,7 +489,7 @@ describe('Answered dialog', () => {
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
     expect(mocks.callApi).toHaveBeenCalledWith('editGbChatFolder', {
-      id: FOLDER_ID, addPeers: [{ id: '701', accessHash: 'hash701' }], removeIds: [],
+      id: FOLDER_ID, addPeers: [{ id: '701', accessHash: 'hash701' }], evictIds: [],
     });
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
     expect(mocks.apiUpdate).toHaveBeenLastCalledWith({
@@ -604,7 +604,7 @@ describe('Full folder', () => {
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
     expect(mocks.callApi).toHaveBeenCalledWith('editGbChatFolder', {
-      id: FOLDER_ID, addPeers: [{ id: '704', accessHash: 'hash704' }], removeIds: ['701'],
+      id: FOLDER_ID, addPeers: [{ id: '704', accessHash: 'hash704' }], evictIds: ['701'],
     });
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['702', '703', '704']);
     expect(readServer().chats).toEqual([
@@ -877,5 +877,52 @@ describe('Service', () => {
     noteAnsweredChat('701');
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
     expect(getCallCount('editGbChatFolder')).toBe(0);
+  });
+
+  test('Looks at the folder again when the seller has changed it by hand', async () => {
+    haveFolder(['701']);
+    remember(701);
+    const { noteFolderEdited } = await start();
+    mocks.fetchFolder.mockClear();
+
+    noteFolderEdited();
+    await flush();
+
+    expect(mocks.fetchFolder).toHaveBeenCalledTimes(1);
+  });
+
+  test('Shows the folder as the seller left it when they changed it during a look', async () => {
+    haveFolder(['701']);
+    remember(701);
+    remember(702, false);
+    const { noteFolderEdited } = await start();
+    expect(getView()?.extraChatIds).toEqual(['702']);
+
+    // A look that has read the server and is waiting for Telegram
+    let letTelegramAnswer: (() => void) | undefined;
+    mocks.callApi.mockImplementationOnce((name: string) => new Promise((resolve) => {
+      letTelegramAnswer = () => resolve(callTelegram(name));
+    }));
+    await refresh();
+
+    // Meanwhile the seller takes the dialog out, and the tab shows the folder without it
+    server.rows = server.rows.filter((row) => row.chat_id !== 702);
+    mocks.setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
+    noteFolderEdited();
+
+    letTelegramAnswer!();
+    await flush();
+
+    // The look that was on its way knew the dialog, and the one after it puts the folder right
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+  });
+
+  test('Does not look at the folder for a change by hand while it is stopped', async () => {
+    const { noteFolderEdited } = await load();
+
+    noteFolderEdited();
+    await flush();
+
+    expect(mocks.fetchFolder).not.toHaveBeenCalled();
   });
 });

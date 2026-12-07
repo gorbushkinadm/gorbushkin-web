@@ -48,10 +48,15 @@ export const FOLDER_SWITCH_LABEL = 'Собирать диалоги автоот
 export const FOLDER_HINT = `Папка «${FOLDER_TITLE}» появится во всех ваших приложениях Telegram, второй после `
   + '«Все чаты». В ней закреплён бот и собраны диалоги, в которых ответил автоответчик. Telegram ограничивает '
   + 'число чатов в папке: когда место закончится, самые старые диалоги уйдут из папки в других приложениях, '
-  + 'а здесь останутся в ней все.';
+  + 'а здесь останутся в ней все. Закреплённые в папке чаты из неё не уходят.';
 export const FOLDER_CONSENT_LABEL = 'Собирать эти диалоги в отдельную папку';
 export const FOLDER_CONSENT_HINT = `Папка «${FOLDER_TITLE}» появится во всех ваших приложениях Telegram. `
   + 'Выключить можно в настройках автоответов.';
+
+// What the seller reads when a change they made to the folder by hand has not gone through
+export const FOLDER_EDIT_FAILED = `Не удалось изменить папку «${FOLDER_TITLE}». Попробуйте ещё раз.`;
+export const FOLDER_LAST_CHAT = `Это последний чат папки «${FOLDER_TITLE}» в Telegram, а пустую папку Telegram `
+  + 'не сохраняет.';
 
 const FOLDER_JOURNAL_LABELS: Record<string, string> = {
   created: 'Создана',

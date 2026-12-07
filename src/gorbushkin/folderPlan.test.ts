@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { type FolderPlanInput, planFolderChange } from './folderPlan';
+import { buildFolderView, type FolderPlanInput, planFolderChange } from './folderPlan';
 
 const BOT = 'bot';
 
@@ -141,5 +141,23 @@ describe('Folder over the limit', () => {
     })).toEqual({
       addIds: [], evictIds: [], presentIds: [], overflowIds: ['e'],
     });
+  });
+});
+
+describe('Folder as a tab shows it', () => {
+  test('Has the dialogs the folder of Telegram does not name, in the order the server keeps them', () => {
+    expect(buildFolderView({
+      folder_id: 5,
+      chats: [
+        { chat_id: 703, added_at: 10, in_telegram: false },
+        { chat_id: 701, added_at: 20, in_telegram: true },
+        { chat_id: 702, added_at: 30, in_telegram: false },
+      ],
+    })).toEqual({ folderId: 5, extraChatIds: ['703', '702'] });
+  });
+
+  test('Has nothing to add while the server keeps no folder', () => {
+    expect(buildFolderView()).toEqual({ folderId: undefined, extraChatIds: [] });
+    expect(buildFolderView({ chats: [] })).toEqual({ folderId: undefined, extraChatIds: [] });
   });
 });

@@ -7,6 +7,7 @@ import type { ApiChatFolder } from '../../api/types';
 
 import { ALL_FOLDER_ID } from '../../config';
 import buildClassName from '../../util/buildClassName';
+import { addGbFolderChats } from '../../gorbushkin/folderView';
 import { renderTextWithEntities } from '../common/helpers/renderTextWithEntities';
 
 import useLang from '../../hooks/useLang';
@@ -48,7 +49,8 @@ const ChatFolderModal = ({
 
     return Object.keys(foldersById).reduce((result, folderId) => {
       const { includedChatIds, pinnedChatIds } = foldersById[Number(folderId)];
-      if (includedChatIds.includes(chatId) || pinnedChatIds?.includes(chatId)) {
+      // Gorbushkin: the folder of the answers has dialogs the folder of Telegram does not name
+      if (addGbFolderChats(Number(folderId), includedChatIds).includes(chatId) || pinnedChatIds?.includes(chatId)) {
         result.push(folderId);
       }
 

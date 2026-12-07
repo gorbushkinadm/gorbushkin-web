@@ -72,6 +72,7 @@ import { debounce, onTickEnd, rafPromise } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { cancelVideoAttachmentProcessing, processVideoAttachment } from '../../../util/videoProcessingQueue';
 import { callApi, cancelApiProgress } from '../../../api/gramjs';
+import { takeChatOutOfGbFolder } from '../../../gorbushkin/folderEdit';
 import {
   getIsSavedDialog,
   getUserFullName,
@@ -1433,7 +1434,8 @@ addActionHandler('deleteHistory', async (global, actions, payload): Promise<void
   }
 
   // Delete chat from folders
-  const folders = global.chatFolders.byId;
+  // Gorbushkin: the folder of the answers lets the chat go by itself, see `folderEdit.ts`
+  const folders = takeChatOutOfGbFolder(global.chatFolders.byId, chatId);
   Object.values(folders).forEach((folder) => {
     if (folder.includedChatIds.includes(chatId) || folder.pinnedChatIds?.includes(chatId)) {
       const newIncludedChatIds = folder.includedChatIds.filter((id) => id !== chatId);

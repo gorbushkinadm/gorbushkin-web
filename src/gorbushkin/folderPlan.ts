@@ -1,3 +1,6 @@
+import type { GbFolderView } from './storage';
+import type { GbFolder } from './types';
+
 // What to change in the folder of Telegram so that the dialogs just answered in get into it.
 // Telegram limits how many chats a folder names. When there is no room, the oldest dialogs this client put
 // there make way. Pinned chats and chats the seller added themselves are never taken out.
@@ -68,5 +71,14 @@ export function planFolderChange({
 
   return {
     addIds, evictIds, presentIds, overflowIds: [...refusedIds, ...overflowIds],
+  };
+}
+
+// The folder as a tab shows it, by what the server keeps: the dialogs the folder of Telegram does not name
+// are the ones this client adds to it
+export function buildFolderView(folder?: GbFolder): GbFolderView {
+  return {
+    folderId: folder?.folder_id,
+    extraChatIds: (folder?.chats || []).filter((chat) => !chat.in_telegram).map((chat) => String(chat.chat_id)),
   };
 }

@@ -34,6 +34,17 @@ export function addGbFolderChats(folderId: number, includedChatIds: string[]) {
   return [...includedChatIds, ...extraChatIds];
 }
 
+// The folder of the answers, whether the seller has it switched on or not: a folder that is switched off
+// stays where it is, with what this client shows in it
+export function getGbFolderId() {
+  return getView()?.folderId;
+}
+
+// A dialog the folder of the answers is shown with that the folder of Telegram does not name
+export function getIsGbFolderExtraChat(chatId: string) {
+  return Boolean(getView()?.extraChatIds.includes(chatId));
+}
+
 // The folder the way into the window of the module stands under: the folder of the answers, while the seller
 // has it switched on
 export function getGbFolderLinkId() {
@@ -50,7 +61,7 @@ export function addGbFolderViewListener(listener: NoneToVoidFunction) {
   };
 }
 
-// Called by the service with what the server has answered
+// Called with what the server has answered: by the service, and by the tab the seller changes the folder in
 export function setGbFolderView(userId: string, next: GbFolderView) {
   const stored = getCachedFolderView(userId);
   if (stored && stored.folderId === next.folderId && areSameIds(stored.extraChatIds, next.extraChatIds)) return;

@@ -251,3 +251,43 @@ describe('Folder the way into the settings stands under', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Folder the seller changes by hand', () => {
+  test('Is the folder of the answers whether it is switched on or not', async () => {
+    const { getGbFolderId, setGbFolderView, setCachedSettings } = await load();
+    expect(getGbFolderId()).toBeUndefined();
+
+    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
+    expect(getGbFolderId()).toBe(FOLDER_ID);
+
+    setCachedSettings(USER_ID, SETTINGS);
+    expect(getGbFolderId()).toBe(FOLDER_ID);
+
+    // Switched off, the folder stays in Telegram with everything this client shows in it
+    setCachedSettings(USER_ID, { ...SETTINGS, folder_enabled: false });
+    expect(getGbFolderId()).toBe(FOLDER_ID);
+  });
+
+  test('Is none for another account of the browser', async () => {
+    const { getGbFolderId, getIsGbFolderExtraChat, setGbFolderView } = await load();
+    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: ['801'] });
+
+    getGlobal().currentUserId = OTHER_USER_ID;
+
+    expect(getGbFolderId()).toBeUndefined();
+    expect(getIsGbFolderExtraChat('801')).toBe(false);
+  });
+
+  test('Tells the dialogs it is only shown with from the ones Telegram names', async () => {
+    const { getIsGbFolderExtraChat, setGbFolderView } = await load();
+    expect(getIsGbFolderExtraChat('801')).toBe(false);
+
+    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: ['801'] });
+
+    expect(getIsGbFolderExtraChat('801')).toBe(true);
+    expect(getIsGbFolderExtraChat('701')).toBe(false);
+
+    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
+    expect(getIsGbFolderExtraChat('801')).toBe(false);
+  });
+});
