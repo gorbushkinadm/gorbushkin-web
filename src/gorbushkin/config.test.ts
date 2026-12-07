@@ -1,6 +1,22 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseBotUsernames, parseSiteUrl } from './config';
+import { parseBotAppName, parseBotUsernames, parseSiteUrl } from './config';
+
+describe('Mini App setting', () => {
+  test.each([
+    ['connect', 'connect'],
+    [' Auto_Reply1 ', 'Auto_Reply1'],
+  ])('Takes the short name %j', (value, expected) => {
+    expect(parseBotAppName(value)).toBe(expected);
+  });
+
+  // A name BotFather would not take cannot be an app, so Telegram is not asked about it
+  test.each([
+    undefined, '', '  ', 'ab', 'a'.repeat(31), 'my app', 'app-name', 'https://t.me/bot/app', 'приложение',
+  ])('Takes %j for no app', (value) => {
+    expect(parseBotAppName(value)).toBe('');
+  });
+});
 
 describe('Bot usernames setting', () => {
   test('Splits, trims and normalizes the list', () => {

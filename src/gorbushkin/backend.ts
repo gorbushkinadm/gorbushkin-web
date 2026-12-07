@@ -19,8 +19,8 @@ import {
 import { clearJwt, getDeviceId, getJwt } from './storage';
 
 const REQUEST_TIMEOUT_MS = 15000;
-// An automatic rebind sends `/login` to the bot. The cooldown keeps a server that rejects fresh tokens
-// from triggering it on every request.
+// An automatic rebind sends `/login` to the bot when the launch data of the Mini App is not to be had.
+// The cooldown keeps a server that rejects fresh tokens from triggering it on every request.
 const REBIND_COOLDOWN_MS = 10 * 60 * 1000;
 const STATUS_NO_ANSWER = 0;
 const STATUS_UNAUTHORIZED = 401;
@@ -28,7 +28,7 @@ const STATUS_UNAUTHORIZED = 401;
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT';
   body?: unknown;
-  // The token exchange is the only endpoint that works without a JWT
+  // The two ways to sign in are the only endpoints that work without a JWT
   isPublic?: true;
 };
 
@@ -58,6 +58,16 @@ export function setRebindHandler(handler: () => Promise<boolean>) {
 
 export async function exchangeAuthToken(token: string) {
   const payload = await request(`/api/auth/${encodeURIComponent(token)}`, { isPublic: true });
+  return ensureParsed(parseAuthResponse(payload));
+}
+
+// The launch data of the bot's Mini App, as Telegram signed it for this account
+export async function exchangeLaunchData(launchData: string) {
+  const payload = await request('/api/client/auth', {
+    method: 'POST',
+    body: { init_data: launchData },
+    isPublic: true,
+  });
   return ensureParsed(parseAuthResponse(payload));
 }
 

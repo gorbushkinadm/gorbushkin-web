@@ -1,14 +1,15 @@
 import { Api as GramJs } from '../../../lib/gramjs';
 import { RPCError } from '../../../lib/gramjs/errors';
 
-import type { ApiChat } from '../../types';
+import type { ApiChat, ApiUser } from '../../types';
 
+import { WEB_APP_PLATFORM } from '../../../config';
 import { buildApiChatFromPreview } from '../apiBuilders/chats';
 import { buildApiMessage } from '../apiBuilders/messages';
 import { buildApiPeerId } from '../apiBuilders/peers';
 import { buildApiUser } from '../apiBuilders/users';
 import {
-  buildInputChannel, buildInputPeer, buildMtpPeerId, DEFAULT_PRIMITIVES, getEntityTypeById,
+  buildInputChannel, buildInputPeer, buildInputUser, buildMtpPeerId, DEFAULT_PRIMITIVES, getEntityTypeById,
 } from '../gramjsBuilders';
 import { addUserToLocalDb } from '../helpers/localDb';
 import { invokeRequest } from './client';
@@ -104,6 +105,22 @@ export async function searchGbMessages({ query, limit }: { query: string; limit:
     users: result.users.map(buildApiUser).filter((user) => user !== undefined),
     chats: result.chats.map((chat) => buildApiChatFromPreview(chat)).filter((chat) => chat !== undefined),
   };
+}
+
+// The address Telegram would open a Mini App of the bot at. Nothing is opened: the address carries the launch
+// data Telegram signed for this account, which is what the caller is after. The app is named by its short
+// name, so it need not be looked up first, and the bot is not given the right to write: it is not asked for.
+export async function fetchGbBotAppLaunchUrl({ bot, appName }: { bot: ApiUser; appName: string }) {
+  const result = await invokeRequest(new GramJs.messages.RequestAppWebView({
+    peer: buildInputPeer(bot.id, bot.accessHash),
+    app: new GramJs.InputBotAppShortName({
+      botId: buildInputUser(bot.id, bot.accessHash),
+      shortName: appName,
+    }),
+    platform: WEB_APP_PLATFORM,
+  }), { shouldThrow: true });
+
+  return result instanceof GramJs.WebViewResultUrl ? result.url : undefined;
 }
 
 function buildUserWithChat(mtpUser?: GramJs.TypeUser) {

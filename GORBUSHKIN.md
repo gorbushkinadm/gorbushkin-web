@@ -25,6 +25,19 @@ the account to the bot, turns the auto-reply and the forwarding on, each after a
 the auto-reply and shows the journal of what the module has done (`journal.ts`). It opens in any tab; the
 strings of the window are in Russian and live in the module, not in the language packs of Telegram.
 
+Binding gives the client a token of the backend, which has to know whose account asks (`binding.ts`). There
+are two ways to get one:
+
+- By the launch data of a Mini App of the bot. The client asks Telegram for the address the app would open
+  at (`fetchGbBotAppLaunchUrl`), opens nothing, takes the string Telegram signed for this account out of the
+  address (`launchData.ts`) and hands it to the backend. Nothing appears in the chat with the bot, so the
+  window does this by itself as soon as it opens for an account that is not bound. It needs the app to exist
+  and the build to name it (`VITE_GB_BOT_APP`).
+- By `/login`: the client writes the command to the bot from the seller's account and uses the link from
+  the reply. Only on the seller's click, or when a token the backend used to take is refused. It is what a
+  build without the app does, and what the button of the window falls back to when the launch data gave no
+  token.
+
 The client and the main site of the bot are two sites with one pair of tabs, "Автоответчик" and
 "Ручные ответы" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
 second tab is the current one there; here the first one is, and the second is a link to the main site. The
@@ -55,6 +68,7 @@ npm i
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
 | `VITE_GB_SITE_URL` | Address of the main site, where the "Ручные ответы" tab leads; without it no tabs are shown |
+| `VITE_GB_BOT_APP` | Short name of a Mini App of the first bot; with it the account is bound without a message to the bot |
 
 A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
 binds the account with it. Production builds do not contain this code.
@@ -85,6 +99,7 @@ The `.env` of the build:
 | `VITE_GB_API_URL` | The origin under which `notification_api` answers, the same one the site of the bot uses |
 | `VITE_GB_BOT_USERNAMES` | The bot that sends the notifications and answers `/login` |
 | `VITE_GB_SITE_URL` | The address of the main site, for example `https://gorbushkinbot.ru` |
+| `VITE_GB_BOT_APP` | The short name given to the bot's Mini App in BotFather (`/newapp`, with the main site as its address). The backend must hold the token of the same bot, see "Rollout" in `docs/client-api.md` of the bot repository. Empty: the account is bound by `/login` |
 
 The `NODE_ENV=development` line of `.env.example` must not be there: with it Vite makes a development build.
 The values are built into the files, so changing one means building again.

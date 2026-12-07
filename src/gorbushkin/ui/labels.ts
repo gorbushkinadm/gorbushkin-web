@@ -22,6 +22,7 @@ export const BINDING_ERROR_LABELS: Record<BindingError, string> = {
   notConfigured: 'Клиент собран без адреса сервера или имени бота.',
   notReady: 'Клиент ещё подключается к Telegram или работает в другой вкладке.',
   botNotFound: 'Бот не найден в Telegram.',
+  noLaunchData: 'Telegram не выдал данные для входа.',
   sendFailed: 'Не удалось отправить боту команду /login.',
   noLink: 'Бот не прислал ссылку для входа.',
   linkExpired: 'Ссылка для входа истекла или уже использована. Попробуйте ещё раз.',

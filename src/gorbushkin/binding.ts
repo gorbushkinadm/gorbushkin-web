@@ -1,14 +1,19 @@
 import { getGlobal } from '../global';
 
-import { type ApiChat, type ApiMessage, MAIN_THREAD_ID } from '../api/types';
+import type { GbAuthResponse } from './types';
+import {
+  type ApiChat, type ApiMessage, type ApiUser, MAIN_THREAD_ID,
+} from '../api/types';
 
-import { GB_BOT_USERNAMES, IS_GB_CONFIGURED } from './config';
+import { GB_BOT_APP, GB_BOT_USERNAMES, IS_GB_CONFIGURED } from './config';
 import { fetchChatByUsername } from '../global/actions/api/chats';
 import { selectBot } from '../global/selectors';
 import { callApi } from '../api/gramjs';
 import { findAuthToken } from './authLink';
-import { exchangeAuthToken, GbApiError } from './backend';
+import { exchangeAuthToken, exchangeLaunchData, GbApiError } from './backend';
+import { getErrorText } from './errors';
 import { addJournalEntry } from './journal';
+import { extractLaunchData } from './launchData';
 import { getIsOnline, getIsServiceActive } from './lifecycle';
 import { logGb } from './log';
 import { refreshServerState } from './serverState';
@@ -20,9 +25,12 @@ const REPLY_TIMEOUT_MS = 15000;
 const HISTORY_FALLBACK_LIMIT = 5;
 const STATUS_NOT_FOUND = 404;
 
+// Whether this build can sign in without a message to the bot at all
+export const CAN_BIND_SILENTLY = Boolean(GB_BOT_APP);
+
 export type BindingError =
-  'notConfigured' | 'notReady' | 'botNotFound' | 'sendFailed' | 'noLink' | 'linkExpired' | 'serverUnavailable'
-  | 'accountMismatch' | 'unexpected';
+  'notConfigured' | 'notReady' | 'botNotFound' | 'noLaunchData' | 'sendFailed' | 'noLink' | 'linkExpired'
+  | 'serverUnavailable' | 'accountMismatch' | 'unexpected';
 
 export type BindingResult = {
   isBound: true;
@@ -30,6 +38,12 @@ export type BindingResult = {
   isBound: false;
   error: BindingError;
   detail?: string;
+};
+
+type BindingOptions = {
+  // The seller's account writes `/login` to the bot when the launch data of the Mini App gave no token.
+  // An attempt nobody asked for must not write anything, so it says `false`.
+  canSendLogin: boolean;
 };
 
 type ReplyCollector = {
@@ -40,14 +54,26 @@ type ReplyCollector = {
 
 let collector: ReplyCollector | undefined;
 let bindingPromise: Promise<BindingResult> | undefined;
+let canBindingSendLogin = false;
 
-// Binding is a single flow per tab: a button click and an automatic rebind share the same attempt
-export function bindToBot() {
-  bindingPromise ||= runBinding().finally(() => {
-    bindingPromise = undefined;
+// Binding is a single flow per tab: a button click and an automatic rebind share the same attempt.
+// An attempt that may send `/login` does not settle for a running one that may not: it goes after it.
+export function bindToBot({ canSendLogin }: BindingOptions = { canSendLogin: true }) {
+  if (bindingPromise && (canBindingSendLogin || !canSendLogin)) return bindingPromise;
+
+  const previous = bindingPromise;
+  const promise: Promise<BindingResult> = (async () => {
+    const earlier = await previous;
+
+    return earlier?.isBound ? earlier : runBinding(canSendLogin);
+  })().finally(() => {
+    if (bindingPromise === promise) bindingPromise = undefined;
   });
 
-  return bindingPromise;
+  bindingPromise = promise;
+  canBindingSendLogin = canSendLogin;
+
+  return promise;
 }
 
 // The same exchange and the same account check as for a link of the bot, for a token that came another way
@@ -55,7 +81,7 @@ export async function bindWithToken(token: string): Promise<BindingResult> {
   const { currentUserId } = getGlobal();
   if (!IS_GB_CONFIGURED || !currentUserId) return { isBound: false, error: 'notReady' };
 
-  const result = await exchangeToken(token, currentUserId);
+  const result = await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired');
   if (result.isBound) void refreshServerState();
 
   return result;
@@ -69,8 +95,8 @@ export function handleBindingMessage(message: ApiMessage) {
   collector.onMessage?.();
 }
 
-async function runBinding(): Promise<BindingResult> {
-  const result = await requestJwt().catch((err: unknown): BindingResult => ({
+async function runBinding(canSendLogin: boolean): Promise<BindingResult> {
+  const result = await requestJwt(canSendLogin).catch((err: unknown): BindingResult => ({
     isBound: false,
     error: 'unexpected',
     detail: err instanceof Error ? err.message : undefined,
@@ -79,24 +105,38 @@ async function runBinding(): Promise<BindingResult> {
   logGb('Binding finished', result);
   // The auto-reply and the forwarding wait for what the server allows this account
   if (result.isBound) void refreshServerState();
-  void addJournalEntry(getGlobal().currentUserId, {
-    date: Date.now(),
-    type: result.isBound ? 'bound' : 'bindingFailed',
-    detail: result.isBound ? undefined : [result.error, result.detail].filter(Boolean).join(': '),
-  });
+  // A quiet attempt that gave nothing is not the seller's failure: the window offers `/login` next
+  if (result.isBound || canSendLogin) {
+    void addJournalEntry(getGlobal().currentUserId, {
+      date: Date.now(),
+      type: result.isBound ? 'bound' : 'bindingFailed',
+      detail: result.isBound ? undefined : [result.error, result.detail].filter(Boolean).join(': '),
+    });
+  }
 
   return result;
 }
 
-async function requestJwt(): Promise<BindingResult> {
+async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
   if (!IS_GB_CONFIGURED) return { isBound: false, error: 'notConfigured' };
   // Replies of the bot arrive as updates, and those reach only the tab that runs the service, while it is connected
   if (!getIsServiceActive() || !getIsOnline()) return { isBound: false, error: 'notReady' };
 
   const { currentUserId } = getGlobal();
   const chat = await fetchChatByUsername(getGlobal(), GB_BOT_USERNAMES[0]);
+  const bot = chat && selectBot(getGlobal(), chat.id);
   // A misconfigured username must not make the client write `/login` to a person or a group
-  if (!currentUserId || !chat || !selectBot(getGlobal(), chat.id)) return { isBound: false, error: 'botNotFound' };
+  if (!currentUserId || !chat || !bot) return { isBound: false, error: 'botNotFound' };
+
+  if (GB_BOT_APP) {
+    const result = await requestJwtByLaunchData(bot, currentUserId);
+    if (result.isBound || !canSendLogin) return result;
+
+    // The app may be missing at the bot, or the server may not take launch data yet: `/login` works without both
+    logGb('No token by the launch data, going by /login', result);
+  } else if (!canSendLogin) {
+    return { isBound: false, error: 'noLaunchData' };
+  }
 
   const activeCollector: ReplyCollector = { chatId: chat.id, messages: [] };
   collector = activeCollector;
@@ -114,16 +154,34 @@ async function requestJwt(): Promise<BindingResult> {
       || await fetchAuthTokenFromHistory(chat, sendResult.message.id);
     if (!token) return { isBound: false, error: 'noLink' };
 
-    return await exchangeToken(token, currentUserId);
+    return await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired');
   } finally {
     collector = undefined;
   }
 }
 
-async function exchangeToken(token: string, userId: string): Promise<BindingResult> {
+// Telegram signs the launch data of the bot's Mini App for the account that asks. No page is opened and no
+// message is written: the signed string alone tells the server whose account this is.
+async function requestJwtByLaunchData(bot: ApiUser, userId: string): Promise<BindingResult> {
+  let url: string | undefined;
   try {
-    const auth = await exchangeAuthToken(token);
-    // The link must belong to the account that is open here, and that account must still be the current one
+    url = await callApi('fetchGbBotAppLaunchUrl', { bot, appName: GB_BOT_APP });
+  } catch (err) {
+    return { isBound: false, error: 'noLaunchData', detail: getErrorText(err) };
+  }
+
+  const launchData = url ? extractLaunchData(url) : undefined;
+  if (!launchData) return { isBound: false, error: 'noLaunchData' };
+
+  return exchangeForJwt(() => exchangeLaunchData(launchData), userId);
+}
+
+async function exchangeForJwt(
+  exchange: () => Promise<GbAuthResponse>, userId: string, notFoundError: BindingError = 'serverUnavailable',
+): Promise<BindingResult> {
+  try {
+    const auth = await exchange();
+    // The token must belong to the account that is open here, and that account must still be the current one
     if (String(auth.telegram_user_id) !== userId || getGlobal().currentUserId !== userId) {
       return { isBound: false, error: 'accountMismatch' };
     }
@@ -135,7 +193,7 @@ async function exchangeToken(token: string, userId: string): Promise<BindingResu
 
     return {
       isBound: false,
-      error: err.status === STATUS_NOT_FOUND ? 'linkExpired' : 'serverUnavailable',
+      error: err.status === STATUS_NOT_FOUND ? notFoundError : 'serverUnavailable',
       detail: err.message,
     };
   }

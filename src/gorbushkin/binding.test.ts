@@ -1,0 +1,232 @@
+import {
+  afterEach, beforeEach, describe, expect, test, vi,
+} from 'vitest';
+
+const USER_ID = '1000';
+const APP_NAME = 'connect';
+const BOT = { id: '555', accessHash: '77', type: 'userTypeBot' };
+const BOT_CHAT = { id: '555', type: 'chatTypePrivate', title: 'Gorbushkin' };
+const LAUNCH_DATA = 'user=%7B%22id%22%3A1000%7D&auth_date=1796630400&hash=6f2a';
+const LAUNCH_URL = `https://gorbushkinbot.ru/#tgWebAppData=${encodeURIComponent(LAUNCH_DATA)}&tgWebAppVersion=9.1`;
+
+class GbApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const mocks = {
+  addJournalEntry: vi.fn(),
+  callApi: vi.fn(),
+  exchangeAuthToken: vi.fn(),
+  exchangeLaunchData: vi.fn(),
+  refreshServerState: vi.fn(),
+  sendText: vi.fn(),
+  setJwt: vi.fn(),
+};
+let isServiceActive = true;
+
+// The name of the app is read from the build settings when the module loads, so every case loads it anew
+async function load(appName: string) {
+  vi.resetModules();
+  vi.doMock('../global', () => ({ getGlobal: () => ({ currentUserId: USER_ID }) }));
+  vi.doMock('../global/actions/api/chats', () => ({ fetchChatByUsername: () => Promise.resolve(BOT_CHAT) }));
+  vi.doMock('../global/selectors', () => ({
+    selectBot: (_: unknown, userId: string) => (userId === BOT.id ? BOT : undefined),
+  }));
+  vi.doMock('../api/gramjs', () => ({ callApi: mocks.callApi }));
+  vi.doMock('../api/types', () => ({ MAIN_THREAD_ID: -1 }));
+  vi.doMock('./authLink', () => ({ findAuthToken: () => undefined }));
+  vi.doMock('./backend', () => ({
+    exchangeAuthToken: mocks.exchangeAuthToken,
+    exchangeLaunchData: mocks.exchangeLaunchData,
+    GbApiError,
+  }));
+  vi.doMock('./config', () => ({
+    GB_BOT_APP: appName,
+    GB_BOT_USERNAMES: ['gorbushkinbot'],
+    IS_GB_CONFIGURED: true,
+  }));
+  vi.doMock('./journal', () => ({ addJournalEntry: mocks.addJournalEntry }));
+  vi.doMock('./lifecycle', () => ({ getIsOnline: () => true, getIsServiceActive: () => isServiceActive }));
+  vi.doMock('./log', () => ({ logGb: () => {} }));
+  vi.doMock('./serverState', () => ({ refreshServerState: mocks.refreshServerState }));
+  vi.doMock('./storage', () => ({ setJwt: mocks.setJwt }));
+  vi.doMock('./telegram', () => ({ sendText: mocks.sendText }));
+
+  return import('./binding');
+}
+
+function getLaunchCalls() {
+  return mocks.callApi.mock.calls.filter(([method]) => method === 'fetchGbBotAppLaunchUrl');
+}
+
+beforeEach(() => {
+  isServiceActive = true;
+  Object.values(mocks).forEach((mock) => mock.mockReset());
+  mocks.callApi.mockResolvedValue(LAUNCH_URL);
+  mocks.exchangeLaunchData.mockResolvedValue({ token: 'jwt', telegram_user_id: Number(USER_ID) });
+  // The bot never answers here: whether `/login` was written is what the cases look at
+  mocks.sendText.mockResolvedValue({ status: 'failed', error: 'PEER_FLOOD' });
+});
+
+afterEach(() => {
+  vi.resetModules();
+});
+
+describe('Binding by the launch data of the Mini App', () => {
+  test.each([true, false])('Gives a token without a message to the bot (may send /login: %j)', async (canSendLogin) => {
+    const { bindToBot, CAN_BIND_SILENTLY } = await load(APP_NAME);
+
+    expect(CAN_BIND_SILENTLY).toBe(true);
+    expect(await bindToBot({ canSendLogin })).toEqual({ isBound: true });
+
+    expect(getLaunchCalls()).toEqual([['fetchGbBotAppLaunchUrl', { bot: BOT, appName: APP_NAME }]]);
+    // The string goes to the server as Telegram signed it
+    expect(mocks.exchangeLaunchData).toHaveBeenCalledWith(LAUNCH_DATA);
+    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt');
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.addJournalEntry).toHaveBeenCalledWith(USER_ID, expect.objectContaining({ type: 'bound' }));
+  });
+
+  test('Does not take a token the server gave for another account', async () => {
+    mocks.exchangeLaunchData.mockResolvedValue({ token: 'jwt', telegram_user_id: 2000 });
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'accountMismatch' });
+    expect(mocks.setJwt).not.toHaveBeenCalled();
+  });
+});
+
+describe('A quiet attempt', () => {
+  test('Writes nothing to the bot when Telegram has no such app', async () => {
+    // A worker method rejects with a plain object
+    mocks.callApi.mockRejectedValue({ message: 'BOT_APP_INVALID' });
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({
+      isBound: false, error: 'noLaunchData', detail: 'BOT_APP_INVALID',
+    });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.exchangeLaunchData).not.toHaveBeenCalled();
+    // Nothing the seller did has failed
+    expect(mocks.addJournalEntry).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['gives an address without the data', 'https://gorbushkinbot.ru/'],
+    ['gives no address', undefined],
+  ])('Writes nothing to the bot when Telegram %s', async (_, url) => {
+    mocks.callApi.mockResolvedValue(url);
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'noLaunchData' });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.exchangeLaunchData).not.toHaveBeenCalled();
+  });
+
+  test('Writes nothing to the bot when the server refuses the launch data', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(new GbApiError(403, 'the account is deleted'));
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({
+      isBound: false, error: 'serverUnavailable', detail: 'the account is deleted',
+    });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.setJwt).not.toHaveBeenCalled();
+    expect(mocks.addJournalEntry).not.toHaveBeenCalled();
+  });
+
+  test('Asks nobody in a build that names no app', async () => {
+    const { bindToBot, CAN_BIND_SILENTLY } = await load('');
+
+    expect(CAN_BIND_SILENTLY).toBe(false);
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'noLaunchData' });
+    expect(getLaunchCalls()).toEqual([]);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('Waits for the tab of the service', async () => {
+    isServiceActive = false;
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'notReady' });
+    expect(getLaunchCalls()).toEqual([]);
+  });
+});
+
+describe('An attempt the seller asked for', () => {
+  test('Goes by /login when the launch data gave no token', async () => {
+    mocks.callApi.mockRejectedValue({ message: 'BOT_APP_INVALID' });
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot()).toEqual({ isBound: false, error: 'sendFailed', detail: 'PEER_FLOOD' });
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
+    expect(mocks.addJournalEntry).toHaveBeenCalledWith(USER_ID, expect.objectContaining({
+      type: 'bindingFailed', detail: 'sendFailed: PEER_FLOOD',
+    }));
+  });
+
+  test('Goes by /login when the server does not take launch data', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(new GbApiError(404, 'Not Found'));
+    const { bindToBot } = await load(APP_NAME);
+
+    await bindToBot();
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
+  });
+
+  test('Goes by /login at once in a build that names no app', async () => {
+    const { bindToBot } = await load('');
+
+    await bindToBot();
+    expect(getLaunchCalls()).toEqual([]);
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
+  });
+
+  test('Does not settle for a quiet attempt that is already running', async () => {
+    let failQuietAttempt: ((reason: unknown) => void) | undefined;
+    mocks.callApi.mockImplementationOnce(() => new Promise((_, reject) => {
+      failQuietAttempt = reject;
+    }));
+    mocks.callApi.mockRejectedValue({ message: 'BOT_APP_INVALID' });
+    const { bindToBot } = await load(APP_NAME);
+
+    const quiet = bindToBot({ canSendLogin: false });
+    const asked = bindToBot();
+    expect(asked).not.toBe(quiet);
+    // And a second click joins the first
+    expect(bindToBot()).toBe(asked);
+
+    await vi.waitFor(() => expect(failQuietAttempt).toBeDefined());
+    failQuietAttempt!({ message: 'BOT_APP_INVALID' });
+
+    expect(await quiet).toEqual({ isBound: false, error: 'noLaunchData', detail: 'BOT_APP_INVALID' });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(await asked).toEqual({ isBound: false, error: 'sendFailed', detail: 'PEER_FLOOD' });
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('Takes the token of a quiet attempt that was running and writes nothing', async () => {
+    const { bindToBot } = await load(APP_NAME);
+
+    const quiet = bindToBot({ canSendLogin: false });
+    const asked = bindToBot();
+
+    expect(await quiet).toEqual({ isBound: true });
+    expect(await asked).toEqual({ isBound: true });
+    expect(mocks.exchangeLaunchData).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('Is joined by a quiet attempt that comes while it runs', async () => {
+    const { bindToBot } = await load(APP_NAME);
+
+    const asked = bindToBot();
+    expect(bindToBot({ canSendLogin: false })).toBe(asked);
+    await asked;
+  });
+});

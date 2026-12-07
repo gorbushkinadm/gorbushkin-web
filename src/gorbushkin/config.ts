@@ -1,4 +1,5 @@
 const TRAILING_SLASHES_RE = /\/+$/;
+const BOT_APP_NAME_RE = /^[a-z0-9_]{3,30}$/i;
 
 export const GB_API_URL = (import.meta.env.VITE_GB_API_URL || '').trim().replace(TRAILING_SLASHES_RE, '');
 // The first bot receives `/login`; a message from any of them is a signal for the client
@@ -6,6 +7,9 @@ export const GB_BOT_USERNAMES = parseBotUsernames(import.meta.env.VITE_GB_BOT_US
 export const IS_GB_CONFIGURED = Boolean(GB_API_URL && GB_BOT_USERNAMES.length);
 // The main site, where the seller answers by hand. Empty when the build names none.
 export const GB_SITE_URL = parseSiteUrl(import.meta.env.VITE_GB_SITE_URL);
+// Short name of a Mini App of the first bot. With it the client signs in to the server by the launch data
+// Telegram signs for that app, and no `/login` is sent. Empty when the build names none.
+export const GB_BOT_APP = parseBotAppName(import.meta.env.VITE_GB_BOT_APP);
 
 export function parseBotUsernames(value?: string) {
   const usernames = (value || '')
@@ -14,6 +18,13 @@ export function parseBotUsernames(value?: string) {
     .filter(Boolean);
 
   return Array.from(new Set(usernames));
+}
+
+// What BotFather takes for a short name; anything else cannot be an app, and Telegram is not asked about it
+export function parseBotAppName(value?: string) {
+  const name = (value || '').trim();
+
+  return BOT_APP_NAME_RE.test(name) ? name : '';
 }
 
 // The address becomes a link on the page, so only a web address is taken
