@@ -188,7 +188,8 @@ describe('Consent to the auto-reply', () => {
     getButton(dialog, 'Включить').click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect('folder_enabled' in onSave.mock.calls[0][0]).toBe(false);
+    // Saved as it came: without a switch the request of the save has no such key
+    expect(onSave.mock.calls[0][0].folder_enabled).toBeUndefined();
   });
 
   test('Saves nothing when the seller declines, and asks about the folder the next time again', async () => {

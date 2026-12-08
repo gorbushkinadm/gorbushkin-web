@@ -73,7 +73,7 @@ const AutoReplySection = ({
       ...settings,
       autoreply_enabled: isEnabled,
       // Declined here, the folder is not offered again: a "no" is kept as well as a "yes"
-      ...(isEnabled && shouldAskAboutFolder && { folder_enabled: isFolderWanted }),
+      folder_enabled: isEnabled && shouldAskAboutFolder ? isFolderWanted : settings.folder_enabled,
     }));
   });
 

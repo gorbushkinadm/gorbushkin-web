@@ -292,6 +292,35 @@ describe('Window "add to folder"', () => {
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['702']);
   });
+
+  test.each([
+    ['put into', { idsToRemove: [], idsToAdd: [FOLDER_ID, OTHER_FOLDER_ID] }, '702'],
+    ['taken out of', { idsToRemove: [FOLDER_ID], idsToAdd: [OTHER_FOLDER_ID] }, '701'],
+  ])('A chat is not %s the folder when the app is to refuse the change for a full folder', async (_, ids, chatId) => {
+    haveFolder(['701']);
+    know('702');
+    mocks.limits.dialogFiltersChats = 2;
+    mocks.global.chatFolders.byId[OTHER_FOLDER_ID] = { id: OTHER_FOLDER_ID, includedChatIds: ['801', '802'] };
+
+    // The app shows the window of the limit and changes none of the folders
+    expect(takeGbFolderEdits({ chatId, ...ids }, TAB_ID).idsToAdd).toEqual([OTHER_FOLDER_ID]);
+    await flush();
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('A folder with room in it does not stand in the way', async () => {
+    haveFolder(['701']);
+    know('702');
+    mocks.limits.dialogFiltersChats = 3;
+    mocks.global.chatFolders.byId[OTHER_FOLDER_ID] = { id: OTHER_FOLDER_ID, includedChatIds: ['801', '802'] };
+
+    takeGbFolderEdits({ chatId: '702', idsToRemove: [], idsToAdd: [FOLDER_ID, OTHER_FOLDER_ID, 9] }, TAB_ID);
+    await flush();
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702']);
+  });
 });
 
 describe('Chat put into the folder', () => {
@@ -805,6 +834,8 @@ describe('Chat the seller deletes', () => {
 
     expect(mocks.callApi).not.toHaveBeenCalled();
     expect(mocks.updateFolder).not.toHaveBeenCalled();
+    // Most chats the seller deletes are not of the folder, and the service has nothing to look at
+    expect(mocks.noteFolderEdited).not.toHaveBeenCalled();
   });
 
   test('Shows the seller nothing when the folder could not be changed: they asked for no change of it', async () => {

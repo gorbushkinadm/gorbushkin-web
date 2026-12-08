@@ -43,15 +43,23 @@ export function takeGbFolderEdits({ chatId, idsToRemove, idsToAdd }: FolderEdits
   const folderId = getGbFolderId();
   if (folderId === undefined) return { idsToRemove, idsToAdd };
 
-  if (idsToRemove.includes(folderId)) {
+  const otherIdsToAdd = idsToAdd.filter((id) => id !== folderId);
+  const global = getGlobal();
+  const limit = selectCurrentLimit(global, 'dialogFiltersChats');
+  // The app changes no folder at all when one of those the chat is to get into is full, and says so
+  const isRefusedByApp = otherIdsToAdd.some((id) => (
+    (selectChatFolder(global, id)?.includedChatIds.length ?? 0) >= limit
+  ));
+
+  if (!isRefusedByApp && idsToRemove.includes(folderId)) {
     run(takeOut(folderId, chatId), tabId);
-  } else if (idsToAdd.includes(folderId)) {
+  } else if (!isRefusedByApp && idsToAdd.includes(folderId)) {
     run(takeIn(folderId, chatId, false, tabId), tabId);
   }
 
   return {
     idsToRemove: idsToRemove.filter((id) => id !== folderId),
-    idsToAdd: idsToAdd.filter((id) => id !== folderId),
+    idsToAdd: otherIdsToAdd,
   };
 }
 
@@ -82,10 +90,11 @@ export function takeChatOutOfGbFolder(foldersById: Record<number, ApiChatFolder>
   const folderId = getGbFolderId();
   if (folderId === undefined || !foldersById[folderId]) return foldersById;
 
-  // The seller has asked for no change of a folder, so a failure is not theirs to read about
-  run(takeOut(folderId, chatId));
-
   const { [folderId]: gbFolder, ...otherFoldersById } = foldersById;
+  const isInFolder = gbFolder.includedChatIds.includes(chatId) || gbFolder.pinnedChatIds?.includes(chatId)
+    || getIsGbFolderExtraChat(chatId);
+  // The seller has asked for no change of a folder, so a failure is not theirs to read about
+  if (isInFolder) run(takeOut(folderId, chatId));
 
   return otherFoldersById;
 }
@@ -146,7 +155,8 @@ async function takeIn(folderId: number, chatId: string, shouldPin: boolean, tabI
   const updatedFolder = await callApi('editGbChatFolder', {
     id: folderId,
     evictIds,
-    ...(shouldPin ? { pinPeers: [peer] } : { addPeers: [peer] }),
+    pinPeers: shouldPin ? [peer] : undefined,
+    addPeers: shouldPin ? undefined : [peer],
   });
   // The folder is gone, which the service notices by itself
   if (!updatedFolder) return;

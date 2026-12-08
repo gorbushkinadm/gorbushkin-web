@@ -28,6 +28,9 @@ import { invokeRequest } from './client';
 const UNKNOWN_USERNAME_ERRORS = new Set(['USERNAME_NOT_OCCUPIED', 'USERNAME_INVALID']);
 // 0 is "all chats" and 1 the archive
 const FIRST_CHAT_FOLDER_ID = 2;
+// `saveGbChatFolder` saves what a screen read when it was opened. A chat put into the folder since then
+// is not on that screen, so for this long a save that does not name such a chat keeps it.
+const RECENT_ADD_MS = 600000;
 
 // A chat with the key Telegram wants to see with it
 type GbFolderPeer = {
@@ -40,6 +43,8 @@ type ChatFolderFilter = GramJs.DialogFilter | GramJs.DialogFilterChatlist;
 // A change of a folder reads it from Telegram and saves it whole. Two of them at once, from two tabs or from
 // the service and the seller, would each save what it has read, and the first change would be lost.
 let folderChangeQueue: Promise<unknown> = Promise.resolve();
+// When `editGbChatFolder` has put a chat into a folder, by the folder and the chat
+const recentAddTimes = new Map<string, number>();
 
 // Methods of the Gorbushkin auto-reply (`src/gorbushkin`). The regular ones show a dialog on an error and
 // answer with `undefined`. These throw instead, so the caller tells "not found" from a request to wait.
@@ -207,6 +212,7 @@ export function editGbChatFolder({
     const filter = await fetchFilter(id, true);
     if (!filter) return undefined;
 
+    const namedIds = new Set([...filter.pinnedPeers, ...filter.includePeers].map(getApiChatIdFromMtpPeer));
     const lists = changeFolderLists({
       pinned: filter.pinnedPeers.map(buildFolderEntry),
       included: filter.includePeers.map(buildFolderEntry),
@@ -224,6 +230,7 @@ export function editGbChatFolder({
     if (filter instanceof GramJs.DialogFilter) filter.excludePeers = lists.excluded.map(({ peer }) => peer);
 
     await invokeRequest(new GramJs.messages.UpdateDialogFilter({ id, filter }), { shouldThrow: true });
+    noteRecentAdds(id, [...lists.pinned, ...lists.included].filter((entry) => !namedIds.has(entry.id)));
 
     return buildApiChatFolder(filter);
   });
@@ -247,6 +254,16 @@ export function saveGbChatFolder({ id, folderUpdate }: { id: number; folderUpdat
     [...current.pinnedPeers, ...current.includePeers, ...getExcludePeers(current)].forEach((peer) => {
       namedPeers.set(getApiChatIdFromMtpPeer(peer), peer);
     });
+
+    // The auto-reply puts dialogs into the folder while the screen that saves it is open. Dropped by the
+    // save, such a dialog would look like one the seller took out, and the server would forget it.
+    const savedIds = new Set([
+      ...(folderUpdate.pinnedChatIds || []), ...folderUpdate.includedChatIds, ...folderUpdate.excludedChatIds,
+    ]);
+    const keptIds = current.includePeers.map(getApiChatIdFromMtpPeer).filter((chatId) => (
+      !savedIds.has(chatId) && getIsRecentAdd(id, chatId)
+    ));
+    folderUpdate.includedChatIds = [...folderUpdate.includedChatIds, ...keptIds];
     const buildPeers = (chatIds?: string[]) => (chatIds || [])
       .map((chatId) => namedPeers.get(chatId) || buildInputPeerFromLocalDb(chatId))
       .filter(Boolean);
@@ -266,6 +283,25 @@ function queueFolderChange<T>(change: () => Promise<T>) {
   folderChangeQueue = result.catch(() => undefined);
 
   return result;
+}
+
+function noteRecentAdds(folderId: number, entries: { id: string }[]) {
+  const now = Date.now();
+
+  recentAddTimes.forEach((time, key) => {
+    if (now - time >= RECENT_ADD_MS) recentAddTimes.delete(key);
+  });
+  entries.forEach(({ id }) => recentAddTimes.set(buildRecentAddKey(folderId, id), now));
+}
+
+function getIsRecentAdd(folderId: number, chatId: string) {
+  const time = recentAddTimes.get(buildRecentAddKey(folderId, chatId));
+
+  return time !== undefined && Date.now() - time < RECENT_ADD_MS;
+}
+
+function buildRecentAddKey(folderId: number, chatId: string) {
+  return `${folderId}:${chatId}`;
 }
 
 async function fetchFilter(id: number, shouldThrow?: true): Promise<ChatFolderFilter | undefined> {

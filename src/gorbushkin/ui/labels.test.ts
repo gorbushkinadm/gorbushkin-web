@@ -165,6 +165,11 @@ describe('Folder of the answers', () => {
       'Папка не создана: FLOOD_WAIT_30. Через несколько минут клиент попробует снова.',
     ],
     [{ status: 'failed' }, 'Папка не создана. Через несколько минут клиент попробует снова.'],
+    [
+      { status: 'notSaved', detail: 'FILTER_INCLUDE_TOO_MUCH' },
+      'Telegram не принял изменение папки: FILTER_INCLUDE_TOO_MUCH. Здесь диалоги в папке есть, '
+      + 'а в Telegram клиент добавит их при следующей попытке.',
+    ],
   ])('Tells how it stands in the tab of the service: %j', (state, label) => {
     expect(getFolderStatusLabel(state, 'active')).toBe(label);
   });
@@ -183,6 +188,7 @@ describe('Folder of the answers', () => {
     expect(getIsFolderFailure({ status: 'noRoom' }, 'active')).toBe(true);
     expect(getIsFolderFailure({ status: 'noBot' }, 'active')).toBe(true);
     expect(getIsFolderFailure({ status: 'failed' }, 'active')).toBe(true);
+    expect(getIsFolderFailure({ status: 'notSaved' }, 'active')).toBe(true);
     expect(getIsFolderFailure({ status: 'ready' }, 'active')).toBe(false);
     expect(getIsFolderFailure({ status: 'waiting' }, 'active')).toBe(false);
   });
@@ -192,6 +198,7 @@ describe('Folder of the answers', () => {
     ['removed', 'Удалена в Telegram, сбор диалогов выключен', false],
     ['noRoom', 'Не создана: в Telegram нет места для новой папки', true],
     ['failed', 'Не создана', true],
+    ['notSaved', 'Telegram не принял изменение папки', true],
   ])('Is written to the journal as "%s"', (status, label, isFailure) => {
     expect(getJournalEventLabel({ type: 'folder' })).toBe('Папка диалогов');
     expect(getJournalOutcomeLabel({ type: 'folder', status })).toBe(label);

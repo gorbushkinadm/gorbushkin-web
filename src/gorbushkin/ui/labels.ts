@@ -58,11 +58,13 @@ export const FOLDER_EDIT_FAILED = `Не удалось изменить папк
 export const FOLDER_LAST_CHAT = `Это последний чат папки «${FOLDER_TITLE}» в Telegram, а пустую папку Telegram `
   + 'не сохраняет.';
 
+const FOLDER_FAILURES = new Set<string>(['noRoom', 'noBot', 'failed', 'notSaved']);
 const FOLDER_JOURNAL_LABELS: Record<string, string> = {
   created: 'Создана',
   removed: 'Удалена в Telegram, сбор диалогов выключен',
   noRoom: 'Не создана: в Telegram нет места для новой папки',
   failed: 'Не создана',
+  notSaved: 'Telegram не принял изменение папки',
 };
 
 export function getServiceStatus({
@@ -164,13 +166,16 @@ export function getFolderStatusLabel(state: FolderState, serviceStatus: ServiceS
     case 'failed':
       return `Папка не создана${state.detail ? `: ${state.detail}` : ''}. `
         + 'Через несколько минут клиент попробует снова.';
+    case 'notSaved':
+      return `Telegram не принял изменение папки${state.detail ? `: ${state.detail}` : ''}. `
+        + 'Здесь диалоги в папке есть, а в Telegram клиент добавит их при следующей попытке.';
     default:
       return 'Включено, ждёт ответа сервера';
   }
 }
 
 export function getIsFolderFailure({ status }: FolderState, serviceStatus: ServiceStatus) {
-  return serviceStatus === 'active' && (status === 'noRoom' || status === 'noBot' || status === 'failed');
+  return serviceStatus === 'active' && FOLDER_FAILURES.has(status);
 }
 
 export function getSaveErrorLabel(status: number | undefined, message: string) {
@@ -200,7 +205,7 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
 }
 
 export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
-  if (type === 'folder') return status === 'noRoom' || status === 'failed';
+  if (type === 'folder') return Boolean(status && FOLDER_FAILURES.has(status));
 
   return type === 'bindingFailed' || (type === 'autoreply' && status !== 'sent');
 }

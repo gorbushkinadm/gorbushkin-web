@@ -1,5 +1,5 @@
 import {
-  beforeEach, describe, expect, test, vi,
+  afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 import { Api as GramJs } from '../../../lib/gramjs';
 
@@ -22,6 +22,8 @@ const TITLE = 'Автоответы';
 const TELEGRAM_HASH = '900';
 const SESSION_HASH = '100';
 const CHANNEL = '-1000000000042';
+// For this long a save of the folder whole keeps a chat that was put into the folder
+const RECENT_ADD_MS = 600000;
 const GROUP = '-42';
 
 type Lists = {
@@ -36,6 +38,8 @@ let requests: string[];
 let saveError: { message: string } | undefined;
 // Telegram answers a request to read the folders only when the test lets it
 let heldReads: (() => void)[] | undefined;
+// The module remembers when it has put a chat into a folder, so every test starts an hour later
+let now = Date.UTC(2026, 0, 1);
 
 const telegramPeer = (id: string) => buildInputPeer(id, TELEGRAM_HASH);
 
@@ -124,6 +128,9 @@ function buildFolder(update: Partial<ApiChatFolder>): ApiChatFolder {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  now += RECENT_ADD_MS * 6;
+  vi.setSystemTime(now);
 
   filters = [new GramJs.DialogFilterDefault()];
   requests = [];
@@ -133,6 +140,10 @@ beforeEach(() => {
   localDb.chats = {};
 
   mocks.invokeRequest.mockImplementation(answer);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('Change of the chats of a folder', () => {
@@ -349,6 +360,62 @@ describe('Folder saved whole', () => {
     expect(describePeers(saved.includePeers)).toEqual(['702:900', '801:900']);
     // Telegram ignores an exclusion of a chat the folder names
     expect(saved instanceof GramJs.DialogFilter && describePeers(saved.excludePeers)).toEqual([]);
+  });
+
+  test('Keeps a dialog that got into the folder while the screen was open, and tells the app', async () => {
+    haveFolder({ pinned: ['555'], included: ['701'] });
+    // The screen has read the folder, and then the auto-reply has answered in one more dialog
+    const folderUpdate = buildFolder({
+      title: { text: 'Покупатели' }, pinnedChatIds: ['555'], includedChatIds: ['701'],
+    });
+    await editGbChatFolder({ id: FOLDER_ID, addPeers: [{ id: '702', accessHash: SESSION_HASH }] });
+    vi.setSystemTime(now + RECENT_ADD_MS - 1);
+
+    await saveGbChatFolder({ id: FOLDER_ID, folderUpdate });
+
+    expect(getSaved().title.text).toBe('Покупатели');
+    expect(describePeers(getSaved().includePeers)).toEqual(['701:900', '702:100']);
+    expect(mocks.sendApiUpdate).toHaveBeenCalledWith({
+      '@type': 'updateChatFolder',
+      id: FOLDER_ID,
+      folder: expect.objectContaining({ includedChatIds: ['701', '702'] }),
+    });
+  });
+
+  test('Lets go of a dialog that got into the folder long before the save', async () => {
+    haveFolder({ included: ['701'] });
+    await editGbChatFolder({ id: FOLDER_ID, addPeers: [{ id: '702', accessHash: SESSION_HASH }] });
+    vi.setSystemTime(now + RECENT_ADD_MS);
+
+    await saveGbChatFolder({ id: FOLDER_ID, folderUpdate: buildFolder({ includedChatIds: ['701'] }) });
+
+    expect(describePeers(getSaved().includePeers)).toEqual(['701:900']);
+  });
+
+  test('Lets go of a fresh dialog the screen itself has excluded, and of one of another folder', async () => {
+    haveFolder({ included: ['701'] });
+    filters.push(new GramJs.DialogFilter({
+      id: FOLDER_ID + 1,
+      title: new GramJs.TextWithEntities({ text: 'Работа', entities: [] }),
+      pinnedPeers: [],
+      includePeers: [telegramPeer('701'), telegramPeer('703')],
+      excludePeers: [],
+    }));
+    await editGbChatFolder({
+      id: FOLDER_ID,
+      addPeers: [{ id: '702', accessHash: SESSION_HASH }, { id: '703', accessHash: SESSION_HASH }],
+    });
+
+    await saveGbChatFolder({
+      id: FOLDER_ID, folderUpdate: buildFolder({ includedChatIds: ['701', '703'], excludedChatIds: ['702'] }),
+    });
+    await saveGbChatFolder({
+      id: FOLDER_ID + 1, folderUpdate: buildFolder({ id: FOLDER_ID + 1, includedChatIds: ['701'] }),
+    });
+
+    expect(describePeers(getSaved().includePeers)).toEqual(['701:900', '703:100']);
+    const other = filters.find((item) => 'id' in item && item.id === FOLDER_ID + 1) as GramJs.DialogFilter;
+    expect(describePeers(other.includePeers)).toEqual(['701:900']);
   });
 
   test('Tells the app about the folder as it is saved', async () => {

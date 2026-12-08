@@ -148,6 +148,14 @@ export function addFolderViewStorageListener(listener: NoneToVoidFunction) {
   folderViewListeners.add(listener);
 }
 
+// Tells when another tab of this browser has written the dialogs of the folder of the answers: the seller
+// has changed the folder by hand there
+export function addFolderViewRemoteListener(listener: NoneToVoidFunction) {
+  window.addEventListener('storage', ({ key }) => {
+    if (key === FOLDER_KEY) listener();
+  });
+}
+
 function notifyFolderViewListeners() {
   folderViewListeners.forEach((listener) => listener());
 }

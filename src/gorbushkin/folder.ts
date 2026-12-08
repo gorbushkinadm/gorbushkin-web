@@ -10,6 +10,7 @@ import { selectCurrentLimit } from '../global/selectors/limits';
 import { callApi } from '../api/gramjs';
 import { FOLDER_TITLE } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
+import { selectIsGbBot } from './bots';
 import { getErrorText } from './errors';
 import { buildFolderView, planFolderChange } from './folderPlan';
 import { setGbFolderView } from './folderView';
@@ -17,7 +18,7 @@ import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
 import { addServerStateListener, getServerSettings, refreshServerState } from './serverState';
-import { getJwt } from './storage';
+import { addFolderViewRemoteListener, getJwt } from './storage';
 
 // The folder of the answers: a chat folder in the seller's Telegram with the bot pinned and every dialog the
 // auto-reply has answered in. It is made and filled by the tab of the service, and only while the seller has
@@ -43,7 +44,9 @@ export type FolderStatus =
   | 'noRoom'
   // The bot to pin there was not found
   | 'noBot'
-  | 'failed';
+  | 'failed'
+  // The folder is there, and Telegram did not take the last change of it
+  | 'notSaved';
 
 export type FolderState = {
   status: FolderStatus;
@@ -85,6 +88,11 @@ addServerStateListener(() => {
 });
 addOnlineListener(() => {
   if (isRunning && getIsOnline()) requestSync();
+});
+// The seller changes the folder by hand in any tab (`folderEdit.ts`), and that tab writes what the server
+// has answered. What this one has read before is behind by that change.
+addFolderViewRemoteListener(() => {
+  if (isRunning) requestSync();
 });
 
 export function startFolder() {
@@ -233,6 +241,9 @@ async function sync(currentRunId: number) {
   if (currentRunId !== runId || !telegram) return;
 
   let folder = kept.folder_id !== undefined ? telegram.byId[kept.folder_id] : undefined;
+  // The apps of Telegram give a new folder the first free id. A folder the seller made after removing the
+  // one of the answers may stand under its id, and that folder is the seller's alone.
+  if (folder && !getIsAnswersFolder(folder, kept)) folder = undefined;
 
   if (kept.folder_id !== undefined && !folder) {
     // One list without the folder is not taken for its removal: what goes with it is the whole list of
@@ -332,13 +343,27 @@ async function sync(currentRunId: number) {
     ...plan.evictIds.map((id) => ({ chat_id: Number(id), in_telegram: false })),
   ];
   if (missing.length || marks.length) {
-    kept = await report({ ...(missing.length && { missing }), ...(marks.length && { chats: marks }) });
+    kept = await report({
+      missing: missing.length ? missing : undefined,
+      chats: marks.length ? marks : undefined,
+    });
     if (currentRunId !== runId) return;
   }
 
   if (plan.addIds.length || plan.evictIds.length) {
     const addPeers = plan.addIds.map((id) => ({ id, accessHash: selectUser(global, id)?.accessHash }));
-    const updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, evictIds: plan.evictIds });
+    let updatedFolder;
+    try {
+      updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, evictIds: plan.evictIds });
+    } catch (err) {
+      if (currentRunId !== runId) return;
+
+      // The dialogs are in the folder as this client shows it, and the next look tries again. The seller is
+      // told: a refusal that repeats looks like a folder that waits for something.
+      showFolder(currentUserId);
+      setFailure(currentUserId, 'notSaved', getErrorText(err));
+      return;
+    }
     if (currentRunId !== runId) return;
 
     if (!updatedFolder) {
@@ -381,8 +406,9 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   ));
   if (madeBefore) return { id: madeBefore.id, folder: madeBefore, isNew: false };
 
-  // The limit counts "all chats", and the list of the folders does not have them
-  if (Object.keys(foldersById).length >= selectCurrentLimit(getGlobal(), 'dialogFilters') - 1) {
+  // As the app itself counts before it makes a folder. Whether Telegram counts "all chats" too is for
+  // Telegram to say: its refusal is told apart below.
+  if (Object.keys(foldersById).length >= selectCurrentLimit(getGlobal(), 'dialogFilters')) {
     setFailure(userId, 'noRoom');
     return undefined;
   }
@@ -412,6 +438,19 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   return { id, folder, isNew: true };
 }
 
+// Whether the folder Telegram has under the kept id is still the one of the answers: it has the name,
+// the bot or a dialog the client has answered in
+function getIsAnswersFolder(folder: ApiChatFolder, keptFolder: GbFolder) {
+  if (folder.title.text === FOLDER_TITLE) return true;
+
+  const global = getGlobal();
+  const ownIds = new Set(keptFolder.chats.map((chat) => String(chat.chat_id)));
+
+  return [...(folder.pinnedChatIds || []), ...folder.includedChatIds].some((id) => (
+    ownIds.has(id) || selectIsGbBot(global, id)
+  ));
+}
+
 function report(update: GbFolderUpdate) {
   const answer = reportQueue.then(() => updateFolder(update));
   reportQueue = answer.catch(() => undefined);
@@ -424,7 +463,7 @@ function showFolder(userId: string) {
 }
 
 // A failure is tried again every few minutes, and written to the journal once
-function setFailure(userId: string, status: 'noRoom' | 'failed', detail?: string) {
+function setFailure(userId: string, status: 'noRoom' | 'failed' | 'notSaved', detail?: string) {
   if (state.status !== status) {
     void addJournalEntry(userId, {
       date: Date.now(), type: 'folder', status, detail,

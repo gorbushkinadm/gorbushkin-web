@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   limits: {},
   onlineListeners: [] as (() => void)[],
   refreshServerState: vi.fn(),
+  remoteViewListeners: [] as (() => void)[],
   serverStateListeners: [] as (() => void)[],
   setGbFolderView: vi.fn(),
   updateFolder: vi.fn(),
@@ -71,7 +72,13 @@ vi.mock('./serverState', () => ({
   getServerSettings: mocks.getServerSettings,
   refreshServerState: mocks.refreshServerState,
 }));
-vi.mock('./storage', () => ({ getJwt: mocks.getJwt }));
+vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, id: string) => id === mocks.BOT.id }));
+vi.mock('./storage', () => ({
+  addFolderViewRemoteListener: (listener: () => void) => {
+    mocks.remoteViewListeners.push(listener);
+  },
+  getJwt: mocks.getJwt,
+}));
 
 const USER_ID = '1000';
 const FOLDER_ID = 2;
@@ -216,6 +223,7 @@ async function load() {
   vi.resetModules();
   mocks.serverStateListeners.length = 0;
   mocks.onlineListeners.length = 0;
+  mocks.remoteViewListeners.length = 0;
 
   return import('./folder');
 }
@@ -399,8 +407,8 @@ describe('Making the folder', () => {
   });
 
   test('Says that Telegram has no room for one more folder, once, and tries again later', async () => {
-    // Two folders and "all chats"
-    mocks.limits.dialogFilters = 3;
+    // Two folders, which is as many as the app itself lets the seller make
+    mocks.limits.dialogFilters = 2;
     telegram[2] = {
       id: 2, title: { text: 'Работа' }, includedChatIds: [], excludedChatIds: [],
     };
@@ -584,6 +592,27 @@ describe('Answered dialog', () => {
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
     expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
   });
+
+  test('A change Telegram refuses is told to the seller, written down once, and forgotten when it goes', async () => {
+    knowUsers('701');
+    const { noteAnsweredChat, getFolderState } = await start();
+    mocks.addJournalEntry.mockClear();
+
+    editError = { message: 'FILTER_INCLUDE_TOO_MUCH' };
+    noteAnsweredChat('701');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    await refresh();
+
+    expect(getFolderState()).toEqual({ status: 'notSaved', detail: 'FILTER_INCLUDE_TOO_MUCH' });
+    expect(getJournalStatuses()).toEqual(['notSaved']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+
+    editError = undefined;
+    await refresh();
+
+    expect(getFolderState()).toEqual({ status: 'ready' });
+    expect(getJournalStatuses()).toEqual(['notSaved']);
+  });
 });
 
 describe('Full folder', () => {
@@ -696,6 +725,30 @@ describe('Full folder', () => {
 });
 
 describe('Changes made in another app', () => {
+  test('A change made by hand in another tab of this browser is looked at right away', async () => {
+    haveFolder(['701']);
+    remember(701);
+    await start();
+    const lookCount = getCallCount('fetchChatFolders');
+
+    mocks.remoteViewListeners.forEach((listener) => listener());
+    await flush();
+
+    expect(getCallCount('fetchChatFolders')).toBe(lookCount + 1);
+  });
+
+  test('A write of another tab does not wake a service that is stopped', async () => {
+    haveFolder();
+    const { stopFolder } = await start();
+    stopFolder();
+    const lookCount = getCallCount('fetchChatFolders');
+
+    mocks.remoteViewListeners.forEach((listener) => listener());
+    await flush();
+
+    expect(getCallCount('fetchChatFolders')).toBe(lookCount);
+  });
+
   test('A dialog the seller took out of the folder is forgotten', async () => {
     haveFolder(['702']);
     remember(701);
@@ -731,6 +784,44 @@ describe('Changes made in another app', () => {
 });
 
 describe('Folder removed in Telegram', () => {
+  test('A folder of the seller that got the id of the removed one is not taken for it', async () => {
+    server.folderId = FOLDER_ID;
+    remember(701);
+    knowUsers('702');
+    // Telegram gives a new folder the first free id
+    telegram[FOLDER_ID] = {
+      id: FOLDER_ID, title: { text: 'Работа' }, includedChatIds: ['900'], excludedChatIds: [],
+    };
+
+    const { noteAnsweredChat } = await start();
+    noteAnsweredChat('702');
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['900']);
+    expect(server.folderId).toBeUndefined();
+    expect(settings.folder_enabled).toBe(false);
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(getJournalStatuses()).toEqual(['removed']);
+  });
+
+  test.each([
+    ['the bot', { pinnedChatIds: ['555'], includedChatIds: ['900'] }],
+    ['a dialog the client has answered in', { includedChatIds: ['701'] }],
+  ])('A renamed folder is known by %s', async (_, chats) => {
+    server.folderId = FOLDER_ID;
+    remember(701);
+    telegram[FOLDER_ID] = {
+      id: FOLDER_ID, title: { text: 'Покупатели' }, excludedChatIds: [], ...chats,
+    };
+
+    const { getFolderState } = await start();
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(getFolderState()).toEqual({ status: 'ready' });
+    expect(server.folderId).toBe(FOLDER_ID);
+    expect(settings.folder_enabled).toBe(true);
+  });
+
   test('Is looked for twice, then forgotten with the switch turned off, and no other one is made', async () => {
     haveFolder(['701']);
     remember(701);
