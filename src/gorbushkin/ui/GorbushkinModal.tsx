@@ -7,6 +7,8 @@ import GorbushkinPanel from './GorbushkinPanel';
 import JournalPanel from './JournalPanel';
 import SchedulePanel from './SchedulePanel';
 
+import styles from './GorbushkinModal.module.scss';
+
 type OwnProps = {
   isOpen: boolean;
   // Which window of the module this is. It is kept while the window closes, so that the window does not
@@ -15,10 +17,12 @@ type OwnProps = {
   onClose: NoneToVoidFunction;
 };
 
-// One window for each link of the bar: the hours of the answers, the journal, the settings
+// One window for each link of the bar: the hours of the answers, the journal, the settings. The bar
+// stays over it, and a link of the bar changes `view` while the window is open.
 const GorbushkinModal = ({ isOpen, view, onClose }: OwnProps) => {
   return (
     <Modal
+      className={styles.window}
       isOpen={isOpen}
       title={MODULE_VIEW_TITLES[view]}
       hasCloseButton

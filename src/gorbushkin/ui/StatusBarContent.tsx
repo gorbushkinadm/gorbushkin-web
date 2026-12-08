@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from '../../lib/teact/teact';
 import type { GbClientSettings } from '../types';
 
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
+import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import { getServerTime } from '../../util/serverTime';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
@@ -36,8 +37,13 @@ import useLastCallback from '../../hooks/useLastCallback';
 
 import AutoReplyConsent from './AutoReplyConsent';
 import GorbushkinModal from './GorbushkinModal';
+import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
+
+// With this class on the page the stylesheet makes the bar three times as tall, and the room it takes
+// from the app with it
+export const STATUS_BAR_BIG_PAGE_CLASS = 'gb-status-bar-big';
 
 const SECOND_MS = 1000;
 // The hours of the answers open and close on a minute
@@ -78,6 +84,8 @@ const StatusBarContent = () => {
   const [{ pausedUntil }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
   const [now, setNow] = useState(getNow);
   // The window that was opened last. It is kept after the window is closed, which takes a moment to go.
+  // While the window is open the bar stays over it (`raised` in the stylesheet), so a link of the bar
+  // changes what the window shows without closing it.
   const [view, setView] = useState<ModuleView>('settings');
   const [isModalOpen, openModal, closeModal] = useFlag();
   const [isSaving, markSaving, unmarkSaving] = useFlag();
@@ -110,7 +118,9 @@ const StatusBarContent = () => {
   } = useAutoReplySwitch(settings, handleSave);
 
   const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
-  const { tone, text, action } = getStatusBarStatus({
+  const {
+    tone, text, note, link, action,
+  } = getStatusBarStatus({
     isConfigured: IS_GB_CONFIGURED,
     isBound,
     // The service binds the account as soon as it starts, so a tab that is starting it has the attempt
@@ -123,6 +133,24 @@ const StatusBarContent = () => {
     isScheduleOpen: settings ? getIsScheduleOpen(settings.schedule, settings.timezone, now) : true,
   });
 
+  // Answers that go out are told three times as large, with how many went out under the line. A change
+  // that failed is told in the bar of the usual size.
+  const isBig = tone === 'working' && !error;
+
+  useEffect(() => {
+    if (!isBig) return undefined;
+
+    requestMutation(() => {
+      document.documentElement.classList.add(STATUS_BAR_BIG_PAGE_CLASS);
+    });
+
+    return () => {
+      requestMutation(() => {
+        document.documentElement.classList.remove(STATUS_BAR_BIG_PAGE_CLASS);
+      });
+    };
+  }, [isBig]);
+
   const openView = useLastCallback((nextView: ModuleView) => {
     setView(nextView);
     openModal();
@@ -131,6 +159,10 @@ const StatusBarContent = () => {
   const handleScheduleClick = useLastCallback(() => openView('schedule'));
   const handleJournalClick = useLastCallback(() => openView('journal'));
   const handleSettingsClick = useLastCallback(() => openView('settings'));
+
+  const handleTextLinkClick = useLastCallback(() => {
+    if (link) openView(link.view);
+  });
 
   const handleAction = useLastCallback(() => {
     if (action === 'connect') {
@@ -141,12 +173,52 @@ const StatusBarContent = () => {
     }
   });
 
+  function renderText() {
+    if (error) return error;
+
+    const linkStart = link ? text.indexOf(link.words) : -1;
+    if (!link || linkStart < 0) return text;
+
+    return (
+      <>
+        {text.slice(0, linkStart)}
+        <button
+          type="button"
+          className={buildClassName(styles.link, styles.textLink)}
+          onClick={handleTextLinkClick}
+        >
+          {link.words}
+        </button>
+        {text.slice(linkStart + link.words.length)}
+      </>
+    );
+  }
+
+  function renderViewLink(linkView: ModuleView, onClick: NoneToVoidFunction) {
+    const isCurrent = isModalOpen && view === linkView;
+
+    return (
+      <button
+        type="button"
+        className={buildClassName(styles.link, isCurrent && styles.currentLink)}
+        aria-current={isCurrent ? 'true' : undefined}
+        onClick={onClick}
+      >
+        {MODULE_VIEW_LABELS[linkView]}
+      </button>
+    );
+  }
+
   return (
-    <div className={styles.root} role="region" aria-label={STATUS_BAR_LABEL}>
+    <div
+      className={buildClassName(styles.root, isBig && styles.big, isModalOpen && styles.raised)}
+      role="region"
+      aria-label={STATUS_BAR_LABEL}
+    >
       <div className={styles.state}>
         <span className={buildClassName(styles.dot, styles[tone])} aria-hidden />
         <span className={buildClassName(styles.text, error && styles.failure)} title={error || text}>
-          {error || text}
+          {renderText()}
         </span>
         {action && (
           <button type="button" className={styles.action} disabled={isSaving} onClick={handleAction}>
@@ -154,16 +226,11 @@ const StatusBarContent = () => {
           </button>
         )}
       </div>
+      {isBig && <StatusBarStats note={note} />}
       <div className={styles.links}>
-        <button type="button" className={styles.link} onClick={handleScheduleClick}>
-          {MODULE_VIEW_LABELS.schedule}
-        </button>
-        <button type="button" className={styles.link} onClick={handleJournalClick}>
-          {MODULE_VIEW_LABELS.journal}
-        </button>
-        <button type="button" className={styles.link} onClick={handleSettingsClick}>
-          {MODULE_VIEW_LABELS.settings}
-        </button>
+        {renderViewLink('schedule', handleScheduleClick)}
+        {renderViewLink('journal', handleJournalClick)}
+        {renderViewLink('settings', handleSettingsClick)}
         {/* A new browser tab on purpose: the client answers only while its page stays open */}
         {Boolean(GB_SITE_URL) && (
           <a

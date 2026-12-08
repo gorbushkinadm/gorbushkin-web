@@ -22,6 +22,10 @@ export type StatusBarAction = 'pause' | 'enable' | 'connect';
 export type StatusBarStatus = {
   tone: StatusBarTone;
   text: string;
+  // What the text leaves out to stay short. The tall bar says it in its second line.
+  note?: string;
+  // Words of the text that lead to a window of the module
+  link?: { words: string; view: ModuleView };
   action?: StatusBarAction;
 };
 
@@ -167,18 +171,32 @@ export function getStatusBarStatus({
 
     return { tone: 'paused', text, action };
   }
-  if (!isScheduleOpen) return { tone: 'waiting', text: 'Сейчас время вне расписания ответов', action };
+  if (!isScheduleOpen) {
+    return {
+      tone: 'waiting',
+      text: 'Сейчас время вне расписания ответов',
+      // The hours are one click away from the line that blames them
+      link: { words: 'расписания', view: 'schedule' },
+      action,
+    };
+  }
 
-  // The tab of the service knows about its own connection and pause, any other tab only that it is not the one
-  const text = serviceStatus === 'otherTab'
-    ? 'Автоматические ответы работают в другой вкладке'
-    : 'Автоматические ответы работают';
+  // The line is drawn large and has to stay short, so it is the same in every tab. The tab of the service
+  // knows about its own connection and pause, any other tab only that it is not the one.
+  const text = 'Автоматические ответы работают';
 
-  return { tone: 'working', text, action };
+  return serviceStatus === 'otherTab'
+    ? { tone: 'working', text, note: 'Отвечает другая вкладка', action }
+    : { tone: 'working', text, action };
 }
 
 export function getStatsLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
   return `За последний час отвечено на ${formatRequestCount(lastHour)}, с начала дня — на ${formatRequestCount(today)}`;
+}
+
+// The same for a bar that has no room for the full line
+export function getStatsShortLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
+  return `За час: ${lastHour} · за день: ${today}`;
 }
 
 export function getSiteLabel(siteUrl: string) {

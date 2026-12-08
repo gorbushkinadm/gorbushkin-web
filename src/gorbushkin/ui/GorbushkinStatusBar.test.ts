@@ -2,7 +2,7 @@ import {
   afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbClientConfig, GbClientSettings } from '../types';
+import type { GbAutoreplyStats, GbClientConfig, GbClientSettings } from '../types';
 
 type TestGlobal = {
   byTabId: object;
@@ -42,7 +42,9 @@ const SETTINGS: GbClientSettings = {
     },
   },
 };
+const STATS: GbAutoreplyStats = { sent_last_hour: 32, sent_today: 174 };
 const PAGE_CLASS = 'gb-has-status-bar';
+const BIG_PAGE_CLASS = 'gb-status-bar-big';
 // Noon in Moscow, inside the hours of `SETTINGS`
 const NOON = Date.UTC(2026, 11, 7, 9) / 1000;
 
@@ -51,6 +53,8 @@ const mocks = vi.hoisted(() => ({
   refreshServerState: vi.fn(),
   stopServerWatch: vi.fn(),
   watchServerState: vi.fn(),
+  stopStatsWatch: vi.fn(),
+  watchAutoReplyStats: vi.fn(),
 }));
 
 type Scene = {
@@ -61,6 +65,8 @@ type Scene = {
   isAutoBindingAhead?: boolean;
   canBindSilently?: boolean;
   isServiceActive?: boolean;
+  isMasterTab?: boolean;
+  stats?: GbAutoreplyStats;
   siteUrl?: string;
   serverTime?: number;
 };
@@ -78,9 +84,11 @@ async function render(scene: Scene = {}) {
   };
   const {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
-    isAutoBindingAhead = false, canBindSilently = false,
+    isAutoBindingAhead = false, canBindSilently = false, isMasterTab = true,
     siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON,
   } = scene;
+  // "No numbers" is a scene of its own
+  const stats = 'stats' in scene ? scene.stats : STATS;
   const globalListeners = new Set<() => void>();
 
   const { createElement, useEffect, useState } = await import('../../lib/teact/teact');
@@ -107,13 +115,18 @@ async function render(scene: Scene = {}) {
     refreshServerState: mocks.refreshServerState,
     watchServerState: mocks.watchServerState,
   }));
+  vi.doMock('../stats', () => ({
+    addAutoReplyStatsListener: () => () => {},
+    getAutoReplyStats: () => stats,
+    watchAutoReplyStats: mocks.watchAutoReplyStats,
+  }));
   vi.doMock('../backend', () => ({
     GbApiError: class extends Error {},
     saveClientSettings: mocks.saveClientSettings,
   }));
   vi.doMock('./moduleState', () => ({
     selectCurrentUserId: () => global.currentUserId,
-    selectIsMasterTab: () => true,
+    selectIsMasterTab: () => isMasterTab,
     getServerSnapshot: () => (isBound ? { config, settings, isBound } : { isBound }),
   }));
   vi.doMock('../../util/serverTime', () => ({ getServerTime: () => serverTime }));
@@ -174,13 +187,14 @@ function getButton(container: HTMLElement, label: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.watchServerState.mockReturnValue(mocks.stopServerWatch);
+  mocks.watchAutoReplyStats.mockReturnValue(mocks.stopStatsWatch);
   mocks.saveClientSettings.mockResolvedValue(SETTINGS);
   mocks.refreshServerState.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   document.body.innerHTML = '';
-  document.documentElement.classList.remove(PAGE_CLASS);
+  document.documentElement.classList.remove(PAGE_CLASS, BIG_PAGE_CLASS);
   vi.resetModules();
 });
 
@@ -191,8 +205,8 @@ describe('Bar over the page', () => {
     const bar = container.querySelector('[role="region"]')!;
     expect(bar.getAttribute('aria-label')).toBe('Автоматические ответы');
     expect(bar.textContent).toContain('Автоматические ответы работают');
-    // How many answers went out is told in the window of the journal
-    expect(bar.textContent).not.toContain('отвечено');
+    // While the answers go out, how many did is told under the line
+    expect(bar.textContent).toContain('За последний час отвечено на 32 запроса, с начала дня — на 174 запроса');
     expect(Array.from(bar.querySelectorAll('button')).map((button) => button.textContent)).toEqual([
       'Пауза', 'Расписание', 'Журнал', 'Настройки',
     ]);
@@ -218,6 +232,50 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
     expect(container.textContent).toContain('Автоматические ответы работают');
+  });
+
+  test('Is three times as tall while the answers go out, and asks for the numbers only then', async () => {
+    const { changeGlobal } = await render();
+
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
+    expect(mocks.watchAutoReplyStats).toHaveBeenCalledTimes(1);
+    expect(mocks.stopStatsWatch).not.toHaveBeenCalled();
+
+    changeGlobal({ passcode: { isScreenLocked: true } });
+
+    // The room goes with the bar
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false));
+    expect(mocks.stopStatsWatch).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['are held back by the seller', { settings: { ...SETTINGS, autoreply_enabled: false } }],
+    // Eleven in the evening in Moscow
+    ['are outside their hours', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 }],
+    ['wait for the service to start', { isServiceActive: false }],
+  ])('Keeps its usual size, and tells no numbers, while the answers %s', async (_, scene) => {
+    const { container } = await render(scene);
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
+
+    expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false);
+    expect(container.textContent).not.toContain('отвечено');
+    expect(mocks.watchAutoReplyStats).not.toHaveBeenCalled();
+  });
+
+  test('Is as tall with a server that gives no numbers, and leaves the second line out', async () => {
+    const { container } = await render({ stats: undefined });
+
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
+    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).not.toContain('отвечено');
+  });
+
+  test('Says the same in a tab that does not send the answers, and names the tab under the line', async () => {
+    const { container } = await render({ isMasterTab: false });
+
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
+    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).toContain('Отвечает другая вкладка · За последний час отвечено на 32 запроса');
   });
 
   test.each([
@@ -303,6 +361,8 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
     expect(container.textContent).not.toContain('Автоматические ответы работают');
+    // What went wrong is told in the bar of the usual size
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false));
   });
 
   test.each([
@@ -317,6 +377,37 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(container.querySelector('.module-window')).not.toBeNull());
     expect(container.querySelector('.module-window')!.classList.contains(view)).toBe(true);
+  });
+
+  test('Changes what the open window shows from another link, without closing it', async () => {
+    const { container } = await render();
+
+    getButton(container, 'Расписание')!.click();
+    await vi.waitFor(() => expect(container.querySelector('.module-window.schedule')).not.toBeNull());
+    expect(getButton(container, 'Расписание')!.getAttribute('aria-current')).toBe('true');
+
+    getButton(container, 'Журнал')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.module-window.journal')).not.toBeNull());
+    expect(container.querySelectorAll('.module-window').length).toBe(1);
+    // The bar marks the link of the window that is open, and no other
+    expect(getButton(container, 'Журнал')!.getAttribute('aria-current')).toBe('true');
+    expect(getButton(container, 'Расписание')!.hasAttribute('aria-current')).toBe(false);
+  });
+
+  test('Leaves the open window as it is when its own link is clicked again', async () => {
+    const { container } = await render();
+
+    getButton(container, 'Журнал')!.click();
+    await vi.waitFor(() => expect(container.querySelector('.module-window.journal')).not.toBeNull());
+
+    getButton(container, 'Журнал')!.click();
+    // A double click is a habit, and must not shut what the first click has opened
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    expect(container.querySelector('.module-window.journal')).not.toBeNull();
   });
 
   test('Opens the settings from the button of an account that is not bound', async () => {
@@ -354,6 +445,16 @@ describe('Bar over the page', () => {
 
     expect(container.textContent).toContain('Сейчас время вне расписания ответов');
     expect(getButton(container, 'Пауза')).toBeDefined();
+  });
+
+  test('Leads to the hours from the line that says the answers are outside them', async () => {
+    // Eleven in the evening in Moscow
+    const { container } = await render({ serverTime: Date.UTC(2026, 11, 7, 20) / 1000 });
+
+    getButton(container, 'расписания')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.module-window')).not.toBeNull());
+    expect(container.querySelector('.module-window')!.classList.contains('schedule')).toBe(true);
   });
 
   test('Shows no link to the site in a build that names none', async () => {

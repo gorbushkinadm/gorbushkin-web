@@ -15,6 +15,21 @@
   }
 }
 
+// While the answers go out the bar is three times as tall, and so are its line and its dot. The line
+// is as large as the width of the window lets it be in one row with the dot and the button: three
+// times the usual from about 875 pixels of width, smaller in a narrower window.
+:global(html.gb-has-status-bar.gb-status-bar-big) {
+  --gb-status-bar-height: 6.75rem;
+  --gb-status-bar-big-font: clamp(1.25rem, calc((100vw - 9.5rem) / 17.2), 2.625rem);
+
+  // On a phone the line takes two rows next to the button, and the bar is as tall as its three parts:
+  // the line, the numbers and the links
+  @media (max-width: 600px) {
+    --gb-status-bar-height: calc(var(--gb-status-bar-big-font) * 2.3 + 4rem);
+    --gb-status-bar-big-font: clamp(1rem, 5.4vw, 2.625rem);
+  }
+}
+
 // `--vh` of the window, under a name that `#Main` can read while it defines a `--vh` of its own
 :global(html.gb-has-status-bar body) {
   --gb-window-vh: var(--vh, 1vh);
@@ -67,6 +82,73 @@
   @media (max-width: 600px) {
     flex-wrap: wrap;
     align-content: center;
+  }
+}
+
+// The window of the module is open. The bar stays over it, where the app keeps its dialogs, so that its
+// links change what the window shows. Whatever the app shows over a dialog stays over the bar.
+.raised {
+  z-index: calc(var(--z-modal, 1510) + 1);
+}
+
+// The tall bar of the answers that go out: the line with its dot and its button, under it how many
+// answers went out, and the links at the far end of that second row
+.big {
+  display: grid;
+  grid-template-areas:
+    "state state"
+    "stats links";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 1rem;
+  align-content: center;
+
+  padding: 0 1rem;
+
+  .state {
+    grid-area: state;
+    gap: 0.75rem;
+
+    @media (max-width: 600px) {
+      gap: 0.5rem;
+    }
+  }
+
+  .dot {
+    // A ring three times the large dot would reach the edge of the window and the line
+    --gb-status-pulse-scale: 2;
+
+    width: calc(var(--gb-status-bar-big-font) * 0.57);
+    height: calc(var(--gb-status-bar-big-font) * 0.57);
+  }
+
+  .text {
+    font-size: var(--gb-status-bar-big-font);
+    line-height: 1.15;
+
+    @media (max-width: 600px) {
+      white-space: normal;
+    }
+  }
+
+  // The button keeps up with the line it stands next to
+  .action {
+    padding: 0.25rem 1rem;
+    font-size: 0.9375rem;
+  }
+
+  .links {
+    grid-area: links;
+    margin-inline-start: 0;
+  }
+
+  // A row each on a phone
+  @media (max-width: 600px) {
+    grid-template-areas:
+      "state"
+      "stats"
+      "links";
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 0.75rem;
   }
 }
 
@@ -164,6 +246,36 @@
   color: var(--gb-bar-error);
 }
 
+// How many answers went out: the second line of the tall bar, under the line of the state and past
+// its dot. Cut short where it does not fit; its title has it whole.
+.stats {
+  overflow: hidden;
+  grid-area: stats;
+
+  min-width: 0;
+  padding-inline-start: calc(var(--gb-status-bar-big-font) * 0.57 + 0.75rem);
+
+  color: var(--gb-bar-text-secondary);
+  text-overflow: ellipsis;
+
+  @media (max-width: 600px) {
+    padding-inline-start: calc(var(--gb-status-bar-big-font) * 0.57 + 0.5rem);
+  }
+}
+
+// The full words share the row with the links, and a narrower window has the short ones
+.statsFull {
+  @media (max-width: 1100px) {
+    display: none;
+  }
+}
+
+.statsShort {
+  @media (min-width: 1101px) {
+    display: none;
+  }
+}
+
 .action {
   cursor: pointer;
 
@@ -226,6 +338,19 @@
   }
 }
 
+// The link of the window that is open
+.currentLink {
+  text-decoration: underline;
+  text-decoration-thickness: 0.125rem;
+  text-underline-offset: 0.25rem;
+}
+
+// A link inside the line of the state is told from the words around it by more than its colour
+.textLink {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 // The link to the site leaves the page, and says so with the sign of a link that opens elsewhere
 .siteLink {
   display: inline-flex;
@@ -267,7 +392,7 @@
   }
 
   to {
-    transform: scale(3);
+    transform: scale(var(--gb-status-pulse-scale, 3));
     opacity: 0;
   }
 }

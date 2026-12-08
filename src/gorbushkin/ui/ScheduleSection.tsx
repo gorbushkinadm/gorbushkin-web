@@ -4,6 +4,7 @@ import {
 
 import { GB_WEEKDAYS, type GbClientSettings, type GbWeekday } from '../types';
 
+import buildClassName from '../../util/buildClassName';
 import { getServerSettings } from '../serverState';
 import {
   applyScheduleForm,
@@ -124,7 +125,7 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
       </div>
       {form.timezone !== browserTimezone && (
         <Button
-          className={styles.button}
+          className={buildClassName(styles.button, styles.tallButton)}
           color="translucent-primary"
           size="smaller"
           onClick={handleTimezoneClick}

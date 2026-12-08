@@ -31,20 +31,32 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   answers back: the seller's own pause, the hours, a limit of Telegram, a lost connection, an account that
   is not bound to the bot, or one the client is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
-  empty, and the bar stays on the screen all day.
+  empty, and the bar stays on the screen all day. The line that blames the hours has its word
+  "расписания" as a link to the window of the hours (`link` of the status).
+- While the answers go out, the bar is three times as tall (`gb-status-bar-big` on the page), and so are
+  the line and the dot. The line is as large as the width of the window lets it be in one row: three
+  times the usual from about 875 pixels, smaller below, and two rows on a phone, where the bar is as
+  tall as its parts need. Under the line is how many answers went out within the last hour and since
+  the start of the seller's day (`ui/StatusBarStats.tsx`). The line is the same in a tab that does not
+  send the answers, and the second line names that tab (`note` of the status). A change that failed is
+  told in the bar of the usual size.
 - A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after a consent
   (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the only switch of the answers, and it
   is the seller's switch of the server, so it holds for every browser of the seller. "Подключить", shown
   for an account that is not bound, opens the settings.
-- Three links, each to a window of the module: "Расписание", "Журнал" and "Настройки".
+- Three links, each to a window of the module: "Расписание", "Журнал" and "Настройки". While a window
+  is open the bar stays over it, so another link changes what the window shows without closing it, and
+  the link of the open window is marked. Its own link, clicked again, leaves the window as it is.
 - A link to the main site, with the icon of an external link: it opens in a new tab.
 
 The bar is no part of the app. The module renders it into an element of its own next to the app
 (`ui/statusBarRoot.tsx`), and its stylesheet moves the app down: `#Main` starts under the bar, becomes the
 box its fixed parts are placed in, and gets a `--vh` that is short of the bar
 (`ui/GorbushkinStatusBar.module.scss`). What the app shows over the whole window, the dialogs and menus of
-`#portals`, stays over the whole window. No file of upstream knows about the bar, and the main menu is
-upstream's own.
+`#portals`, stays over the whole window. The window of the module is the one exception: while it is open
+the bar is raised to where the app keeps its dialogs (`raised`), and the window is placed in the room the
+bar leaves (`window` in `ui/GorbushkinModal.module.scss`). No file of upstream knows about the bar, and
+the main menu is upstream's own.
 
 The bar has a light blue of its own, a dark blue in the dark theme of the app, so that it is told at a
 glance from the window of the browser above it and from the app below. Its grey and its blue for the texts
@@ -57,9 +69,10 @@ which one is shown:
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
-  They are asked for while the window is open: when it opens, after each answer of this tab and once a
-  minute. A server that has no such route answers 404, and the window then shows no numbers. "Проверить
-  сейчас" asks the server for work without waiting for the next round.
+  They are asked for while something shows them, the journal that is open or the bar that is tall: at
+  once, after each answer of this tab and once a minute. A server that has no such route answers 404,
+  and neither place then shows numbers. "Проверить сейчас" asks the server for work without waiting for
+  the next round.
 - "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For
   an account that is not bound it has the button that binds it (`ui/BindingSection.tsx`); a bound account
   is shown nothing about the binding.

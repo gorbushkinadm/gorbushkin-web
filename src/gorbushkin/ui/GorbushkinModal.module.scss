@@ -1,3 +1,15 @@
+// The bar stays over the window of the module and changes what it shows. So the window is placed in
+// the room the bar leaves, and is no taller than that room.
+.window {
+  :global(.modal-container) {
+    top: var(--gb-status-bar-height, 0);
+  }
+
+  :global(.modal-content) {
+    max-height: min(calc(92vh - var(--gb-status-bar-height, 0rem) - 4rem), 50rem);
+  }
+}
+
 .section {
   margin-bottom: 1.5rem;
 }
@@ -36,6 +48,13 @@
 
 .button {
   margin-top: 0.75rem;
+}
+
+// A label that takes three lines on a narrow phone: the button grows with it and cuts nothing off
+.tallButton {
+  height: auto;
+  min-height: 2.5rem;
+  white-space: normal;
 }
 
 .notice {

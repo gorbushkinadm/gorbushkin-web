@@ -19,6 +19,7 @@ import {
   getServiceStatus,
   getSiteLabel,
   getStatsLabel,
+  getStatsShortLabel,
   getStatusBarStatus,
   pluralize,
   type ServiceStatus,
@@ -238,8 +239,6 @@ describe('Bar over the page', () => {
 
   test.each([
     ['works', {}, 'working', 'Автоматические ответы работают', 'pause'],
-    ['works in another tab', { serviceStatus: 'otherTab' }, 'working',
-      'Автоматические ответы работают в другой вкладке', 'pause'],
     ['is held back by the seller', { settings: PAUSED_BY_SELLER }, 'paused',
       'Автоматические ответы на паузе', 'enable'],
     ['is held back by the seller, whatever the service does', { settings: PAUSED_BY_SELLER, serviceStatus: 'offline' },
@@ -250,7 +249,6 @@ describe('Bar over the page', () => {
     ['has lost Telegram', { serviceStatus: 'offline' }, 'problem', 'Нет связи с Telegram, ответы ждут', 'pause'],
     ['sits out a limit of Telegram', { pausedUntil: PAUSED_UNTIL }, 'paused',
       'Пауза до 21:30 27.11 после ограничения Telegram', 'pause'],
-    ['is outside the hours', { isScheduleOpen: false }, 'waiting', 'Сейчас время вне расписания ответов', 'pause'],
     ['has lost Telegram outside the hours', { serviceStatus: 'offline', isScheduleOpen: false }, 'problem',
       'Нет связи с Telegram, ответы ждут', 'pause'],
     ['has no settings yet', { settings: undefined }, 'waiting', 'Настройки ещё не получены с сервера', undefined],
@@ -269,12 +267,38 @@ describe('Bar over the page', () => {
     expect(getStatusBarStatus({ ...KNOWN, ...change })).toEqual({ tone, text, action });
   });
 
+  test('Says the same of the answers in a tab that does not send them, and names the tab apart', () => {
+    expect(getStatusBarStatus({ ...KNOWN, serviceStatus: 'otherTab' })).toEqual({
+      tone: 'working',
+      text: 'Автоматические ответы работают',
+      note: 'Отвечает другая вкладка',
+      action: 'pause',
+    });
+  });
+
+  test('Leads to the hours from the line that says the auto-reply is outside them', () => {
+    const status = getStatusBarStatus({ ...KNOWN, isScheduleOpen: false });
+
+    expect(status).toEqual({
+      tone: 'waiting',
+      text: 'Сейчас время вне расписания ответов',
+      link: { words: 'расписания', view: 'schedule' },
+      action: 'pause',
+    });
+    // The link is made of words the line has
+    expect(status.text).toContain(status.link!.words);
+  });
+
   test.each([
     [32, 174, 'За последний час отвечено на 32 запроса, с начала дня — на 174 запроса'],
     [1, 21, 'За последний час отвечено на 1 запрос, с начала дня — на 21 запрос'],
     [0, 5, 'За последний час отвечено на 0 запросов, с начала дня — на 5 запросов'],
   ])('Counts %d answers of the hour and %d of the day', (lastHour, today, expected) => {
     expect(getStatsLabel({ sent_last_hour: lastHour, sent_today: today })).toBe(expected);
+  });
+
+  test('Counts the same in short words for a bar that has no room for the full ones', () => {
+    expect(getStatsShortLabel({ sent_last_hour: 32, sent_today: 174 })).toBe('За час: 32 · за день: 174');
   });
 
   test.each([
