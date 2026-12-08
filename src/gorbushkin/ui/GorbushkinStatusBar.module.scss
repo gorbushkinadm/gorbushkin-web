@@ -87,9 +87,10 @@
   display: none;
 }
 
+// The line of the state gives way to the links: it is cut short where both do not fit, and its title
+// has it whole
 .state {
   display: flex;
-  flex-shrink: 0;
   gap: 0.5rem;
   align-items: center;
 
@@ -192,37 +193,19 @@
   }
 }
 
-.stats {
-  overflow: hidden;
-  flex: 1 1 0;
-
-  min-width: 0;
-
-  color: var(--gb-bar-text-secondary);
-  text-overflow: ellipsis;
-}
-
-// The words that are shown only where the full ones do not fit
-.statsShort,
-.siteShort {
-  display: none;
-}
-
-@media (max-width: 1100px) {
-  .statsFull {
-    display: none;
-  }
-
-  .statsShort {
-    display: inline;
-  }
-}
-
 .links {
   display: flex;
   flex-shrink: 0;
   gap: 1rem;
   align-items: center;
+
+  // Against the far edge of the bar, whatever the line of the state takes
+  margin-inline-start: auto;
+
+  // On a phone they have the second line to themselves, and start where the first one does
+  @media (max-width: 600px) {
+    margin-inline-start: 0;
+  }
 }
 
 .link {
@@ -243,14 +226,37 @@
   }
 }
 
-// A phone has room for the numbers or for the name of the site, and the numbers are what the bar is for
-@media (max-width: 600px) {
-  .siteFull {
+// The link to the site leaves the page, and says so with the sign of a link that opens elsewhere
+.siteLink {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.externalIcon {
+  flex-shrink: 0;
+
+  width: 0.875rem;
+  height: 0.875rem;
+
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+// On a phone the four links share one line, and the name of the site does not fit next to the others:
+// a short word stands for it there
+.siteFull {
+  @media (max-width: 600px) {
     display: none;
   }
+}
 
-  .siteShort {
-    display: inline;
+.siteShort {
+  @media (min-width: 601px) {
+    display: none;
   }
 }
 

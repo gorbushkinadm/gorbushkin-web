@@ -3,7 +3,6 @@ import { addActionHandler } from '../global';
 import type { ApiMessage } from '../api/types';
 import type { ActionReturnType } from '../global/types';
 
-import { initActivityTracking } from './activity';
 import { startAutoBinding, stopAutoBinding } from './autoBinding';
 import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
@@ -46,7 +45,6 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 });
 
 setRebindHandler(async () => (await bindToBot()).isBound);
-initActivityTracking();
 addServiceListener(handleServiceChange);
 initLifecycle();
 

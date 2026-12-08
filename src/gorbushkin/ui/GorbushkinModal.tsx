@@ -1,25 +1,32 @@
 import { memo } from '../../lib/teact/teact';
 
+import { MODULE_VIEW_TITLES, type ModuleView } from './labels';
+
 import Modal from '../../components/ui/Modal';
 import GorbushkinPanel from './GorbushkinPanel';
+import JournalPanel from './JournalPanel';
+import SchedulePanel from './SchedulePanel';
 
 type OwnProps = {
   isOpen: boolean;
+  // Which window of the module this is. It is kept while the window closes, so that the window does not
+  // change what it shows on its way out.
+  view: ModuleView;
   onClose: NoneToVoidFunction;
 };
 
-// The link that opens it says "Настройки" in a bar that is all about the answers; a window says of what
-const MODAL_TITLE = 'Настройки автоответов';
-
-const GorbushkinModal = ({ isOpen, onClose }: OwnProps) => {
+// One window for each link of the bar: the hours of the answers, the journal, the settings
+const GorbushkinModal = ({ isOpen, view, onClose }: OwnProps) => {
   return (
     <Modal
       isOpen={isOpen}
-      title={MODAL_TITLE}
+      title={MODULE_VIEW_TITLES[view]}
       hasCloseButton
       onClose={onClose}
     >
-      <GorbushkinPanel />
+      {view === 'schedule' && <SchedulePanel />}
+      {view === 'journal' && <JournalPanel />}
+      {view === 'settings' && <GorbushkinPanel />}
     </Modal>
   );
 };

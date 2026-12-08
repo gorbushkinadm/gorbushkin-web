@@ -14,7 +14,7 @@ import { buildIngestMessage, INGEST_MAX_AGE_SECONDS } from './ingestMessage';
 import { IngestQueue, planIngestRetry } from './ingestQueue';
 import { getIsOnline } from './lifecycle';
 import { logGb } from './log';
-import { addServerStateListener, getServerConfig, getServerSettings, refreshServerState } from './serverState';
+import { addServerStateListener, getServerConfig, refreshServerState } from './serverState';
 import { getJwt } from './storage';
 
 const SECOND_MS = 1000;
@@ -31,7 +31,7 @@ const STATUS_UNAUTHORIZED = 401;
 const STATUS_FORBIDDEN = 403;
 
 export type IngestState = {
-  // Allowed by the server, turned on by the seller, and the service runs
+  // Allowed by the server, and the service runs
   isEnabled: boolean;
   approvedChatCount: number;
   approvedChatIds: string[];
@@ -131,9 +131,10 @@ export function handleIngestMessage(message: ApiMessage) {
 function syncIsEnabled() {
   const { currentUserId } = getGlobal();
   const config = getServerConfig();
+  // The server alone says who forwards. The seller has no switch for it: the settings only tell them
+  // what may leave the device, and `ingest_enabled` of the settings is not looked at.
   const isNowEnabled = Boolean(
-    isRunning && !isForbidden && config?.ingest.allowed && getServerSettings()?.ingest_enabled
-    && currentUserId && getJwt(currentUserId),
+    isRunning && !isForbidden && config?.ingest.allowed && currentUserId && getJwt(currentUserId),
   );
   if (isNowEnabled === isEnabled) return;
 

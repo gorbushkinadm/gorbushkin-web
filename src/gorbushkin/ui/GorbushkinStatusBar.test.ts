@@ -2,7 +2,7 @@ import {
   afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbAutoreplyStats, GbClientConfig, GbClientSettings } from '../types';
+import type { GbClientConfig, GbClientSettings } from '../types';
 
 type TestGlobal = {
   byTabId: object;
@@ -13,6 +13,7 @@ type TestGlobal = {
 
 type WindowProps = {
   isOpen: boolean;
+  view: string;
 };
 
 type ConsentProps = {
@@ -41,7 +42,6 @@ const SETTINGS: GbClientSettings = {
     },
   },
 };
-const STATS: GbAutoreplyStats = { sent_last_hour: 32, sent_today: 174 };
 const PAGE_CLASS = 'gb-has-status-bar';
 // Noon in Moscow, inside the hours of `SETTINGS`
 const NOON = Date.UTC(2026, 11, 7, 9) / 1000;
@@ -50,9 +50,7 @@ const mocks = vi.hoisted(() => ({
   saveClientSettings: vi.fn(),
   refreshServerState: vi.fn(),
   stopServerWatch: vi.fn(),
-  stopStatsWatch: vi.fn(),
   watchServerState: vi.fn(),
-  watchAutoReplyStats: vi.fn(),
 }));
 
 type Scene = {
@@ -63,7 +61,6 @@ type Scene = {
   isAutoBindingAhead?: boolean;
   canBindSilently?: boolean;
   isServiceActive?: boolean;
-  stats?: GbAutoreplyStats;
   siteUrl?: string;
   serverTime?: number;
 };
@@ -84,8 +81,6 @@ async function render(scene: Scene = {}) {
     isAutoBindingAhead = false, canBindSilently = false,
     siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON,
   } = scene;
-  // "No numbers" is a scene of its own
-  const stats = 'stats' in scene ? scene.stats : STATS;
   const globalListeners = new Set<() => void>();
 
   const { createElement, useEffect, useState } = await import('../../lib/teact/teact');
@@ -111,11 +106,6 @@ async function render(scene: Scene = {}) {
     addServerStateListener: () => () => {},
     refreshServerState: mocks.refreshServerState,
     watchServerState: mocks.watchServerState,
-  }));
-  vi.doMock('../stats', () => ({
-    addAutoReplyStatsListener: () => () => {},
-    getAutoReplyStats: () => stats,
-    watchAutoReplyStats: mocks.watchAutoReplyStats,
   }));
   vi.doMock('../backend', () => ({
     GbApiError: class extends Error {},
@@ -146,7 +136,9 @@ async function render(scene: Scene = {}) {
 
   // Without JSX: the test files are compiled without the JSX settings of the app
   vi.doMock('./GorbushkinModal', () => ({
-    default: ({ isOpen }: WindowProps) => (isOpen ? createElement('div', { className: 'settings-window' }) : undefined),
+    default: ({ isOpen, view }: WindowProps) => (
+      isOpen ? createElement('div', { className: `module-window ${view}` }) : undefined
+    ),
   }));
   vi.doMock('./ConsentDialog', () => ({
     default: ({ isOpen, option, onConfirm }: ConsentProps) => (isOpen ? createElement(
@@ -182,7 +174,6 @@ function getButton(container: HTMLElement, label: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.watchServerState.mockReturnValue(mocks.stopServerWatch);
-  mocks.watchAutoReplyStats.mockReturnValue(mocks.stopStatsWatch);
   mocks.saveClientSettings.mockResolvedValue(SETTINGS);
   mocks.refreshServerState.mockResolvedValue(undefined);
 });
@@ -194,21 +185,23 @@ afterEach(() => {
 });
 
 describe('Bar over the page', () => {
-  test('Says how the answers are doing, counts them and leads to the settings and to the site', async () => {
+  test('Says how the answers are doing and leads to the windows of the module and to the site', async () => {
     const { container } = await render();
 
     const bar = container.querySelector('[role="region"]')!;
     expect(bar.getAttribute('aria-label')).toBe('Автоматические ответы');
     expect(bar.textContent).toContain('Автоматические ответы работают');
-    expect(bar.textContent).toContain('За последний час отвечено на 32 запроса, с начала дня — на 174 запроса');
-    expect(bar.textContent).toContain('За час: 32 · за день: 174');
-    expect(getButton(container, 'Пауза')).toBeDefined();
-    expect(getButton(container, 'Настройки')).toBeDefined();
+    // How many answers went out is told in the window of the journal
+    expect(bar.textContent).not.toContain('отвечено');
+    expect(Array.from(bar.querySelectorAll('button')).map((button) => button.textContent)).toEqual([
+      'Пауза', 'Расписание', 'Журнал', 'Настройки',
+    ]);
 
     const siteLink = container.querySelector('a')!;
     expect(siteLink.getAttribute('href')).toBe('https://gorbushkinbot.ru');
-    // The client answers only while its page stays open
+    // The client answers only while its page stays open, and the link shows that it leads away
     expect(siteLink.getAttribute('target')).toBe('_blank');
+    expect(siteLink.firstElementChild!.tagName.toLowerCase()).toBe('svg');
     expect(siteLink.textContent).toContain('GorbushkinBot.ru');
   });
 
@@ -237,22 +230,19 @@ describe('Bar over the page', () => {
     expect(container.textContent).toBe('');
     expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(false);
     expect(mocks.watchServerState).not.toHaveBeenCalled();
-    expect(mocks.watchAutoReplyStats).not.toHaveBeenCalled();
     expect(mocks.refreshServerState).not.toHaveBeenCalled();
   });
 
-  test('Keeps the settings and the numbers fresh while it is shown', async () => {
+  test('Keeps the settings fresh while it is shown', async () => {
     const { remove } = await render();
 
-    await vi.waitFor(() => expect(mocks.watchAutoReplyStats).toHaveBeenCalledTimes(1));
-    expect(mocks.watchServerState).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.watchServerState).toHaveBeenCalledTimes(1));
     // The tab of the service has read the settings by itself
     expect(mocks.refreshServerState).not.toHaveBeenCalled();
 
     remove();
 
-    await vi.waitFor(() => expect(mocks.stopStatsWatch).toHaveBeenCalledTimes(1));
-    expect(mocks.stopServerWatch).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.stopServerWatch).toHaveBeenCalledTimes(1));
   });
 
   test('Reads the settings for itself in a tab where the service does not run', async () => {
@@ -315,18 +305,28 @@ describe('Bar over the page', () => {
     expect(container.textContent).not.toContain('Автоматические ответы работают');
   });
 
-  test('Opens the window of the module from the link, and from the button of an unbound account', async () => {
+  test.each([
+    ['Расписание', 'schedule'],
+    ['Журнал', 'journal'],
+    ['Настройки', 'settings'],
+  ])('Opens a window of its own from the link "%s"', async (label, view) => {
     const { container } = await render();
-    expect(container.querySelector('.settings-window')).toBeNull();
+    expect(container.querySelector('.module-window')).toBeNull();
 
-    getButton(container, 'Настройки')!.click();
-    await vi.waitFor(() => expect(container.querySelector('.settings-window')).not.toBeNull());
+    getButton(container, label)!.click();
 
-    const unbound = await render({ isBound: false });
-    expect(unbound.container.textContent).toContain('Бот не подключён');
+    await vi.waitFor(() => expect(container.querySelector('.module-window')).not.toBeNull());
+    expect(container.querySelector('.module-window')!.classList.contains(view)).toBe(true);
+  });
 
-    getButton(unbound.container, 'Подключить')!.click();
-    await vi.waitFor(() => expect(unbound.container.querySelector('.settings-window')).not.toBeNull());
+  test('Opens the settings from the button of an account that is not bound', async () => {
+    const { container } = await render({ isBound: false });
+    expect(container.textContent).toContain('Бот не подключён');
+
+    getButton(container, 'Подключить')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.module-window')).not.toBeNull());
+    expect(container.querySelector('.module-window')!.classList.contains('settings')).toBe(true);
     expect(mocks.saveClientSettings).not.toHaveBeenCalled();
   });
 
@@ -356,10 +356,9 @@ describe('Bar over the page', () => {
     expect(getButton(container, 'Пауза')).toBeDefined();
   });
 
-  test('Shows no numbers the server has not told, and no link in a build that names no site', async () => {
-    const { container } = await render({ stats: undefined, siteUrl: '' });
+  test('Shows no link to the site in a build that names none', async () => {
+    const { container } = await render({ siteUrl: '' });
 
-    expect(container.textContent).not.toContain('За час');
     expect(container.querySelector('a')).toBeNull();
     expect(getButton(container, 'Настройки')).toBeDefined();
   });

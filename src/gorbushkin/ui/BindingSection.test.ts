@@ -5,19 +5,16 @@ import {
 import type { BindingResult } from '../binding';
 import type { ServiceStatus } from './labels';
 
-type Props = {
-  serviceStatus: ServiceStatus;
-  isBound: boolean;
-};
+const QUIET_LABEL = 'Бот подключается…';
 
 const bindToBot = vi.fn<(options: { canSendLogin: boolean }) => Promise<BindingResult>>();
 const onBindingEnd = vi.fn();
 
 // Whether the build can bind without a message is read when the module loads, so every case loads it anew,
 // the renderer among them: a component is drawn by the copy of the renderer it was built with
-async function render(canBindSilently: boolean, props: Props) {
+async function render(canBindSilently: boolean, serviceStatus: ServiceStatus) {
   vi.resetModules();
-  vi.doMock('../config', () => ({ GB_BOT_USERNAMES: ['gorbushkinbot'], IS_GB_CONFIGURED: true }));
+  vi.doMock('../config', () => ({ GB_BOT_USERNAMES: ['gorbushkinbot'] }));
   vi.doMock('../binding', () => ({ bindToBot, CAN_BIND_SILENTLY: canBindSilently }));
 
   const { createElement } = await import('../../lib/teact/teact');
@@ -30,24 +27,18 @@ async function render(canBindSilently: boolean, props: Props) {
     ),
   }));
 
-  const { default: StatusSection } = await import('./StatusSection');
+  const { default: BindingSection } = await import('./BindingSection');
 
   const container = document.createElement('div');
   document.body.appendChild(container);
 
   // Without JSX: the test files are compiled without the JSX settings of the app
-  const draw = (nextProps: Props) => {
-    TeactDOM.render(createElement(StatusSection, { ...nextProps, isServerAvailable: true, onBindingEnd }), container);
+  const draw = (status: ServiceStatus) => {
+    TeactDOM.render(createElement(BindingSection, { serviceStatus: status, onBindingEnd }), container);
   };
-  draw(props);
+  draw(serviceStatus);
 
   return { container, draw };
-}
-
-function getBotStatus(container: HTMLElement) {
-  const rows = Array.from(container.querySelectorAll('div > div'));
-
-  return rows.find((row) => row.firstElementChild?.textContent === 'Бот')?.lastElementChild?.textContent;
 }
 
 beforeEach(() => {
@@ -60,17 +51,17 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe('Binding from the window, in a build that can bind without a message', () => {
+describe('Binding from the settings, in a build that can bind without a message', () => {
   test('Starts by itself, writes nothing to the bot and shows no button meanwhile', async () => {
     let finish: ((result: BindingResult) => void) | undefined;
     bindToBot.mockReturnValue(new Promise((resolve) => {
       finish = resolve;
     }));
-    const { container } = await render(true, { serviceStatus: 'active', isBound: false });
+    const { container } = await render(true, 'active');
 
     await vi.waitFor(() => expect(bindToBot).toHaveBeenCalledTimes(1));
     expect(bindToBot).toHaveBeenCalledWith({ canSendLogin: false });
-    expect(getBotStatus(container)).toBe('подключается…');
+    expect(container.textContent).toContain(QUIET_LABEL);
     expect(container.querySelector('button')).toBeNull();
     expect(container.textContent).not.toContain('/login');
 
@@ -80,10 +71,10 @@ describe('Binding from the window, in a build that can bind without a message', 
 
   test('Offers /login only after the quiet attempt gave nothing, and says nothing of what it ran into', async () => {
     bindToBot.mockResolvedValue({ isBound: false, error: 'noLaunchData', detail: 'BOT_APP_INVALID' });
-    const { container } = await render(true, { serviceStatus: 'active', isBound: false });
+    const { container } = await render(true, 'active');
 
     await vi.waitFor(() => expect(container.querySelector('button')).not.toBeNull());
-    expect(getBotStatus(container)).toBe('не подключён');
+    expect(container.textContent).not.toContain(QUIET_LABEL);
     expect(container.querySelector('button')!.textContent).toBe('Подключить к боту');
     expect(container.textContent).toContain('Подключите бота, чтобы настроить автоответ.');
     expect(container.textContent).toContain('команду /login');
@@ -101,31 +92,23 @@ describe('Binding from the window, in a build that can bind without a message', 
 
   test('Waits for the service, offering nothing, and starts when the service is there', async () => {
     bindToBot.mockResolvedValue({ isBound: true });
-    const { container, draw } = await render(true, { serviceStatus: 'starting', isBound: false });
+    const { container, draw } = await render(true, 'starting');
 
     expect(bindToBot).not.toHaveBeenCalled();
-    expect(getBotStatus(container)).toBe('не подключён');
+    expect(container.textContent).not.toContain(QUIET_LABEL);
     expect(container.querySelector('button')).toBeNull();
     expect(container.textContent).toContain('Клиент ещё подключается к Telegram');
     expect(container.textContent).not.toContain('/login');
 
-    draw({ serviceStatus: 'active', isBound: false });
+    draw('active');
     await vi.waitFor(() => expect(bindToBot).toHaveBeenCalledWith({ canSendLogin: false }));
-  });
-
-  test('Leaves a bound account alone', async () => {
-    const { container } = await render(true, { serviceStatus: 'active', isBound: true });
-
-    expect(getBotStatus(container)).toBe('подключён');
-    expect(container.querySelector('button')!.textContent).toBe('Подключить заново');
-    expect(bindToBot).not.toHaveBeenCalled();
   });
 });
 
-describe('Binding from the window, in a build that names no Mini App', () => {
+describe('Binding from the settings, in a build that names no Mini App', () => {
   test('Is by the button alone', async () => {
     bindToBot.mockResolvedValue({ isBound: true });
-    const { container } = await render(false, { serviceStatus: 'active', isBound: false });
+    const { container } = await render(false, 'active');
 
     expect(container.querySelector('button')!.textContent).toBe('Подключить к боту');
     expect(container.textContent).toContain('команду /login');

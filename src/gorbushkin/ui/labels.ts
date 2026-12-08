@@ -1,5 +1,5 @@
 import type { ApiUser } from '../../api/types';
-import type { AutoReplyState, CheckResult } from '../autoReply';
+import type { CheckResult } from '../autoReply';
 import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
@@ -13,13 +13,6 @@ const STATUS_UNAUTHORIZED = 401;
 
 // Where the service of the module is, as seen from this tab
 export type ServiceStatus = 'active' | 'offline' | 'otherTab' | 'starting';
-
-export const SERVICE_STATUS_LABELS: Record<ServiceStatus, string> = {
-  active: 'работает',
-  offline: 'ждёт связи с Telegram',
-  otherTab: 'работает в другой вкладке',
-  starting: 'подключается',
-};
 
 // How the bar over the page is doing: the colour of its dot, and whether the dot pulses
 export type StatusBarTone = 'working' | 'waiting' | 'paused' | 'problem';
@@ -38,8 +31,31 @@ export const STATUS_BAR_ACTION_LABELS: Record<StatusBarAction, string> = {
   enable: 'Включить',
   connect: 'Подключить',
 };
-// The way into the window of the module
-export const SETTINGS_LABEL = 'Настройки';
+// The windows of the module, each behind a link of the bar
+export type ModuleView = 'schedule' | 'journal' | 'settings';
+
+export const MODULE_VIEW_LABELS: Record<ModuleView, string> = {
+  schedule: 'Расписание',
+  journal: 'Журнал',
+  settings: 'Настройки',
+};
+// A link says one word in a bar that is all about the answers; a window says of what
+export const MODULE_VIEW_TITLES: Record<ModuleView, string> = {
+  schedule: 'Расписание автоответов',
+  journal: 'Журнал автоответов',
+  settings: 'Настройки',
+};
+
+export const NO_SETTINGS_HINT = 'Настройки ещё не получены с сервера.';
+// The hours are kept on the server, which has to know whose they are
+export const SCHEDULE_NOT_BOUND_HINT = 'Расписание появится, когда бот будет подключён.';
+
+// The seller has no switch for the forwarding: the service turns it on and off for everybody, and the
+// settings only tell what may leave the device
+export const INGEST_TITLE = 'Пересылка чатов';
+export const INGEST_NOTICE = 'Клиент может отправлять на сервер Горбушкина новые сообщения из одобренных '
+  + 'сервисом групп, в которых вы состоите: текст сообщения, его номер, а также имя, username и id автора. '
+  + 'Личные диалоги и остальные чаты не отправляются. Пересылку включает и выключает сервис.';
 
 // The main site as its owner writes it. Any other site is named by its host.
 const SITE_LABELS: Record<string, string> = {
@@ -112,49 +128,6 @@ export function getServiceStatus({
   return isOnline ? 'active' : 'offline';
 }
 
-export function getServerStatusLabel(isConfigured: boolean, isAvailable?: boolean) {
-  if (!isConfigured) return 'не настроен';
-  if (isAvailable === undefined) return 'проверяем…';
-
-  return isAvailable ? 'доступен' : 'недоступен';
-}
-
-// One line about the auto-reply. The schedule and the pause are known from the last answer of the server:
-// the client does not count the hours itself.
-export function getAutoReplyStatusLabel({
-  state, config, settings, serviceStatus, timeZone,
-}: {
-  state: AutoReplyState;
-  config?: GbClientConfig;
-  settings?: GbClientSettings;
-  serviceStatus: ServiceStatus;
-  timeZone?: string;
-}) {
-  if (!config || !settings) return 'Настройки ещё не получены с сервера';
-  if (!config.autoreply.enabled) return 'Выключен на сервере';
-  if (!settings.autoreply_enabled) return 'Выключен';
-
-  if (serviceStatus === 'otherTab') return 'Включён, отвечает вкладка, в которой работает служба';
-  if (serviceStatus === 'starting') return 'Включён, служба подключается';
-
-  const queue = state.queueLength ? `, в очереди: ${state.queueLength}` : '';
-  if (serviceStatus === 'offline') return `Включён, ждёт связи с Telegram${queue}`;
-  if (state.pausedUntil) {
-    return `Пауза до ${formatDateTime(state.pausedUntil, timeZone)} после ограничения Telegram${queue}`;
-  }
-
-  switch (state.lastEmptyReason) {
-    case 'server_disabled':
-      return `Выключен на сервере${queue}`;
-    case 'disabled':
-      return `Выключен${queue}`;
-    case 'schedule':
-      return `Вне расписания${queue}`;
-    default:
-      return `Работает${queue}`;
-  }
-}
-
 // What the bar over the page says about the answers, and what its button offers. The hours are counted
 // by the client here: the bar stays on the screen all day, and the last answer of the server may be
 // hours old.
@@ -206,11 +179,6 @@ export function getStatusBarStatus({
 
 export function getStatsLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
   return `За последний час отвечено на ${formatRequestCount(lastHour)}, с начала дня — на ${formatRequestCount(today)}`;
-}
-
-// The same for a screen where the full line does not fit
-export function getStatsShortLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
-  return `За час: ${lastHour} · за день: ${today}`;
 }
 
 export function getSiteLabel(siteUrl: string) {

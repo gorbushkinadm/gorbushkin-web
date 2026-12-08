@@ -100,7 +100,6 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
 
   return (
     <div className={styles.section}>
-      <h4 className={styles.title}>Расписание автоответа</h4>
       <RadioGroup
         name="gb-schedule-mode"
         options={MODE_OPTIONS}

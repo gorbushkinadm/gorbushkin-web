@@ -11,12 +11,16 @@ contract is `docs/client-api.md` of the bot repository.
 While the page is open in the tab that holds the Telegram connection, the module:
 
 - answers the buyers the bot has notified the seller of, with the text the server hands out for each
-  notification (`autoReply.ts`, `resolve.ts`);
+  notification (`autoReply.ts`, `resolve.ts`). The answer goes out behind the screen: the chat the seller
+  has open stays open, and nothing of the buyer's is marked as read;
 - sends the messages of the group chats the server has approved to the server, where the bot recognizes
   devices in them (`ingest.ts`);
 - gathers the dialogs it has answered in into a chat folder of the seller's Telegram (`folder.ts`).
 
-All of them are off until the seller turns them on, and all stop when the tab is closed. A reconnect does not
+The answers and the folder are off until the seller turns them on. The forwarding is not the seller's to
+switch: the server says which accounts forward (`ingest.allowed` of the config), and the client only tells
+the seller, on the first screen and in the settings, what may leave the device. `ingest_enabled` of the
+settings is not looked at. All three stop when the tab is closed. A reconnect does not
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over or the account logs out (`lifecycle.ts`).
 
@@ -28,14 +32,12 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   is not bound to the bot, or one the client is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
   empty, and the bar stays on the screen all day.
-- A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after the same consent as
-  in the window (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the seller's switch of the
-  server, so it holds for every browser of the seller.
-- How many answers went out within the last hour and since the start of the seller's day (`stats.ts`).
-  The server counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has
-  reported. They are asked for when the bar appears, after each answer of this tab and once a minute. A
-  server that has no such route answers 404, and the bar then shows no numbers.
-- "Настройки", the only way into the window of the module, and a link to the main site.
+- A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after a consent
+  (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the only switch of the answers, and it
+  is the seller's switch of the server, so it holds for every browser of the seller. "Подключить", shown
+  for an account that is not bound, opens the settings.
+- Three links, each to a window of the module: "Расписание", "Журнал" and "Настройки".
+- A link to the main site, with the icon of an external link: it opens in a new tab.
 
 The bar is no part of the app. The module renders it into an element of its own next to the app
 (`ui/statusBarRoot.tsx`), and its stylesheet moves the app down: `#Main` starts under the bar, becomes the
@@ -48,10 +50,23 @@ The bar has a light blue of its own, a dark blue in the dark theme of the app, s
 glance from the window of the browser above it and from the app below. Its grey and its blue for the texts
 are darker than the app's, which are picked for a white background (the same stylesheet).
 
-The window of the module binds the account to the bot, turns the auto-reply and the forwarding on, each
-after a consent, turns the folder on and off, edits the hours of the auto-reply and shows the journal of
-what the module has done (`journal.ts`). It opens in any tab; the strings of the module are in Russian and
-live in the module, not in the language packs of Telegram.
+The module has one window with three contents (`ui/GorbushkinModal.tsx`), and the link of the bar says
+which one is shown:
+
+- "Расписание" edits the hours of the auto-reply (`ui/SchedulePanel.tsx`).
+- "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
+  answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
+  counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
+  They are asked for while the window is open: when it opens, after each answer of this tab and once a
+  minute. A server that has no such route answers 404, and the window then shows no numbers. "Проверить
+  сейчас" asks the server for work without waiting for the next round.
+- "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For
+  an account that is not bound it has the button that binds it (`ui/BindingSection.tsx`); a bound account
+  is shown nothing about the binding.
+
+None of them shows the state of the service, of the server or of the bot: what holds the answers back is
+the line of the bar. The window opens in any tab; the strings of the module are in Russian and live in the
+module, not in the language packs of Telegram.
 
 Binding gives the client a token of the backend, which has to know whose account asks (`binding.ts`). There
 are two ways to get one:
@@ -60,14 +75,14 @@ are two ways to get one:
   at (`fetchGbBotAppLaunchUrl`), opens nothing, takes the string Telegram signed for this account out of the
   address (`launchData.ts`) and hands it to the backend. Nothing appears in the chat with the bot, so the
   client does this by itself for an account that is not bound: once when the service starts for it, which
-  is right after the login (`autoBinding.ts`), and once more whenever the window opens. Binding turns
+  is right after the login (`autoBinding.ts`), and once more whenever the settings open. Binding turns
   nothing on: the answers stay off until the seller turns them on, after a consent. It needs the app to exist
   and the build to name it (`VITE_GB_BOT_APP`). Telegram gives the launch data of an app only when asked
   about the bot that has it: the first bot, or a bot of its own the build names (`VITE_GB_BOT_APP_BOT`),
   which the client looks up by its username and never writes to.
 - By `/login`: the client writes the command to the bot from the seller's account and uses the link from
   the reply. Only on the seller's click, or when a token the backend used to take is refused. It is what a
-  build without the app does, and what the button of the window falls back to when the launch data gave no
+  build without the app does, and what the button of the settings falls back to when the launch data gave no
   token.
 
 The folder of the answers is a chat folder of Telegram named "🤖Re" (`FOLDER_TITLE`), with the icon of
@@ -78,7 +93,7 @@ Telegram Desktop, a plain speech bubble in the web apps, and nothing where an ap
 The icon is given once, to a new folder: the seller may pick another one in any app, and the module leaves
 it as it is. The client makes it when the
 seller agrees: in the consent to the auto-reply, where the box is checked from the start, or by the switch
-of the window. It goes right after "all chats", with the bot pinned, and every dialog the auto-reply answers
+of the settings. It goes right after "all chats", with the bot pinned, and every dialog the auto-reply answers
 in is added to it. The folder is Telegram's own, so every app of the seller shows it. Telegram saves a folder
 whole and limits how many chats one folder names, 100 or 200 with Premium, the pinned ones counted, which
 shapes the rest:
@@ -120,7 +135,7 @@ shapes the rest:
   backend keeps are no fewer in it than the chats the backend has not heard of. One chat in common is not
   enough: a chat the seller cares for may well be in two folders. Any other folder under that id is the
   seller's own, and the client makes a folder anew.
-- A change of the folder that Telegram refuses is told to the seller in the window and written to the
+- A change of the folder that Telegram refuses is told to the seller in the settings and written to the
   journal (`notSaved`); the dialogs stay in the folder as this client shows it and go to Telegram with
   the next change.
 
@@ -308,7 +323,7 @@ server side is rolled out is in `docs/client-api.md` of the bot repository, sect
 
 `SOURCE_CODE_URL` in `src/gorbushkin/branding.ts` has to lead to the public repository of this fork. The
 client is given out to everybody who opens the site, and GPL-3.0 asks that the source of what is given out
-be available to them. Two places point to it: the "unofficial client" notice in the window of the module,
+be available to them. Two places point to it: the "unofficial client" notice in the settings of the module,
 and `license.txt` in the root of the build (`public/license.txt`), for whoever has not signed in. The login
 screens carry no such link. When the address changes, it changes in both; a test compares them.
 
@@ -322,8 +337,8 @@ real bot.
    `notification_api` is started with `CLIENT_INGEST_MODE=all`.
 2. The `.env` of the client: the real `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`,
    `VITE_GB_API_URL=http://127.0.0.1:18081`, and in `VITE_GB_BOT_USERNAMES` any bot the account can write to.
-   The client writes `/login` to that bot when its token is refused or "Подключить заново" is pressed, so it
-   is better a bot of one's own.
+   The client writes `/login` to that bot when its token is refused or "Подключить к боту" is pressed and
+   the launch data gave no token, so it is better a bot of one's own.
 3. `npm run dev`, open `http://localhost:1234` and sign in to Telegram by the QR code. The dev server listens
    on every network interface; `npm run dev -- --host localhost` keeps it to this machine.
 4. In the bot repository, `python3 tests/client_api_e2e/live.py login <telegram id>` prints an address with
@@ -335,8 +350,8 @@ real bot.
 
    | Command | What it does |
    | --- | --- |
-   | `live.py switch-on <id>` | Turns the auto-reply and the forwarding on, round the clock. The client learns it when its window is opened, when the page is reloaded, or within five minutes |
-   | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. "Проверить сейчас" in the window of the client answers it within 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
+   | `live.py switch-on <id>` | Turns the auto-reply on, round the clock, as "Включить" of the bar does. The client learns it when the schedule or the settings are opened, when the page is reloaded, or within five minutes. It sets `ingest_enabled` too, which the client does not look at: who forwards is `CLIENT_INGEST_MODE` of the server |
+   | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. "Проверить сейчас" in the journal of the client answers it within 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
    | `live.py approve <chat id>` | Approves a group for forwarding, by its bare id as in `t.me/c/<id>/<message>` |
    | `live.py status` | Shows what the client reported and what it sent into the queue |
 

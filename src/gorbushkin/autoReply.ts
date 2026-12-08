@@ -1,12 +1,10 @@
-import { getActions, getGlobal } from '../global';
+import { getGlobal } from '../global';
 
 import type { ApiMessage } from '../api/types';
 import type { GbAutoreplyTask, GbClaimReason, GbClaimRequest } from './types';
 
-import { getCurrentTabId } from '../util/establishMultitabRole';
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
-import { getIsUserBusy } from './activity';
 import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
@@ -318,11 +316,8 @@ async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerI
     const parts = splitText(task.text);
     if (!parts.length) return { status: 'failed', detail: 'empty_text', peerId };
 
-    // The seller sees where the answer goes, unless they are busy in the window themselves
-    if (!getIsUserBusy()) {
-      getActions().openChat({ id: chat.id, tabId: getCurrentTabId() });
-    }
-
+    // The answer goes out behind the screen: the chat the seller has open stays open, and nothing of the
+    // buyer's gets marked as read. Where it went shows in the chat list, the folder and the journal.
     for (let i = 0; i < parts.length; i++) {
       const result = await sendText(chat, parts[i]);
       if (result.status === 'sent') {

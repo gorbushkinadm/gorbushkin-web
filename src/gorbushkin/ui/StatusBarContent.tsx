@@ -13,14 +13,12 @@ import {
 } from '../lifecycle';
 import { getIsScheduleOpen } from '../schedule';
 import { addServerStateListener, refreshServerState, watchServerState } from '../serverState';
-import { addAutoReplyStatsListener, getAutoReplyStats, watchAutoReplyStats } from '../stats';
 import {
   getServiceStatus,
   getSiteLabel,
-  getStatsLabel,
-  getStatsShortLabel,
   getStatusBarStatus,
-  SETTINGS_LABEL,
+  MODULE_VIEW_LABELS,
+  type ModuleView,
   SITE_SHORT_LABEL,
   STATUS_BAR_ACTION_LABELS,
   STATUS_BAR_LABEL,
@@ -78,13 +76,13 @@ const StatusBarContent = () => {
     config, settings, isBound, isAutoBindingAhead,
   }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
   const [{ pausedUntil }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
-  const [stats] = useModuleValue(addAutoReplyStatsListener, getAutoReplyStats);
   const [now, setNow] = useState(getNow);
+  // The window that was opened last. It is kept after the window is closed, which takes a moment to go.
+  const [view, setView] = useState<ModuleView>('settings');
   const [isModalOpen, openModal, closeModal] = useFlag();
   const [isSaving, markSaving, unmarkSaving] = useFlag();
 
   useEffect(watchServerState, []);
-  useEffect(watchAutoReplyStats, []);
 
   // The tab of the service reads the settings by itself when the service starts. Any other tab, and this
   // one until then, reads them for the bar.
@@ -125,10 +123,19 @@ const StatusBarContent = () => {
     isScheduleOpen: settings ? getIsScheduleOpen(settings.schedule, settings.timezone, now) : true,
   });
 
+  const openView = useLastCallback((nextView: ModuleView) => {
+    setView(nextView);
+    openModal();
+  });
+
+  const handleScheduleClick = useLastCallback(() => openView('schedule'));
+  const handleJournalClick = useLastCallback(() => openView('journal'));
+  const handleSettingsClick = useLastCallback(() => openView('settings'));
+
   const handleAction = useLastCallback(() => {
     if (action === 'connect') {
-      // The bot is connected in the window of the module, which tells what it does on the way
-      openModal();
+      // The bot is connected in the settings, which tell what that takes on the way
+      openView('settings');
     } else {
       switchAutoReply(action === 'enable');
     }
@@ -147,27 +154,35 @@ const StatusBarContent = () => {
           </button>
         )}
       </div>
-      <div className={styles.stats}>
-        {stats && (
-          <>
-            <span className={styles.statsFull}>{getStatsLabel(stats)}</span>
-            <span className={styles.statsShort}>{getStatsShortLabel(stats)}</span>
-          </>
-        )}
-      </div>
       <div className={styles.links}>
-        <button type="button" className={styles.link} onClick={openModal}>
-          {SETTINGS_LABEL}
+        <button type="button" className={styles.link} onClick={handleScheduleClick}>
+          {MODULE_VIEW_LABELS.schedule}
+        </button>
+        <button type="button" className={styles.link} onClick={handleJournalClick}>
+          {MODULE_VIEW_LABELS.journal}
+        </button>
+        <button type="button" className={styles.link} onClick={handleSettingsClick}>
+          {MODULE_VIEW_LABELS.settings}
         </button>
         {/* A new browser tab on purpose: the client answers only while its page stays open */}
         {Boolean(GB_SITE_URL) && (
-          <a className={styles.link} href={GB_SITE_URL} target="_blank" rel="noopener" title={SITE_LABEL}>
+          <a
+            className={buildClassName(styles.link, styles.siteLink)}
+            href={GB_SITE_URL}
+            target="_blank"
+            rel="noopener"
+            title={SITE_LABEL}
+          >
+            {/* The sign of a link that opens elsewhere: a box with an arrow that leaves it */}
+            <svg className={styles.externalIcon} viewBox="0 0 16 16" aria-hidden>
+              <path d="M6.5 3.5h-3v9h9v-3M9.5 2.5h4v4M13.5 2.5l-6 6" />
+            </svg>
             <span className={styles.siteFull}>{SITE_LABEL}</span>
             <span className={styles.siteShort}>{SITE_SHORT_LABEL}</span>
           </a>
         )}
       </div>
-      <GorbushkinModal isOpen={isModalOpen} onClose={closeModal} />
+      <GorbushkinModal isOpen={isModalOpen} view={view} onClose={closeModal} />
       <AutoReplyConsent
         isOpen={isConsentOpen}
         option={folderOption}

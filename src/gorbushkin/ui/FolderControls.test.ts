@@ -93,10 +93,28 @@ async function render(
   document.body.appendChild(container);
 
   if (section === 'autoReply') {
-    const { default: AutoReplySection } = await import('./AutoReplySection');
-    TeactDOM.render(createElement(AutoReplySection, {
-      settings, serviceStatus: 'active', isSaving: false, onSave,
-    }), container);
+    const { default: useAutoReplySwitch } = await import('./useAutoReplySwitch');
+    const { default: AutoReplyConsent } = await import('./AutoReplyConsent');
+    // The switch of the answers as the bar has it: a control, and the consent it opens
+    const AutoReplySwitch = () => {
+      const {
+        switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
+      } = useAutoReplySwitch(settings, onSave);
+
+      return createElement(
+        'div',
+        {},
+        createElement('button', {
+          type: 'button',
+          className: 'switch',
+          onClick: () => switchAutoReply(!settings.autoreply_enabled),
+        }, 'Автоответ'),
+        createElement(AutoReplyConsent, {
+          isOpen: isConsentOpen, option: folderOption, onConfirm: handleConsent, onClose: closeConsent,
+        }),
+      );
+    };
+    TeactDOM.render(createElement(AutoReplySwitch, {}), container);
   } else {
     const { default: FolderSection } = await import('./FolderSection');
     TeactDOM.render(createElement(FolderSection, {

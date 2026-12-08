@@ -132,25 +132,6 @@ export async function sendIngestMessages(messages: GbIngestMessage[]) {
   return ensureParsed(parseIngestResponse(payload));
 }
 
-// With a stored token this is a regular authorized request, so a rejected token goes through the 401 handling.
-// Without one, any HTTP answer, a refusal included, means that the server is reachable from this page.
-export async function checkBackend() {
-  if (!GB_API_URL) return false;
-
-  const { currentUserId } = getGlobal();
-  try {
-    if (currentUserId && getJwt(currentUserId)) {
-      await fetchClientConfig();
-    } else {
-      await fetch(`${GB_API_URL}/api/client/config`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    }
-
-    return true;
-  } catch (err) {
-    return err instanceof GbApiError && err.status !== STATUS_NO_ANSWER;
-  }
-}
-
 async function request(path: string, options: RequestOptions = {}, isRetry = false): Promise<unknown> {
   if (!GB_API_URL) throw new GbApiError(STATUS_NO_ANSWER, '`VITE_GB_API_URL` is not set');
 

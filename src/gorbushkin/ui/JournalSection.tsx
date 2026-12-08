@@ -47,7 +47,6 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
 
   return (
     <div className={styles.section}>
-      <h4 className={styles.title}>Журнал</h4>
       {rows.length ? (
         <div className={styles.journal}>
           {rows.map(({ key, entry, peerName }) => (

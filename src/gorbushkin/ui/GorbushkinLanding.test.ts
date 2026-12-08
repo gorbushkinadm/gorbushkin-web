@@ -34,6 +34,8 @@ describe('The page that introduces the client', () => {
 
     expect(text).toContain('Неофициальный веб-клиент для Telegram');
     expect(text).toContain('Это не Telegram и не сайт Telegram');
+    // Nobody is asked about the forwarding later, so it is told here
+    expect(text).toContain('клиент может пересылать на сервер');
     expect(text).toContain('Сайт сервиса — gorbushkinbot.ru.');
     expect(text).toContain('Неофициальный клиент. Работает на Telegram API');
   });

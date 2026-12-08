@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   findBuyer: vi.fn(),
   flushPendingReports: vi.fn(),
   getIsOnline: vi.fn(),
-  getIsUserBusy: vi.fn(),
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
@@ -28,8 +27,6 @@ vi.mock('../global', () => ({
   getGlobal: () => ({ currentUserId: '1000' }),
   getActions: () => ({ openChat: mocks.openChat }),
 }));
-vi.mock('../util/establishMultitabRole', () => ({ getCurrentTabId: () => 1 }));
-vi.mock('./activity', () => ({ getIsUserBusy: mocks.getIsUserBusy }));
 vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
 vi.mock('./folder', () => ({ noteAnsweredChat: mocks.noteAnsweredChat }));
@@ -131,7 +128,6 @@ beforeEach(() => {
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
   mocks.sendText.mockResolvedValue({ status: 'sent', message: {} });
   mocks.getIsOnline.mockReturnValue(true);
-  mocks.getIsUserBusy.mockReturnValue(false);
   mocks.getJwt.mockReturnValue('jwt');
   mocks.getServerConfig.mockReturnValue({
     autoreply: { enabled: true, min_interval_seconds: MIN_INTERVAL_SECONDS, max_age_seconds: 900 },
@@ -155,7 +151,8 @@ describe('Signal from the bot', () => {
     expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1), {
       botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
     });
-    expect(mocks.openChat).toHaveBeenCalledWith({ id: '777', tabId: 1 });
+    // The chat the seller has open stays open
+    expect(mocks.openChat).not.toHaveBeenCalled();
     expect(mocks.sendText).toHaveBeenCalledWith(BUYER.chat, '15 pro 256 - 79.000');
     expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
     expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
@@ -196,18 +193,6 @@ describe('Signal from the bot', () => {
     await flush();
 
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
-  });
-
-  test('Does not take the screen from a seller who is busy in the window', async () => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.getIsUserBusy.mockReturnValue(true);
-    claimWith(buildTask(1));
-
-    handleAutoReplyMessage(buildBotMessage(1));
-    await flush();
-
-    expect(mocks.openChat).not.toHaveBeenCalled();
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 });
 

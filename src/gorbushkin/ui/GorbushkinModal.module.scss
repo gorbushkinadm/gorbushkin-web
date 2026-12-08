@@ -131,25 +131,16 @@
   }
 }
 
-.chatList {
-  overflow-y: auto;
-
-  max-height: 9rem;
-  margin: 0.5rem 0 0;
-  padding: 0 0 0 1.25rem;
-
+// How many answers went out, over the record of each
+.stats {
+  margin: 0;
   font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
 }
 
-.chatItem {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+// The journal has a window of its own, which scrolls as a whole
 .journal {
-  overflow-y: auto;
-  max-height: 16rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
 }

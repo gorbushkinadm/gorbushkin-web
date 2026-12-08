@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 
-import type { AutoReplyState } from '../autoReply';
 import type { FolderState } from '../folder';
 import type { GbClientConfig, GbClientSettings } from '../types';
 
@@ -9,7 +8,6 @@ import {
   FOLDER_HINT,
   FOLDER_TITLE,
   formatDateTime,
-  getAutoReplyStatusLabel,
   getCheckResultLabel,
   getFolderStatusLabel,
   getIsFolderFailure,
@@ -18,11 +16,9 @@ import {
   getJournalOutcomeLabel,
   getPeerName,
   getSaveErrorLabel,
-  getServerStatusLabel,
   getServiceStatus,
   getSiteLabel,
   getStatsLabel,
-  getStatsShortLabel,
   getStatusBarStatus,
   pluralize,
   type ServiceStatus,
@@ -47,19 +43,7 @@ const SETTINGS: GbClientSettings = {
     },
   },
 };
-const IDLE: AutoReplyState = { isEnabled: true, queueLength: 0 };
 const PAUSED_UNTIL = Date.parse('2026-11-27T18:30:00Z');
-
-// `known` replaces what the server has told, a missing answer included
-function getAutoReplyLabel(
-  state: Partial<AutoReplyState> = {},
-  serviceStatus: ServiceStatus = 'active',
-  known: { config?: GbClientConfig; settings?: GbClientSettings } = { config: CONFIG, settings: SETTINGS },
-) {
-  return getAutoReplyStatusLabel({
-    state: { ...IDLE, ...state }, ...known, serviceStatus, timeZone: 'Europe/Moscow',
-  });
-}
 
 describe('Service state', () => {
   test.each([
@@ -70,49 +54,6 @@ describe('Service state', () => {
     [{ isActive: false, isOnline: true, isMasterTab: false }, 'otherTab'],
   ] as const)('Reads %j as "%s"', (flags, status) => {
     expect(getServiceStatus(flags)).toBe(status);
-  });
-
-  test('Tells whether the server is there', () => {
-    expect(getServerStatusLabel(false, true)).toBe('не настроен');
-    expect(getServerStatusLabel(true)).toBe('проверяем…');
-    expect(getServerStatusLabel(true, true)).toBe('доступен');
-    expect(getServerStatusLabel(true, false)).toBe('недоступен');
-  });
-});
-
-describe('Auto-reply state', () => {
-  test('Says that it works, and how many answers are waiting', () => {
-    expect(getAutoReplyLabel()).toBe('Работает');
-    expect(getAutoReplyLabel({ queueLength: 3 })).toBe('Работает, в очереди: 3');
-  });
-
-  test('Tells who has turned it off', () => {
-    const offConfig = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false } };
-    const offSettings = { ...SETTINGS, autoreply_enabled: false };
-
-    expect(getAutoReplyLabel({}, 'active', { config: offConfig, settings: SETTINGS })).toBe('Выключен на сервере');
-    expect(getAutoReplyLabel({}, 'active', { config: CONFIG, settings: offSettings })).toBe('Выключен');
-    expect(getAutoReplyLabel({}, 'active', { settings: SETTINGS })).toBe('Настройки ещё не получены с сервера');
-    expect(getAutoReplyLabel({}, 'active', { config: CONFIG })).toBe('Настройки ещё не получены с сервера');
-  });
-
-  test('Repeats what the server said the last time it gave nothing', () => {
-    expect(getAutoReplyLabel({ lastEmptyReason: 'schedule' })).toBe('Вне расписания');
-    expect(getAutoReplyLabel({ lastEmptyReason: 'server_disabled' })).toBe('Выключен на сервере');
-    expect(getAutoReplyLabel({ lastEmptyReason: 'disabled' })).toBe('Выключен');
-    expect(getAutoReplyLabel({ lastEmptyReason: 'none' })).toBe('Работает');
-    expect(getAutoReplyLabel({ lastEmptyReason: 'not_found' })).toBe('Работает');
-  });
-
-  test('Names the end of a pause', () => {
-    expect(getAutoReplyLabel({ lastEmptyReason: 'paused', pausedUntil: PAUSED_UNTIL, queueLength: 1 }))
-      .toBe('Пауза до 21:30 27.11 после ограничения Telegram, в очереди: 1');
-  });
-
-  test('Tells where the service is when it is not at work in this tab', () => {
-    expect(getAutoReplyLabel({ queueLength: 2 }, 'offline')).toBe('Включён, ждёт связи с Telegram, в очереди: 2');
-    expect(getAutoReplyLabel({}, 'starting')).toBe('Включён, служба подключается');
-    expect(getAutoReplyLabel({}, 'otherTab')).toBe('Включён, отвечает вкладка, в которой работает служба');
   });
 });
 
@@ -334,10 +275,6 @@ describe('Bar over the page', () => {
     [0, 5, 'За последний час отвечено на 0 запросов, с начала дня — на 5 запросов'],
   ])('Counts %d answers of the hour and %d of the day', (lastHour, today, expected) => {
     expect(getStatsLabel({ sent_last_hour: lastHour, sent_today: today })).toBe(expected);
-  });
-
-  test('Counts the answers in a few words where the line does not fit', () => {
-    expect(getStatsShortLabel({ sent_last_hour: 32, sent_today: 174 })).toBe('За час: 32 · за день: 174');
   });
 
   test.each([

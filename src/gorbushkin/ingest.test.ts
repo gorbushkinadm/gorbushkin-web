@@ -149,7 +149,6 @@ describe('Approved chats', () => {
 
   test.each([
     ['the server does not allow it', () => mocks.getServerConfig.mockReturnValue({ ingest: { allowed: false } })],
-    ['the seller has not turned it on', () => mocks.getServerSettings.mockReturnValue({ ingest_enabled: false })],
     ['the server has not answered yet', () => mocks.getServerConfig.mockReturnValue(undefined)],
     ['the account is not bound', () => mocks.getJwt.mockReturnValue(undefined)],
   ])('Stays off while %s', async (_, arrange) => {
@@ -162,6 +161,15 @@ describe('Approved chats', () => {
     expect(getIngestState().isEnabled).toBe(false);
     expect(mocks.fetchApprovedIngestChats).not.toHaveBeenCalled();
     expect(mocks.sendIngestMessages).not.toHaveBeenCalled();
+  });
+
+  test('Needs no switch of the seller: the server alone says who forwards', async () => {
+    mocks.getServerSettings.mockReturnValue({ ingest_enabled: false });
+
+    const { getIngestState } = await start();
+
+    expect(getIngestState().isEnabled).toBe(true);
+    expect(mocks.fetchApprovedIngestChats).toHaveBeenCalledTimes(1);
   });
 
   test('Asks again some time after the chat list has changed, and every ten minutes', async () => {
