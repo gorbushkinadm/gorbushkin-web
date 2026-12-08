@@ -4,6 +4,7 @@ import type { ApiMessage } from '../api/types';
 import type { ActionReturnType } from '../global/types';
 
 import { initActivityTracking } from './activity';
+import { startAutoBinding, stopAutoBinding } from './autoBinding';
 import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
@@ -61,8 +62,10 @@ function handleServiceChange() {
     startAutoReply();
     startIngest();
     startFolder();
+    startAutoBinding();
     void exchangeDevAuthToken();
   } else {
+    stopAutoBinding();
     stopFolder();
     stopIngest();
     stopAutoReply();

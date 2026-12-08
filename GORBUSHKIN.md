@@ -25,7 +25,7 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
 
 - A dot and a line: "Автоматические ответы работают" with a green dot that pulses, or what holds the
   answers back: the seller's own pause, the hours, a limit of Telegram, a lost connection, an account that
-  is not bound to the bot (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
+  is not bound to the bot, or one the client is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
   empty, and the bar stays on the screen all day.
 - A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after the same consent as
@@ -59,7 +59,9 @@ are two ways to get one:
 - By the launch data of a Mini App of the bot. The client asks Telegram for the address the app would open
   at (`fetchGbBotAppLaunchUrl`), opens nothing, takes the string Telegram signed for this account out of the
   address (`launchData.ts`) and hands it to the backend. Nothing appears in the chat with the bot, so the
-  window does this by itself as soon as it opens for an account that is not bound. It needs the app to exist
+  client does this by itself for an account that is not bound: once when the service starts for it, which
+  is right after the login (`autoBinding.ts`), and once more whenever the window opens. Binding turns
+  nothing on: the answers stay off until the seller turns them on, after a consent. It needs the app to exist
   and the build to name it (`VITE_GB_BOT_APP`). Telegram gives the launch data of an app only when asked
   about the bot that has it: the first bot, or a bot of its own the build names (`VITE_GB_BOT_APP_BOT`),
   which the client looks up by its username and never writes to.

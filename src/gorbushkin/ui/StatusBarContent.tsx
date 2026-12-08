@@ -5,7 +5,9 @@ import type { GbClientSettings } from '../types';
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
 import buildClassName from '../../util/buildClassName';
 import { getServerTime } from '../../util/serverTime';
+import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
 import { addAutoReplyListener, getAutoReplyState } from '../autoReply';
+import { CAN_BIND_SILENTLY } from '../binding';
 import {
   addOnlineListener, addServiceListener, getIsOnline, getIsServiceActive,
 } from '../lifecycle';
@@ -49,6 +51,22 @@ function getNow() {
 
 const SITE_LABEL = GB_SITE_URL ? getSiteLabel(GB_SITE_URL) : '';
 
+// The end of the client's own attempt to bind the account and the token it gave reach the bar in one
+// reading. Read apart, they would show an account that is not bound for a moment in between.
+function addBindingListener(listener: NoneToVoidFunction) {
+  const removeServerStateListener = addServerStateListener(listener);
+  const removeAutoBindingListener = addAutoBindingListener(listener);
+
+  return () => {
+    removeServerStateListener();
+    removeAutoBindingListener();
+  };
+}
+
+function getBindingSnapshot() {
+  return { ...getServerSnapshot(), isAutoBindingAhead: getIsAutoBindingAhead() };
+}
+
 // What the bar shows. Mounted while the bar is on the page, so nothing is asked or listened to without it.
 const StatusBarContent = () => {
   const currentUserId = useSelector(selectCurrentUserId);
@@ -56,9 +74,9 @@ const StatusBarContent = () => {
 
   const [isServiceActive] = useModuleValue(addServiceListener, getIsServiceActive);
   const [isOnline] = useModuleValue(addOnlineListener, getIsOnline);
-  const [{ config, settings, isBound }, refreshServerSnapshot] = useModuleValue(
-    addServerStateListener, getServerSnapshot,
-  );
+  const [{
+    config, settings, isBound, isAutoBindingAhead,
+  }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
   const [{ pausedUntil }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
   const [stats] = useModuleValue(addAutoReplyStatsListener, getAutoReplyStats);
   const [now, setNow] = useState(getNow);
@@ -93,12 +111,16 @@ const StatusBarContent = () => {
     error, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
   } = useAutoReplySwitch(settings, handleSave);
 
+  const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
   const { tone, text, action } = getStatusBarStatus({
     isConfigured: IS_GB_CONFIGURED,
     isBound,
+    // The service binds the account as soon as it starts, so a tab that is starting it has the attempt
+    // ahead as well
+    isBindingAhead: isAutoBindingAhead || (CAN_BIND_SILENTLY && serviceStatus === 'starting'),
     config,
     settings,
-    serviceStatus: getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab }),
+    serviceStatus,
     pausedUntil,
     isScheduleOpen: settings ? getIsScheduleOpen(settings.schedule, settings.timezone, now) : true,
   });

@@ -60,6 +60,8 @@ type Scene = {
   settings?: GbClientSettings;
   config?: GbClientConfig;
   isBound?: boolean;
+  isAutoBindingAhead?: boolean;
+  canBindSilently?: boolean;
   isServiceActive?: boolean;
   stats?: GbAutoreplyStats;
   siteUrl?: string;
@@ -79,6 +81,7 @@ async function render(scene: Scene = {}) {
   };
   const {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
+    isAutoBindingAhead = false, canBindSilently = false,
     siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON,
   } = scene;
   // "No numbers" is a scene of its own
@@ -89,6 +92,11 @@ async function render(scene: Scene = {}) {
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
 
   vi.doMock('../config', () => ({ GB_SITE_URL: siteUrl, IS_GB_CONFIGURED: true }));
+  vi.doMock('../autoBinding', () => ({
+    addAutoBindingListener: () => () => {},
+    getIsAutoBindingAhead: () => isAutoBindingAhead,
+  }));
+  vi.doMock('../binding', () => ({ CAN_BIND_SILENTLY: canBindSilently }));
   vi.doMock('../autoReply', () => ({
     addAutoReplyListener: () => () => {},
     getAutoReplyState: () => ({ isEnabled: true, queueLength: 0 }),
@@ -320,6 +328,24 @@ describe('Bar over the page', () => {
     getButton(unbound.container, 'Подключить')!.click();
     await vi.waitFor(() => expect(unbound.container.querySelector('.settings-window')).not.toBeNull());
     expect(mocks.saveClientSettings).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['is binding the account by itself', { isAutoBindingAhead: true }],
+    ['is starting the service that binds the account', { canBindSilently: true, isServiceActive: false }],
+  ])('Asks to wait, and offers no button, while the client %s', async (_, scene) => {
+    const { container } = await render({ isBound: false, ...scene });
+
+    expect(container.textContent).toContain('Бот подключается');
+    expect(container.textContent).not.toContain('Бот не подключён');
+    expect(getButton(container, 'Подключить')).toBeUndefined();
+  });
+
+  test('Offers the button at once in a build that cannot bind the account by itself', async () => {
+    const { container } = await render({ isBound: false, isServiceActive: false });
+
+    expect(container.textContent).toContain('Бот не подключён');
+    expect(getButton(container, 'Подключить')).toBeDefined();
   });
 
   test('Counts the hours of the answers by itself', async () => {

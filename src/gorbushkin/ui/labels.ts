@@ -159,10 +159,12 @@ export function getAutoReplyStatusLabel({
 // by the client here: the bar stays on the screen all day, and the last answer of the server may be
 // hours old.
 export function getStatusBarStatus({
-  isConfigured, isBound, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone,
+  isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone,
 }: {
   isConfigured: boolean;
   isBound: boolean;
+  // The client is about to bind the account by itself, or is at it
+  isBindingAhead?: boolean;
   config?: GbClientConfig;
   settings?: GbClientSettings;
   serviceStatus: ServiceStatus;
@@ -171,7 +173,12 @@ export function getStatusBarStatus({
   timeZone?: string;
 }): StatusBarStatus {
   if (!isConfigured) return { tone: 'problem', text: 'Автоматические ответы не настроены' };
-  if (!isBound) return { tone: 'problem', text: 'Бот не подключён', action: 'connect' };
+  if (!isBound) {
+    // While the client binds the account by itself there is nothing for the seller to press
+    return isBindingAhead
+      ? { tone: 'waiting', text: 'Бот подключается' }
+      : { tone: 'problem', text: 'Бот не подключён', action: 'connect' };
+  }
   if (!config || !settings) return { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
   if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
   if (!settings.autoreply_enabled) {

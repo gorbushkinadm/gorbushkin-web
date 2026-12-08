@@ -317,6 +317,11 @@ describe('Bar over the page', () => {
       'Настройки ещё не получены с сервера', undefined],
     ['is not bound to the bot', { isBound: false, config: undefined, settings: undefined }, 'problem',
       'Бот не подключён', 'connect'],
+    ['waits for the client to bind the account by itself',
+      { isBound: false, isBindingAhead: true, config: undefined, settings: undefined }, 'waiting',
+      'Бот подключается', undefined],
+    ['works, whatever is thought of binding an account that is bound', { isBindingAhead: true }, 'working',
+      'Автоматические ответы работают', 'pause'],
     ['is built without a server', { isConfigured: false, isBound: false }, 'problem',
       'Автоматические ответы не настроены', undefined],
   ])('Says that the auto-reply %s', (_, change, tone, text, action) => {
