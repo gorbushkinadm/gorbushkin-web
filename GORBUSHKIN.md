@@ -67,9 +67,12 @@ are two ways to get one:
   token.
 
 The folder of the answers is a chat folder of Telegram named "🤖Re" (`FOLDER_TITLE`), with the icon of
-the check mark emoji (`FOLDER_EMOTICON` in `folder.ts`): a speech bubble in the web apps, a speech bubble
-with a dot in Telegram Desktop, and nothing on a phone, which shows the names alone. Telegram has a
-short list of such icons, and a bubble with a check mark is not among them. The client makes it when the
+the check mark emoji (`FOLDER_EMOTICON` in `folder.ts`). Telegram keeps an emoji for the icon, and every
+app draws it its own way, out of a short list it has pictures for: this one is a speech bubble with a check
+mark in Telegram for macOS (`menu_folder_read` in its source of 2022), a speech bubble with a dot in
+Telegram Desktop, a plain speech bubble in the web apps, and nothing where an app shows the names alone.
+The icon is given once, to a new folder: the seller may pick another one in any app, and the module leaves
+it as it is. The client makes it when the
 seller agrees: in the consent to the auto-reply, where the box is checked from the start, or by the switch
 of the window. It goes right after "all chats", with the bot pinned, and every dialog the auto-reply answers
 in is added to it. The folder is Telegram's own, so every app of the seller shows it. Telegram saves a folder

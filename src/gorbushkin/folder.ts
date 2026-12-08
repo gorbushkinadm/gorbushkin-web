@@ -40,8 +40,10 @@ const FLUSH_DELAY_MS = 20000;
 const RECHECK_DELAY_MS = 30000;
 const TOO_MANY_FOLDERS_ERROR = 'DIALOG_FILTERS_TOO_MUCH';
 // The icon of the folder. Telegram keeps an emoji for it, and an app that shows icons of folders draws
-// the emoji its own way, out of a short list it has pictures for: this one is a speech bubble in the
-// web apps and a speech bubble with a dot in Telegram Desktop. No app has a bubble with a check mark.
+// the emoji its own way, out of a short list it has pictures for: this one is a speech bubble with a
+// check mark in Telegram for macOS, a speech bubble with a dot in Telegram Desktop and a plain speech
+// bubble in the web apps. It is given once, to a new folder: the seller may pick another icon in any app,
+// since the folder is known by its id and a change of its chats saves the rest of it as Telegram has it.
 const FOLDER_EMOTICON = '✅';
 
 export type FolderStatus =
