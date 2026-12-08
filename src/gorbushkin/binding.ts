@@ -5,7 +5,9 @@ import {
   type ApiChat, type ApiMessage, type ApiUser, MAIN_THREAD_ID,
 } from '../api/types';
 
-import { GB_BOT_APP, GB_BOT_USERNAMES, IS_GB_CONFIGURED } from './config';
+import {
+  GB_BOT_APP, GB_BOT_APP_BOT, GB_BOT_USERNAMES, IS_GB_CONFIGURED,
+} from './config';
 import { fetchChatByUsername } from '../global/actions/api/chats';
 import { selectBot } from '../global/selectors';
 import { callApi } from '../api/gramjs';
@@ -24,6 +26,7 @@ const LOGIN_COMMAND = '/login';
 const REPLY_TIMEOUT_MS = 15000;
 const HISTORY_FALLBACK_LIMIT = 5;
 const STATUS_NOT_FOUND = 404;
+const APP_BOT_NOT_FOUND = 'the bot of the Mini App is not found';
 
 // Whether this build can sign in without a message to the bot at all
 export const CAN_BIND_SILENTLY = Boolean(GB_BOT_APP);
@@ -129,7 +132,7 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
   if (!currentUserId || !chat || !bot) return { isBound: false, error: 'botNotFound' };
 
   if (GB_BOT_APP) {
-    const result = await requestJwtByLaunchData(bot, currentUserId);
+    const result = await requestJwtByLaunchData(await findAppBot(bot), currentUserId);
     if (result.isBound || !canSendLogin) return result;
 
     // The app may be missing at the bot, or the server may not take launch data yet: `/login` works without both
@@ -160,9 +163,27 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
   }
 }
 
+// The Mini App may belong to a bot of its own, one the seller has no chat with. Telegram gives the launch
+// data of an app only when asked about the bot that has it, so that bot is looked up by its username.
+// Nothing is written to it, and `/login` goes to the first bot as before.
+async function findAppBot(firstBot: ApiUser) {
+  if (!GB_BOT_APP_BOT || GB_BOT_APP_BOT === GB_BOT_USERNAMES[0]) return firstBot;
+
+  try {
+    const chat = await fetchChatByUsername(getGlobal(), GB_BOT_APP_BOT);
+
+    return chat && selectBot(getGlobal(), chat.id);
+  } catch {
+    return undefined;
+  }
+}
+
 // Telegram signs the launch data of the bot's Mini App for the account that asks. No page is opened and no
 // message is written: the signed string alone tells the server whose account this is.
-async function requestJwtByLaunchData(bot: ApiUser, userId: string): Promise<BindingResult> {
+async function requestJwtByLaunchData(bot: ApiUser | undefined, userId: string): Promise<BindingResult> {
+  // The username of the build settings leads to no bot
+  if (!bot) return { isBound: false, error: 'noLaunchData', detail: APP_BOT_NOT_FOUND };
+
   let url: string | undefined;
   try {
     url = await callApi('fetchGbBotAppLaunchUrl', { bot, appName: GB_BOT_APP });

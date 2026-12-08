@@ -60,7 +60,9 @@ are two ways to get one:
   at (`fetchGbBotAppLaunchUrl`), opens nothing, takes the string Telegram signed for this account out of the
   address (`launchData.ts`) and hands it to the backend. Nothing appears in the chat with the bot, so the
   window does this by itself as soon as it opens for an account that is not bound. It needs the app to exist
-  and the build to name it (`VITE_GB_BOT_APP`).
+  and the build to name it (`VITE_GB_BOT_APP`). Telegram gives the launch data of an app only when asked
+  about the bot that has it: the first bot, or a bot of its own the build names (`VITE_GB_BOT_APP_BOT`),
+  which the client looks up by its username and never writes to.
 - By `/login`: the client writes the command to the bot from the seller's account and uses the link from
   the reply. Only on the seller's click, or when a token the backend used to take is refused. It is what a
   build without the app does, and what the button of the window falls back to when the launch data gave no
@@ -180,7 +182,8 @@ npm i
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
 | `VITE_GB_SITE_URL` | Address of the main site, where the link of the bar and of the login screens leads; without it there is no such link |
-| `VITE_GB_BOT_APP` | Short name of a Mini App of the first bot; with it the account is bound without a message to the bot |
+| `VITE_GB_BOT_APP` | Short name of a Mini App; with it the account is bound without a message to the bot |
+| `VITE_GB_BOT_APP_BOT` | Username of the bot the Mini App is made at; the first bot when unset |
 
 A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
 binds the account with it. Production builds do not contain this code.
@@ -211,7 +214,8 @@ The `.env` of the build:
 | `VITE_GB_API_URL` | The origin under which `notification_api` answers, the same one the site of the bot uses |
 | `VITE_GB_BOT_USERNAMES` | The bot that sends the notifications and answers `/login` |
 | `VITE_GB_SITE_URL` | The address of the main site, for example `https://gorbushkinbot.ru` |
-| `VITE_GB_BOT_APP` | The short name given to the bot's Mini App in BotFather (`/newapp`, with the main site as its address). The backend must hold the token of the same bot, see "Rollout" in `docs/client-api.md` of the bot repository. Empty: the account is bound by `/login` |
+| `VITE_GB_BOT_APP` | The short name given to the Mini App in BotFather (`/newapp`, with the main site as its address). The backend must hold the token of the bot the app is made at, see "Rollout" in `docs/client-api.md` of the bot repository. Empty: the account is bound by `/login` |
+| `VITE_GB_BOT_APP_BOT` | The username of the bot the Mini App is made at, when it is not the bot of `VITE_GB_BOT_USERNAMES`. With a wrong bot here Telegram says the bot has no such app, and the account is bound by `/login` only |
 
 The `NODE_ENV=development` line of `.env.example` must not be there: with it Vite makes a development build.
 The values are built into the files, so changing one means building again.

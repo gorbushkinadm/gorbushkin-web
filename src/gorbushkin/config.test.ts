@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseBotAppName, parseBotUsernames, parseSiteUrl } from './config';
+import {
+  parseBotAppName, parseBotUsername, parseBotUsernames, parseSiteUrl,
+} from './config';
 
 describe('Mini App setting', () => {
   test.each([
@@ -15,6 +17,22 @@ describe('Mini App setting', () => {
     undefined, '', '  ', 'ab', 'a'.repeat(31), 'my app', 'app-name', 'https://t.me/bot/app', 'приложение',
   ])('Takes %j for no app', (value) => {
     expect(parseBotAppName(value)).toBe('');
+  });
+});
+
+describe('Bot of the Mini App setting', () => {
+  test.each([
+    ['gorbushkin_connect_bot', 'gorbushkin_connect_bot'],
+    [' @Gorbushkin_Connect_Bot ', 'gorbushkin_connect_bot'],
+  ])('Takes the username %j', (value, expected) => {
+    expect(parseBotUsername(value)).toBe(expected);
+  });
+
+  // What cannot be a username names no bot, and the app is taken for the first bot's
+  test.each([
+    undefined, '', '  ', 'bot', 'a'.repeat(33), 'my bot', 'https://t.me/some_bot', 'some_bot/connect', 'бот_бот',
+  ])('Takes %j for no bot', (value) => {
+    expect(parseBotUsername(value)).toBe('');
   });
 });
 

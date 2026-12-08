@@ -6,6 +6,15 @@ const USER_ID = '1000';
 const APP_NAME = 'connect';
 const BOT = { id: '555', accessHash: '77', type: 'userTypeBot' };
 const BOT_CHAT = { id: '555', type: 'chatTypePrivate', title: 'Gorbushkin' };
+const BOT_USERNAME = 'gorbushkinbot';
+// A bot the Mini App is made at, when it is not the bot of the notifications
+const APP_BOT = { id: '777', accessHash: '88', type: 'userTypeBot' };
+const APP_BOT_CHAT = { id: '777', type: 'chatTypePrivate', title: 'Gorbushkin Connect' };
+const APP_BOT_USERNAME = 'gorbushkin_connect_bot';
+const CHATS_BY_USERNAME: Record<string, typeof BOT_CHAT> = {
+  [BOT_USERNAME]: BOT_CHAT,
+  [APP_BOT_USERNAME]: APP_BOT_CHAT,
+};
 const LAUNCH_DATA = 'user=%7B%22id%22%3A1000%7D&auth_date=1796630400&hash=6f2a';
 const LAUNCH_URL = `https://gorbushkinbot.ru/#tgWebAppData=${encodeURIComponent(LAUNCH_DATA)}&tgWebAppVersion=9.1`;
 
@@ -23,6 +32,7 @@ const mocks = {
   callApi: vi.fn(),
   exchangeAuthToken: vi.fn(),
   exchangeLaunchData: vi.fn(),
+  fetchChatByUsername: vi.fn(),
   refreshServerState: vi.fn(),
   sendText: vi.fn(),
   setJwt: vi.fn(),
@@ -30,12 +40,12 @@ const mocks = {
 let isServiceActive = true;
 
 // The name of the app is read from the build settings when the module loads, so every case loads it anew
-async function load(appName: string) {
+async function load(appName: string, appBotUsername = '') {
   vi.resetModules();
   vi.doMock('../global', () => ({ getGlobal: () => ({ currentUserId: USER_ID }) }));
-  vi.doMock('../global/actions/api/chats', () => ({ fetchChatByUsername: () => Promise.resolve(BOT_CHAT) }));
+  vi.doMock('../global/actions/api/chats', () => ({ fetchChatByUsername: mocks.fetchChatByUsername }));
   vi.doMock('../global/selectors', () => ({
-    selectBot: (_: unknown, userId: string) => (userId === BOT.id ? BOT : undefined),
+    selectBot: (_: unknown, userId: string) => [BOT, APP_BOT].find(({ id }) => id === userId),
   }));
   vi.doMock('../api/gramjs', () => ({ callApi: mocks.callApi }));
   vi.doMock('../api/types', () => ({ MAIN_THREAD_ID: -1 }));
@@ -47,7 +57,8 @@ async function load(appName: string) {
   }));
   vi.doMock('./config', () => ({
     GB_BOT_APP: appName,
-    GB_BOT_USERNAMES: ['gorbushkinbot'],
+    GB_BOT_APP_BOT: appBotUsername,
+    GB_BOT_USERNAMES: [BOT_USERNAME],
     IS_GB_CONFIGURED: true,
   }));
   vi.doMock('./journal', () => ({ addJournalEntry: mocks.addJournalEntry }));
@@ -68,6 +79,9 @@ beforeEach(() => {
   isServiceActive = true;
   Object.values(mocks).forEach((mock) => mock.mockReset());
   mocks.callApi.mockResolvedValue(LAUNCH_URL);
+  mocks.fetchChatByUsername.mockImplementation((...args: unknown[]) => (
+    Promise.resolve(CHATS_BY_USERNAME[args[1] as string])
+  ));
   mocks.exchangeLaunchData.mockResolvedValue({ token: 'jwt', telegram_user_id: Number(USER_ID) });
   // The bot never answers here: whether `/login` was written is what the cases look at
   mocks.sendText.mockResolvedValue({ status: 'failed', error: 'PEER_FLOOD' });
@@ -99,6 +113,54 @@ describe('Binding by the launch data of the Mini App', () => {
 
     expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'accountMismatch' });
     expect(mocks.setJwt).not.toHaveBeenCalled();
+  });
+});
+
+describe('A Mini App of a bot of its own', () => {
+  test.each([true, false])('Asks Telegram about the app of that bot (may send /login: %j)', async (canSendLogin) => {
+    const { bindToBot } = await load(APP_NAME, APP_BOT_USERNAME);
+
+    expect(await bindToBot({ canSendLogin })).toEqual({ isBound: true });
+
+    expect(getLaunchCalls()).toEqual([['fetchGbBotAppLaunchUrl', { bot: APP_BOT, appName: APP_NAME }]]);
+    expect(mocks.exchangeLaunchData).toHaveBeenCalledWith(LAUNCH_DATA);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('Looks no other bot up when the build names the first bot', async () => {
+    const { bindToBot } = await load(APP_NAME, BOT_USERNAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: true });
+
+    expect(getLaunchCalls()).toEqual([['fetchGbBotAppLaunchUrl', { bot: BOT, appName: APP_NAME }]]);
+    expect(mocks.fetchChatByUsername).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['leads to nobody', () => Promise.resolve(undefined)],
+    ['leads to a person', () => Promise.resolve({ id: '900', type: 'chatTypePrivate', title: 'Somebody' })],
+    ['cannot be looked up', () => Promise.reject(new Error('FLOOD_WAIT_30'))],
+  ])('Asks Telegram about no app when the username %s', async (_, lookUp) => {
+    mocks.fetchChatByUsername.mockImplementation((...args: unknown[]) => (
+      args[1] === APP_BOT_USERNAME ? lookUp() : Promise.resolve(BOT_CHAT)
+    ));
+    const { bindToBot } = await load(APP_NAME, APP_BOT_USERNAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({
+      isBound: false, error: 'noLaunchData', detail: 'the bot of the Mini App is not found',
+    });
+    expect(getLaunchCalls()).toEqual([]);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('Writes /login to the first bot when the launch data gave no token', async () => {
+    mocks.callApi.mockRejectedValue({ message: 'BOT_APP_INVALID' });
+    const { bindToBot } = await load(APP_NAME, APP_BOT_USERNAME);
+
+    await bindToBot();
+
+    expect(getLaunchCalls()).toEqual([['fetchGbBotAppLaunchUrl', { bot: APP_BOT, appName: APP_NAME }]]);
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
   });
 });
 
