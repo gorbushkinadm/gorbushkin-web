@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   chatHashes: {},
   fetchFolder: vi.fn(),
   global: { currentUserId: '1000', chatFolders: { byId: {} } },
+  // The time the list of chats orders a chat by
+  listDates: {},
   limits: {},
   noteFolderEdited: vi.fn(),
   openLimitReachedModal: vi.fn(),
@@ -67,6 +69,7 @@ vi.mock('../global/selectors', () => ({
     id in mocks.userHashes ? { id, accessHash: mocks.userHashes[id] } : undefined
   ),
 }));
+vi.mock('./chatDate', () => ({ selectChatListDate: (_: unknown, id: string) => mocks.listDates[id] ?? 0 }));
 vi.mock('../global/selectors/limits', () => ({
   selectCurrentLimit: (_: unknown, limit: string) => mocks.limits[limit],
 }));
@@ -243,6 +246,7 @@ beforeEach(() => {
   mocks.limits = { dialogFiltersChats: 100 };
   mocks.chatHashes = {};
   mocks.userHashes = {};
+  mocks.listDates = {};
   mocks.view = { extraChatIds: [] };
 
   mocks.fetchFolder.mockImplementation(() => Promise.resolve(readServer()));
@@ -475,6 +479,21 @@ describe('Chat put into a full folder', () => {
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '703', '704']);
     expect(mocks.openLimitReachedModal).not.toHaveBeenCalled();
     expect(mocks.showNotification).not.toHaveBeenCalled();
+  });
+
+  test('Leaves a chat somebody has written in since, and takes the place of the next oldest one', async () => {
+    haveFolder(['701', '702', '703']);
+    remember(701);
+    remember(702);
+    remember(703);
+    // The buyer has answered: later than anything the server knows of the three
+    mocks.listDates['701'] = 1000;
+    know('704');
+
+    await putIn('704');
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '703', '704']);
+    expect(mocks.view).toEqual({ folderId: FOLDER_ID, extraChatIds: ['702'] });
   });
 
   test('Takes the place of a chat the seller put there themselves when that one is the oldest', async () => {

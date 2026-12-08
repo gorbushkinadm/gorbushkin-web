@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { buildFolderView, type FolderPlanInput, planFolderChange } from './folderPlan';
+import {
+  buildFolderView, type FolderPlanInput, orderChatsByListDate, planFolderChange,
+} from './folderPlan';
 
 const BOT = 'bot';
 
@@ -154,6 +156,37 @@ describe('Folder over the limit', () => {
     })).toEqual({
       addIds: [], evictIds: [], presentIds: [], overflowIds: ['e'],
     });
+  });
+});
+
+describe('Chats in the order they make way', () => {
+  const CHATS = [
+    { chat_id: 1, added_at: 100, in_telegram: true },
+    { chat_id: 2, added_at: 200, in_telegram: true },
+    { chat_id: -3, added_at: 300, in_telegram: false },
+  ];
+
+  test('Stand in the order of the server while the app has not loaded them', () => {
+    expect(orderChatsByListDate(CHATS, () => 0)).toEqual(['1', '2', '-3']);
+  });
+
+  test('A chat the list has moved up since the server heard of it is as new as the list takes it', () => {
+    expect(orderChatsByListDate(CHATS, (id) => (id === '1' ? 250 : 0))).toEqual(['2', '1', '-3']);
+    expect(orderChatsByListDate(CHATS, (id) => (id === '1' ? 999 : 0))).toEqual(['2', '-3', '1']);
+  });
+
+  test('A chat put into the folder later than anything was written there is as new as that', () => {
+    expect(orderChatsByListDate(CHATS, (id) => (id === '-3' ? 50 : 10))).toEqual(['1', '2', '-3']);
+  });
+
+  test('Chats of one second stay in the order of the server', () => {
+    const chats = [
+      { chat_id: 5, added_at: 100, in_telegram: true },
+      { chat_id: 4, added_at: 100, in_telegram: true },
+    ];
+
+    expect(orderChatsByListDate(chats, () => 0)).toEqual(['5', '4']);
+    expect(orderChatsByListDate(chats, () => 100)).toEqual(['5', '4']);
   });
 });
 

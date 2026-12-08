@@ -9,9 +9,10 @@ import { isChannelId, isUserId } from '../util/entities/ids';
 import { callApi } from '../api/gramjs';
 import { FOLDER_EDIT_FAILED, FOLDER_LAST_CHAT } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
+import { selectChatListDate } from './chatDate';
 import { getErrorText } from './errors';
 import { noteFolderEdited } from './folder';
-import { buildFolderView, planFolderChange } from './folderPlan';
+import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
 import { getGbFolderId, getIsGbFolderExtraChat, setGbFolderView } from './folderView';
 import { logGb } from './log';
 
@@ -122,14 +123,15 @@ async function takeIn(folderId: number, chatId: string, shouldPin: boolean, tabI
     const limit = selectCurrentLimit(global, 'dialogFiltersChats');
 
     if (new Set([...pinnedIds, ...includedIds]).size >= limit) {
-      // In which order the chats got into the folder only the server knows
+      // When the chats got into the folder and were answered in only the server knows
       const kept = await fetchFolder();
+      const currentGlobal = getGlobal();
       const plan = planFolderChange({
         pinnedIds,
         includedIds,
         // The seller is asking for this very chat, whatever the folder excluded before
         excludedIds: [],
-        keptIds: kept.chats.map((chat) => String(chat.chat_id)),
+        keptIds: orderChatsByListDate(kept.chats, (id) => selectChatListDate(currentGlobal, id)),
         newIds: [chatId],
         limit,
       });

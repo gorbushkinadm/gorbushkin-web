@@ -11,8 +11,9 @@ import { callApi } from '../api/gramjs';
 import { FOLDER_TITLE } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
 import { selectIsGbBot } from './bots';
+import { selectChatListDate } from './chatDate';
 import { getErrorText } from './errors';
-import { buildFolderView, planFolderChange } from './folderPlan';
+import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
 import { setGbFolderView } from './folderView';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
@@ -25,9 +26,10 @@ import { addFolderViewRemoteListener, getJwt } from './storage';
 // it switched on. The folder is Telegram's own, so every app of the seller shows it.
 //
 // Telegram limits how many chats a folder names. When the folder is full, its oldest chat that is not
-// pinned makes way for a new one, whether the client put it there or the seller did. The server of the
-// module remembers every chat of the folder, the ones moved out included, and this client shows the
-// folder with all of them (`folderView.ts`).
+// pinned makes way for a new one, whether the client put it there or the seller did. The oldest chat is
+// the one that has had no new message for the longest time, the one the list of chats shows the lowest.
+// The server of the module remembers every chat of the folder, the ones moved out included, and this
+// client shows the folder with all of them (`folderView.ts`).
 
 // The dialogs answered in within this time get into the folder of Telegram by one request
 const FLUSH_DELAY_MS = 20000;
@@ -320,7 +322,7 @@ async function sync(currentRunId: number) {
 
   const global = getGlobal();
   const newIds = Array.from(pendingIds);
-  const keptIds = kept.chats.map((chat) => String(chat.chat_id));
+  const keptIds = orderChatsByListDate(kept.chats, (id) => selectChatListDate(global, id));
   const plan = planFolderChange({
     pinnedIds,
     includedIds,

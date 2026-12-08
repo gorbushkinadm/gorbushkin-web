@@ -1,19 +1,21 @@
 import type { GbFolderView } from './storage';
-import type { GbFolder } from './types';
+import type { GbFolder, GbFolderChat } from './types';
 
 // What to change in the folder of Telegram so that the chats just put into it get there.
 // Telegram limits how many chats a folder names. When there is no room, the oldest chats of the folder make
-// way, whoever put them there: the client that answered in them or the seller. A pinned chat is never
-// taken out: pinning is how the seller keeps a chat in the folder.
+// way, whoever put them there: the client that answered in them or the seller. The oldest chat is the one
+// that has had no new message for the longest time (`orderChatsByListDate`). A pinned chat is never taken
+// out: pinning is how the seller keeps a chat in the folder.
 
 export type FolderPlanInput = {
   // What the folder of Telegram names now
   pinnedIds: string[];
   includedIds: string[];
   excludedIds: string[];
-  // The chats the server keeps for the folder, the oldest first: the dialogs the client has answered in
-  // and the chats the seller has put in. A chat of the folder that the server does not keep got there a
-  // moment ago, in another app of the seller, and is newer than all of these.
+  // The chats the server keeps for the folder, the dialogs the client has answered in and the chats the
+  // seller has put in, the one to make way first (`orderChatsByListDate`). A chat of
+  // the folder that the server does not keep got there a moment ago, in another app of the seller, and is
+  // newer than all of these.
   keptIds: string[];
   // The chats to add, in the order they were answered in
   newIds: string[];
@@ -82,6 +84,23 @@ export function planFolderChange({
   return {
     addIds, evictIds, presentIds, overflowIds: [...refusedIds, ...overflowIds],
   };
+}
+
+// The chats the server keeps for the folder, the one to make way first.
+// A chat is as new as the list of chats takes it (`selectChatListDate`): what moves a chat up the list
+// keeps it in the folder, and nothing else does. The server adds what the list does not show: when the
+// seller put the chat into the folder, so that a chat just put in is not the first to leave, and when
+// the client answered there, for a chat the app has not loaded.
+export function orderChatsByListDate(chats: GbFolderChat[], getListDate: (chatId: string) => number) {
+  return chats
+    .map((chat) => {
+      const id = String(chat.chat_id);
+
+      return { id, date: Math.max(chat.added_at, getListDate(id)) };
+    })
+    // The sort keeps the chats of one second in the order of the server
+    .sort((a, b) => a.date - b.date)
+    .map(({ id }) => id);
 }
 
 // The folder as a tab shows it, by what the server keeps: the dialogs the folder of Telegram does not name

@@ -80,6 +80,15 @@ shapes the rest:
 - When the folder is full, its oldest chat that is not pinned makes way for a new one (`folderPlan.ts`),
   whether the client put it there or the seller did. A pinned chat is never taken out: pinning is how the
   seller keeps a chat in the folder. A folder that is all pinned is left as it is.
+- The oldest chat is the one that has had no new message for the longest time. A chat is as new as the
+  list of chats takes it (`selectChatListDate` in `chatDate.ts`, the count `buildChatSummary` of
+  `util/folderManager.ts` makes): by its last message, whoever wrote it, the note that a message was
+  pinned included; by a draft of the seller; by the day a group was joined. What moves no chat up the
+  list keeps none in the folder: an edit, a reaction, a message unpinned or read. The backend adds what
+  the list does not show (`orderChatsByListDate`): when the seller put the chat into the folder, so that
+  a chat just put in is not the first to leave, and when the client answered there, for a chat the app
+  has not loaded. A new message makes a chat newer and nothing else: a chat that was moved out before
+  does not come back by it.
 - The backend remembers every chat of the folder in the order they got there: the dialogs answered in,
   the ones moved out or never taken in included, and the chats the seller has put in, groups and channels
   too. A chat the seller put in in another app is reported at the next look of the service and is the

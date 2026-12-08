@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   getJwt: vi.fn(),
   getServerSettings: vi.fn(),
   global: { currentUserId: '1000', chatFolders: { byId: {} } },
+  // The time the list of chats orders a chat by
+  listDates: {},
   limits: {},
   onlineListeners: [] as (() => void)[],
   refreshServerState: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('../global/selectors', () => ({
   selectBot: (_: unknown, id: string) => (id === mocks.BOT.id ? mocks.BOT : undefined),
   selectUser: (_: unknown, id: string) => mocks.users[id],
 }));
+vi.mock('./chatDate', () => ({ selectChatListDate: (_: unknown, id: string) => mocks.listDates[id] ?? 0 }));
 vi.mock('../global/selectors/limits', () => ({
   selectCurrentLimit: (_: unknown, limit: string) => mocks.limits[limit],
 }));
@@ -258,6 +261,7 @@ beforeEach(() => {
   mocks.global = { currentUserId: USER_ID, chatFolders: { byId: {} } };
   mocks.limits = { dialogFilters: 11, dialogFiltersChats: 100 };
   mocks.users = {};
+  mocks.listDates = {};
 
   mocks.getIsOnline.mockReturnValue(true);
   mocks.getJwt.mockReturnValue('jwt');
@@ -676,6 +680,22 @@ describe('Full folder', () => {
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702', '704']);
     expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['900'] });
+  });
+
+  test('Keeps a chat somebody has written in since, and gives up the next oldest one', async () => {
+    haveFolder(['701', '702', '703']);
+    remember(701);
+    remember(702);
+    remember(703);
+    // The buyer has answered: later than anything the server knows of the three
+    mocks.listDates['701'] = 1000;
+    const { noteAnsweredChat } = await start();
+
+    noteAnsweredChat('704');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '703', '704']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['702'] });
   });
 
   test('Gives up a chat of a folder the seller has filled in another app', async () => {
