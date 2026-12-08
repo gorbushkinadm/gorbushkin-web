@@ -44,10 +44,11 @@ function useWebAppFrame(
   onEvent: (event: WebAppInboundEvent) => void,
   webApp?: WebApp,
   onLoad?: () => void,
+  isInForeground?: boolean,
+  tryOpenPopup?: (isExclusive?: boolean) => boolean,
 ) {
   const {
     showNotification,
-    setWebAppPaymentSlug,
     openInvoice,
     closeBrowserTab,
     openSuggestedStatusModal,
@@ -122,7 +123,7 @@ function useWebAppFrame(
       sendEvent({
         eventType: 'reload_iframe',
       });
-      reloadTimeoutRef.current = setTimeout(() => {
+      reloadTimeoutRef.current = window.setTimeout(() => {
         forceReloadFrame(url);
       }, RELOAD_TIMEOUT);
       return;
@@ -232,6 +233,7 @@ function useWebAppFrame(
       }
 
       if (eventType === 'web_app_open_scan_qr_popup') {
+        if (!tryOpenPopup?.(false)) return;
         showNotification({
           message: { key: 'MiniAppQrScanUnsupported' },
         });
@@ -239,19 +241,16 @@ function useWebAppFrame(
 
       if (eventType === 'web_app_open_invoice') {
         if (!webApp) return;
+        if (!tryOpenPopup?.(false)) {
+          sendEvent({ eventType: 'invoice_closed', eventData: { slug: eventData.slug, status: 'cancelled' } });
+          return;
+        }
 
-        const key = getWebAppKey(webApp);
-        setWebAppPaymentSlug({
-          key,
-          slug: eventData.slug,
-        });
-        openInvoice({
-          type: 'slug',
-          slug: eventData.slug,
-        });
+        openInvoice({ type: 'slug', slug: eventData.slug, webAppKey: getWebAppKey(webApp) });
       }
 
       if (eventType === 'web_app_open_link') {
+        if (!isInForeground) return;
         if (!isValidProtocol(eventData.url, getGlobal().appConfig.webAppAllowedProtocols)) {
           return;
         }
@@ -377,6 +376,10 @@ function useWebAppFrame(
           return;
         }
 
+        if (!tryOpenPopup?.(false)) {
+          sendEvent({ eventType: 'emoji_status_failed', eventData: { error: 'USER_DECLINED' } });
+          return;
+        }
         openSuggestedStatusModal({
           webAppKey: getWebAppKey(webApp),
           customEmojiId: custom_emoji_id,

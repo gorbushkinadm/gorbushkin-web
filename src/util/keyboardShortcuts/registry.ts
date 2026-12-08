@@ -1,3 +1,4 @@
+import type { selectSettingsSearchFlags } from '../../global/selectors';
 import type { SharedSettings } from '../../global/types';
 import type { RegularLangKey } from '../../types/language';
 
@@ -14,7 +15,7 @@ export type KeyboardShortcutId =
   | 'clearFormatting' | 'subscript' | 'superscript' | 'paragraph' | 'headings' | 'codeBlock' | 'bulletList'
   | 'orderedList' | 'undo' | 'redo'
   | 'toggleRoundVideoPlayback' | 'exitRoundVideoFullscreen'
-  | 'closeMediaViewer' | 'previousMedia' | 'nextMedia' | 'toggleVideoPlayback' | 'seekVideo'
+  | 'closeMediaViewer' | 'previousMedia' | 'nextMedia' | 'toggleVideoPlayback' | 'seekVideo' | 'seekFullscreenVideo'
   | 'closeStoryViewer' | 'toggleStoryPlayback' | 'previousStory' | 'nextStory'
   | 'closeMediaEditor' | 'mediaEditorUndo' | 'mediaEditorRedo' | 'deleteLayer'
   | 'mediaEditorPlayback' | 'mediaEditorSeek' | 'mediaEditorFrameStep' | 'mediaEditorMute';
@@ -42,6 +43,7 @@ type KeyboardShortcut = {
   titleKey: RegularLangKey;
   descriptionKey?: RegularLangKey;
   condition?: KeyboardShortcutCondition;
+  requires?: keyof ReturnType<typeof selectSettingsSearchFlags>;
   isEditable?: true;
   defaults: KeyboardShortcutDefault[];
   displayKeys?: string[];
@@ -115,6 +117,7 @@ export const KEYBOARD_SHORTCUTS: Record<KeyboardShortcutId, KeyboardShortcut> = 
     section: 'general',
     scope: 'global',
     titleKey: 'ShortcutsControllerOthersLockByPasscode',
+    requires: 'canSetPasscode',
     isEditable: true,
     defaults: [
       { combo: 'Ctrl+Shift+L' },
@@ -415,6 +418,12 @@ export const KEYBOARD_SHORTCUTS: Record<KeyboardShortcutId, KeyboardShortcut> = 
     defaults: [{ combo: 'Space' }, { combo: 'Enter' }],
   },
   seekVideo: {
+    section: 'mediaViewer',
+    scope: 'mediaViewer',
+    titleKey: 'ShortcutSeekVideo',
+    defaults: [{ combo: 'Shift+ArrowLeft' }, { combo: 'Shift+ArrowRight' }],
+  },
+  seekFullscreenVideo: {
     section: 'mediaViewer',
     scope: 'mediaViewer',
     titleKey: 'ShortcutSeekVideo',

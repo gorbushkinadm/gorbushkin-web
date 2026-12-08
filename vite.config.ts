@@ -8,6 +8,7 @@ import { defineConfig, loadEnv, normalizePath, type Plugin, type PluginOption, t
 import { type Target, viteStaticCopy } from 'vite-plugin-static-copy';
 import { watchAndRun } from 'vite-plugin-watch-and-run';
 
+import browserslistToEsbuild from './plugins/browserslistToEsbuild.ts';
 import buildGitInfoPlugin from './plugins/gitInfo.ts';
 import buildGorbushkinBrandingPlugin from './plugins/gorbushkinBranding.ts';
 import buildWebManifestPlugin from './plugins/webManifest.ts';
@@ -146,7 +147,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
     plugins.push(createBundleReportPlugin(visualizer((outputOptions) => ({
       filename: resolve(
         DIR_NAME,
-        outputOptions.dir,
+        outputOptions.dir ?? '',
         BUNDLE_STATS_OUT_DIR,
         BUNDLE_STATS_VISUALIZER_FILE,
       ),
@@ -235,6 +236,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
     },
     build: {
       sourcemap: true,
+      cssTarget: browserslistToEsbuild(),
       assetsInlineLimit: (filePath) => (IMAGE_ASSET_RE.test(filePath) ? false : undefined),
     },
     worker: {

@@ -14,7 +14,7 @@ import useTextHighlight from '../../../hooks/useTextHighlight';
 import Avatar from '../../common/Avatar';
 import FullNameTitle from '../../common/FullNameTitle';
 import LastMessageMeta from '../../common/LastMessageMeta';
-import MessageSummary from '../../common/MessageSummary';
+import MessagePreview from '../../common/MessagePreview';
 
 import styles from './MiddleSearchResult.module.scss';
 
@@ -95,6 +95,7 @@ const MiddleSearchResult = ({
       role="button"
       tabIndex={0}
       className={buildClassName(styles.root, isActive && styles.active, className)}
+      data-testid="chat-search-result"
       onClick={handleClick}
     >
       <Avatar
@@ -115,7 +116,7 @@ const MiddleSearchResult = ({
               <span className="colon" data-text-content="">:</span>
             </>
           )}
-          <MessageSummary message={message} truncateLength={TRUNCATE_LENGTH} />
+          <MessagePreview message={message} limit={TRUNCATE_LENGTH} />
         </div>
       </div>
     </div>

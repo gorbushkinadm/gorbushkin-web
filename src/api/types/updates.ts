@@ -21,6 +21,8 @@ import type {
   ApiTypingStatus,
 } from './chats';
 import type {
+  ApiAiComposeStyle,
+  ApiChatTopicsState,
   ApiFormattedText,
   ApiMediaExtendedPreview,
   ApiMessage,
@@ -498,6 +500,12 @@ export type ApiUpdateDraftMessage = {
   draft?: ApiDraft;
 };
 
+export type ApiUpdateAiChatStyle = {
+  '@type': 'updateAiChatStyle';
+  chatId: string;
+  style?: ApiAiComposeStyle;
+};
+
 export type ApiUpdateMessageReactions = {
   '@type': 'updateMessageReactions';
   id: number;
@@ -932,6 +940,11 @@ export type ApiRequestSync = {
   '@type': 'requestSync';
 };
 
+export type ApiRequestChatSync = {
+  '@type': 'requestChatSync';
+  chatId: string;
+};
+
 export type ApiUpdateAttachMenuBots = {
   '@type': 'updateAttachMenuBots';
 };
@@ -1032,6 +1045,7 @@ export type ApiUpdateEntities = {
   threadInfos?: ApiThreadInfo[];
   polls?: ApiMessagePoll[];
   webPages?: ApiWebPage[];
+  topics?: ApiChatTopicsState[];
 };
 
 export type ApiUpdatePaidReactionPrivacy = {
@@ -1082,7 +1096,8 @@ export type ApiUpdate = (
   ApiUpdateUserFullInfo | ApiUpdateVideoProcessingPending | ApiUpdatePeerSettings | ApiUpdatePeerHistoryTtl
   | ApiUpdatePeerTheme | ApiUpdatePeerWallpaper
   | ApiUpdateUserAlreadyAuthorized |
-  ApiUpdateAvatar | ApiUpdateMessageImage | ApiUpdateDraftMessage | ApiUpdateScheduledMessageSendFailed |
+  ApiUpdateAvatar | ApiUpdateMessageImage | ApiUpdateDraftMessage | ApiUpdateAiChatStyle |
+  ApiUpdateScheduledMessageSendFailed |
   ApiUpdateError | ApiUpdateResetContacts | ApiUpdateStartEmojiInteraction | ApiUpdateThreadReadState |
   ApiUpdateFavoriteStickers | ApiUpdateStickerSet | ApiUpdateStickerSets | ApiUpdateStickerSetsOrder |
   ApiUpdateRecentStickers | ApiUpdateSavedGifs | ApiUpdateNewScheduledMessage | ApiUpdateMoveStickerSetToTop |
@@ -1102,7 +1117,8 @@ export type ApiUpdate = (
   ApiUpdateMessageExtendedMedia | ApiUpdateConfig | ApiUpdateTopicNotifySettings | ApiUpdatePinnedTopic |
   ApiUpdatePinnedTopicsOrder | ApiUpdateTopic | ApiUpdateTopicEdit | ApiUpdateTopics | ApiUpdateRecentEmojiStatuses |
   ApiUpdateRecentReactions | ApiUpdateStory | ApiUpdateReadStories | ApiUpdateDeleteStory | ApiUpdateSentStoryReaction |
-  ApiRequestReconnectApi | ApiRequestSync | ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
+  ApiRequestReconnectApi | ApiRequestSync | ApiRequestChatSync |
+  ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
   ApiUpdateStealthMode | ApiUpdateAttachMenuBots | ApiUpdateNewAuthorization | ApiUpdateGroupInvitePrivacyForbidden |
   ApiUpdateViewForumAsMessages | ApiUpdateSavedDialogPinned | ApiUpdatePinnedSavedDialogIds | ApiUpdateChatLastMessage |
   ApiUpdateDeleteSavedHistory | ApiUpdatePremiumFloodWait | ApiUpdateStarsBalance | ApiUpdateStarGiftAuctionState

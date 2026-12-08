@@ -3,6 +3,7 @@ import { PasswordFreshError, RPCError, SessionFreshError } from '../../../lib/gr
 
 import type { ChatListType, ThreadReadState } from '../../../types';
 import {
+  type ApiAiComposeStyle,
   type ApiAvatarUpload,
   type ApiChat,
   type ApiChatAdminRights,
@@ -57,7 +58,7 @@ import {
 } from '../apiBuilders/chats';
 import { buildApiPhoto } from '../apiBuilders/common';
 import { buildApiShareTheme } from '../apiBuilders/gifts';
-import { buildApiMessage, buildMessageDraft } from '../apiBuilders/messages';
+import { buildApiAiComposeStyle, buildApiMessage, buildMessageDraft } from '../apiBuilders/messages';
 import { buildApiWallpaper } from '../apiBuilders/misc';
 import {
   buildApiBotVerification,
@@ -95,9 +96,8 @@ import {
 } from '../helpers/misc';
 import { scheduleMutedChatUpdate } from '../scheduleUnmute';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
-import {
-  applyState, updateChannelState,
-} from '../updates/updateManager';
+import { sendDialogUpdates } from '../updates/dialogUpdates';
+import { checkCommonBoxPts, updateChannelState } from '../updates/updateManager';
 import {
   dispatchErrorUpdate, handleGramJsUpdate, invokeRequest, uploadAvatar,
 } from './client';
@@ -118,6 +118,7 @@ type ChatListData = {
   users: ApiUser[];
   userStatusesById: Record<string, ApiUserStatus>;
   draftsById: Record<string, ApiDraft>;
+  aiStylesById: Record<string, ApiAiComposeStyle>;
   threadReadStatesById?: Record<string, ThreadReadState>;
   threadInfos: ApiThreadInfo[];
   orderedPinnedIds: string[] | undefined;
@@ -129,6 +130,7 @@ type ChatListData = {
   nextOffsetPeerId?: string;
   nextOffsetDate?: number;
   isFullyLoaded?: true;
+  isLastPage?: boolean;
 };
 
 export async function fetchChats({
@@ -180,6 +182,7 @@ export async function fetchChats({
 
   const chats: ApiChat[] = [];
   const draftsById: Record<string, ApiDraft> = {};
+  const aiStylesById: Record<string, ApiAiComposeStyle> = {};
   const notifyExceptionById: Record<string, ApiPeerNotifySettings> = {};
   const threadReadStatesById: Record<string, ThreadReadState> = {};
   const threadInfos: ApiThreadInfo[] = [];
@@ -269,6 +272,11 @@ export async function fetchChats({
       if (draft) {
         draftsById[chat.id] = draft;
       }
+
+      const aiStyle = buildApiAiComposeStyle(dialog.draft);
+      if (aiStyle) {
+        aiStylesById[chat.id] = aiStyle;
+      }
     }
 
     const readState = buildThreadReadState(dialog);
@@ -305,7 +313,8 @@ export async function fetchChats({
     users,
     userStatusesById,
     draftsById,
-    orderedPinnedIds: withPinned ? orderedPinnedIds : undefined,
+    aiStylesById,
+    orderedPinnedIds: resultPinned ? orderedPinnedIds : undefined,
     totalChatCount,
     lastMessageByChatId,
     messages,
@@ -314,6 +323,7 @@ export async function fetchChats({
     nextOffsetPeerId,
     nextOffsetDate,
     isFullyLoaded: nextOffsetDate === undefined ? true : undefined,
+    isLastPage: !result.dialogs.length || chatIds.length === totalChatCount,
     threadReadStatesById,
     threadInfos,
   };
@@ -420,15 +430,17 @@ export async function fetchSavedChats({
     chats,
     users,
     userStatusesById,
-    orderedPinnedIds: withPinned ? orderedPinnedIds : undefined,
+    orderedPinnedIds: hasPinned ? orderedPinnedIds : undefined,
     totalChatCount,
     lastMessageByChatId,
     messages,
     draftsById: {},
+    aiStylesById: {},
     notifyExceptionById: {},
     nextOffsetId,
     nextOffsetPeerId,
     nextOffsetDate,
+    isLastPage: !result.dialogs.length || chatIds.length === totalChatCount,
     threadInfos,
   };
 }
@@ -538,9 +550,7 @@ export async function fetchChat({
     return undefined;
   }
 
-  if (shouldRequestUpdate) {
-    await requestChatUpdate({ chat });
-  }
+  const peerDialog = shouldRequestUpdate ? await requestChatUpdate({ chat }) : undefined;
 
   sendApiUpdate({
     '@type': 'updateChat',
@@ -548,7 +558,7 @@ export async function fetchChat({
     chat,
   });
 
-  return { chatId: chat.id };
+  return { chatId: chat.id, peerDialog };
 }
 
 export async function requestChatUpdate({
@@ -587,48 +597,27 @@ export async function requestChatUpdate({
     ? lastLocalMessage
     : lastRemoteMessage;
 
-  const chatUpdate = buildApiChatFromDialog(dialog, peerEntity);
-
   const isChannel = getEntityTypeById(chat.id) === 'channel';
   if (dialog.pts && isChannel) {
     updateChannelState(chat.id, dialog.pts);
   }
 
-  const readState = buildThreadReadState(dialog);
-  const threadInfo = buildApiThreadInfoFromDialog(chat.id, dialog);
-  sendApiUpdate({
-    '@type': 'updateThreadInfo',
-    threadInfo,
-  });
-
-  sendApiUpdate({
-    '@type': 'updateThreadReadState',
-    chatId: id,
-    threadId: MAIN_THREAD_ID,
-    readState,
-  });
-
   sendApiUpdate({
     '@type': 'updateChat',
     id,
-    chat: chatUpdate,
+    chat: buildApiChatFromDialog(dialog, peerEntity),
   });
+  sendDialogUpdates(dialog, noLastMessage ? undefined : lastMessage);
 
-  if (!noLastMessage && lastMessage) {
-    sendApiUpdate({
-      '@type': 'updateChatLastMessage',
-      id,
-      lastMessage,
-    });
-  }
-
-  applyState(result.state);
+  checkCommonBoxPts(result.state.pts);
 
   const notifySettings = buildApiPeerNotifySettings(dialog.notifySettings);
 
   if (notifySettings.mutedUntil) {
-    scheduleMutedChatUpdate(chatUpdate.id, notifySettings.mutedUntil, sendApiUpdate);
+    scheduleMutedChatUpdate(id, notifySettings.mutedUntil, sendApiUpdate);
   }
+
+  return { aiStyle: buildApiAiComposeStyle(dialog.draft) };
 }
 
 export function saveDraft({

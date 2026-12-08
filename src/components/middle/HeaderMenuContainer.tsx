@@ -30,6 +30,7 @@ import {
   selectCanGift,
   selectCanManage,
   selectCanManageAutoDelete,
+  selectCanPostStories,
   selectCanSendMoneyToUser,
   selectCanTranslateChat,
   selectChat,
@@ -49,6 +50,7 @@ import {
 } from '../../global/selectors';
 import { isUserId } from '../../util/entities/ids';
 import { disableScrolling } from '../../util/scrollLock';
+import { openStoryMediaPicker } from '../../util/storyPosting';
 import { buildAutoDeletePeriodOptions, DEFAULT_AUTO_DELETE_PERIODS } from '../common/helpers/autoDeletePeriods';
 
 import useAppLayout from '../../hooks/useAppLayout';
@@ -124,6 +126,8 @@ type StateProps = {
   canReportChat?: boolean;
   canGift?: boolean;
   canSendMoney?: boolean;
+  canPostStories?: boolean;
+  canOpenStoryDrafts?: boolean;
   canCreateTopic?: boolean;
   canEditTopic?: boolean;
   hasLinkedChat?: boolean;
@@ -133,6 +137,7 @@ type StateProps = {
   canTranslate?: boolean;
   isBlocked?: boolean;
   isBot?: boolean;
+  canInviteToBot?: boolean;
   isChatWithSelf?: boolean;
   savedDialog?: ApiChat;
   disallowedGifts?: ApiDisallowedGifts;
@@ -180,12 +185,15 @@ const HeaderMenuContainer = ({
   hasLinkedChat,
   canAddContact,
   canCreateTopic,
+  canPostStories,
+  canOpenStoryDrafts,
   canEditTopic,
   canManage,
   isRightColumnShown,
   canTranslate,
   isBlocked,
   isBot,
+  canInviteToBot,
   isChatWithSelf,
   savedDialog,
   canShowBoostModal,
@@ -227,6 +235,7 @@ const HeaderMenuContainer = ({
     togglePeerTranslations,
     blockUser,
     unblockUser,
+    openBotInviteModal,
     setViewForumAsMessages,
     openBoostModal,
     reportMessages,
@@ -236,6 +245,7 @@ const HeaderMenuContainer = ({
     setChatHistoryTtl,
     openAutoDeleteTimerModal,
     openWalletTransferLink,
+    openStoryDrafts,
   } = getActions();
 
   const lang = useLang();
@@ -450,6 +460,16 @@ const HeaderMenuContainer = ({
     closeMenu();
   });
 
+  const handlePostStoryClick = useLastCallback(() => {
+    openStoryMediaPicker(chatId);
+    closeMenu();
+  });
+
+  const handleStoryDraftsClick = useLastCallback(() => {
+    openStoryDrafts();
+    closeMenu();
+  });
+
   const handleBoostClick = useLastCallback(() => {
     if (isAccountFrozen) {
       openFrozenAccountModal();
@@ -487,6 +507,11 @@ const HeaderMenuContainer = ({
     } else {
       blockUser({ userId: chatId });
     }
+    closeMenu();
+  });
+
+  const handleInviteToBot = useLastCallback(() => {
+    openBotInviteModal({ botId: chatId });
     closeMenu();
   });
 
@@ -833,6 +858,22 @@ const HeaderMenuContainer = ({
               {lang('ReportSelectMessages')}
             </MenuItem>
           )}
+          {canPostStories && (
+            <MenuItem
+              icon="add-story"
+              onClick={handlePostStoryClick}
+            >
+              {lang('StoryPost')}
+            </MenuItem>
+          )}
+          {canOpenStoryDrafts && (
+            <MenuItem
+              icon="story-drafts"
+              onClick={handleStoryDraftsClick}
+            >
+              {lang('StoryDraftsMenu')}
+            </MenuItem>
+          )}
           {canViewBoosts && (
             <MenuItem
               icon="boost-outline"
@@ -888,6 +929,14 @@ const HeaderMenuContainer = ({
               onClick={handleSendMoneyClick}
             >
               {lang('WalletSendMoney')}
+            </MenuItem>
+          )}
+          {canInviteToBot && (
+            <MenuItem
+              icon="add-user"
+              onClick={handleInviteToBot}
+            >
+              {lang('BotInviteToBot')}
             </MenuItem>
           )}
           {isBot && (
@@ -1010,6 +1059,8 @@ export default memo(withGlobal<OwnProps>(
       canReportChat,
       canGift,
       canSendMoney: selectCanSendMoneyToUser(global, chatId),
+      canPostStories: isMainThread && selectCanPostStories(global, chatId),
+      canOpenStoryDrafts: isChatWithSelf && selectCanPostStories(global, chatId),
       hasLinkedChat: Boolean(chatFullInfo?.linkedChatId),
       botCommands: chatBot ? userFullInfo?.botInfo?.commands : undefined,
       botPrivacyPolicyUrl: chatBot ? userFullInfo?.botInfo?.privacyPolicyUrl : undefined,
@@ -1021,6 +1072,7 @@ export default memo(withGlobal<OwnProps>(
       canTranslate,
       isBlocked: userFullInfo?.isBlocked,
       isBot: Boolean(chatBot),
+      canInviteToBot: Boolean(chatBot?.canEditBot),
       isChatWithSelf,
       savedDialog,
       disallowedGifts: userFullInfo?.disallowedGifts,

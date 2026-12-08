@@ -1,3 +1,5 @@
+@use "../../styles/mixins";
+
 .Radio {
   cursor: var(--custom-cursor, pointer);
 
@@ -94,6 +96,13 @@
       background-color: var(--color-background);
 
       transition: border-color 0.1s ease, opacity 0.1s ease;
+
+      // The ring shows the translucent card it lies on
+      :where(#LeftColumn, #RightColumn) & {
+        @include mixins.with-glass {
+          background-color: transparent;
+        }
+      }
     }
 
     &::after {

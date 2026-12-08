@@ -1,3 +1,5 @@
+@use "../../../styles/mixins";
+
 .root {
   overflow-x: auto;
   display: flex;
@@ -39,9 +41,13 @@
   height: 6.5rem;
   border-radius: 0.75rem;
 
-  background-color: var(--color-background-secondary);
+  background-color: var(--color-interactive-element-hover);
   background-position: center;
   background-size: cover;
+
+  @include mixins.without-glass {
+    background-color: var(--color-background-secondary);
+  }
 }
 
 .wallpaper,

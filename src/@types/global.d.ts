@@ -168,14 +168,6 @@ interface IWebpWorker extends Worker {
   requests: Map<string, (value: PromiseLike<TEncodedImage>) => void>;
 }
 
-interface Document {
-  mozFullScreenElement: HTMLElement;
-  webkitFullscreenElement: HTMLElement;
-  mozCancelFullScreen?: () => Promise<void>;
-  webkitCancelFullScreen?: () => Promise<void>;
-  webkitExitFullscreen?: () => Promise<void>;
-}
-
 interface DocumentPictureInPictureOptions {
   width?: number;
   height?: number;
@@ -186,14 +178,21 @@ interface DocumentPictureInPicture extends EventTarget {
   requestWindow(options?: DocumentPictureInPictureOptions): Promise<Window>;
 }
 
+interface ColorSelectionResult {
+  sRGBHex: string;
+}
+
+interface EyeDropper {
+  open(): Promise<ColorSelectionResult>;
+}
+
 interface Window {
   readonly documentPictureInPicture?: DocumentPictureInPicture;
+  readonly EyeDropper?: new () => EyeDropper;
 }
 
 interface HTMLElement {
-  mozRequestFullScreen?: () => Promise<void>;
-  webkitEnterFullscreen?: () => Promise<void>;
-  webkitRequestFullscreen?: () => Promise<void>;
+  webkitEnterFullscreen?: () => void;
 }
 
 interface Navigator {

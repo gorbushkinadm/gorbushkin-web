@@ -10,6 +10,19 @@
   syntax: "<length>";
 }
 
+// Registered as lengths, so a px write equal to the stylesheet reserve computes equal and does not restyle the list
+@property --message-list-bottom-inset {
+  inherits: true;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
+@property --message-list-bottom-fade {
+  inherits: true;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
 .MessageList {
   --message-list-top-inset: 0px;
   --message-list-min-reserve: var(--composer-min-bottom-reserve);
@@ -396,7 +409,7 @@
     body:not(.is-scrolling-messages) &.stuck {
       opacity: 0;
 
-      span {
+      .sticky-date-text {
         pointer-events: none;
       }
     }
@@ -409,7 +422,7 @@
       cursor: var(--custom-cursor, pointer);
     }
 
-    span {
+    .sticky-date-text {
       pointer-events: auto;
     }
 

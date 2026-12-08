@@ -1,4 +1,5 @@
 @use "sass:map";
+@use "../../styles/mixins";
 @use "../../styles/icons";
 
 .Checkbox {
@@ -146,6 +147,13 @@
       transition:
         border-color var(--message-color-transition-duration, 0.1s) ease,
         background-color var(--message-color-transition-duration, 0.1s) ease;
+
+      // An empty box shows the translucent card it lies on
+      :where(#LeftColumn, #RightColumn) & {
+        @include mixins.with-glass {
+          background-color: transparent;
+        }
+      }
     }
 
     &::after {
@@ -295,7 +303,6 @@
 
   &.withNestedList {
     margin: 0;
-    background-color: var(--color-background);
 
     &:hover,
     &:focus-visible {
