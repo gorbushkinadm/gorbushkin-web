@@ -12,6 +12,7 @@ import { GB_API_URL } from './config';
 import {
   parseApprovedChatIds,
   parseAuthResponse,
+  parseAutoreplyStats,
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
@@ -113,6 +114,11 @@ export async function claimAutoreply(claim: GbClaimRequest) {
 // The server answers a repeated report the same way, so it is safe to send again after a lost response
 export async function reportAutoreplyResult(result: GbAutoreplyResult) {
   await request('/api/client/autoreply/result', { method: 'POST', body: result });
+}
+
+// A server that is older than the count answers 404
+export async function fetchAutoreplyStats() {
+  return ensureParsed(parseAutoreplyStats(await request('/api/client/autoreply/stats')));
 }
 
 export async function fetchApprovedIngestChats(chatIds: number[]) {

@@ -135,10 +135,10 @@ describe('Chats of a folder', () => {
   test('Are none before the login', async () => {
     getGlobal().currentUserId = undefined;
     localStorage.setItem(FOLDER_KEY, JSON.stringify({ userId: USER_ID, folderId: FOLDER_ID, extraChatIds: ['702'] }));
-    const { addGbFolderChats, getGbFolderLinkId } = await load();
+    const { addGbFolderChats, getGbFolderId } = await load();
 
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701']);
-    expect(getGbFolderLinkId()).toBeUndefined();
+    expect(getGbFolderId()).toBeUndefined();
   });
 });
 
@@ -158,15 +158,12 @@ describe('New list of the dialogs', () => {
   });
 
   test('Is no news when it is the same list', async () => {
-    const { setGbFolderView, addGbFolderViewListener } = await load();
+    const { setGbFolderView } = await load();
     setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: ['702'] });
 
-    const listener = vi.fn();
-    addGbFolderViewListener(listener);
     setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: ['702'] });
 
     expect(mocks.setGlobal).toHaveBeenCalledTimes(1);
-    expect(listener).not.toHaveBeenCalled();
   });
 
   test('Builds both folders anew when the folder of the answers is another one now', async () => {
@@ -192,9 +189,7 @@ describe('New list of the dialogs', () => {
   });
 
   test('Reaches a tab that did not write it', async () => {
-    const { addGbFolderChats, addGbFolderViewListener } = await load();
-    const listener = vi.fn();
-    addGbFolderViewListener(listener);
+    const { addGbFolderChats } = await load();
     // The tab looks at the folder for the first time, and from then on listens to the storage
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701']);
 
@@ -202,53 +197,6 @@ describe('New list of the dialogs', () => {
 
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701', '702']);
     expect(mocks.setGlobal).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('Folder the way into the settings stands under', () => {
-  test('Is the folder of the answers while the seller has it switched on', async () => {
-    const { getGbFolderLinkId, setGbFolderView, setCachedSettings } = await load();
-    expect(getGbFolderLinkId()).toBeUndefined();
-
-    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
-    expect(getGbFolderLinkId()).toBeUndefined();
-
-    setCachedSettings(USER_ID, SETTINGS);
-    expect(getGbFolderLinkId()).toBe(FOLDER_ID);
-  });
-
-  test.each([
-    ['switched off', false as const],
-    ['not asked about yet', 'unasked' as const],
-    ['unknown to the server', undefined],
-  ])('Is none while the folder is %s', async (_, isFolderEnabled) => {
-    const { getGbFolderLinkId, setGbFolderView, setCachedSettings } = await load();
-    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
-    setCachedSettings(USER_ID, { ...SETTINGS, folder_enabled: isFolderEnabled });
-
-    expect(getGbFolderLinkId()).toBeUndefined();
-  });
-
-  test('Is told about when the switch is turned, with no folder built anew for that', async () => {
-    const {
-      getGbFolderLinkId, setGbFolderView, setCachedSettings, addGbFolderViewListener,
-    } = await load();
-    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: [] });
-    setCachedSettings(USER_ID, SETTINGS);
-    mocks.setGlobal.mockClear();
-
-    const listener = vi.fn();
-    const removeListener = addGbFolderViewListener(listener);
-    setCachedSettings(USER_ID, { ...SETTINGS, folder_enabled: false });
-
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(getGbFolderLinkId()).toBeUndefined();
-    expect(mocks.setGlobal).not.toHaveBeenCalled();
-
-    removeListener();
-    setCachedSettings(USER_ID, SETTINGS);
-    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
 

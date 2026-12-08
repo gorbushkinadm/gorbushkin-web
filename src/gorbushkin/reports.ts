@@ -4,6 +4,7 @@ import type { GbAutoreplyResult } from './types';
 
 import { GbApiError, reportAutoreplyResult } from './backend';
 import { logGb } from './log';
+import { noteAutoReplyReported } from './stats';
 import { getPendingReports, setPendingReports } from './storage';
 
 // The server keeps this much of the free text
@@ -56,6 +57,9 @@ export async function flushPendingReports() {
 async function sendReport(report: GbAutoreplyResult) {
   try {
     await reportAutoreplyResult(report);
+    // The server has just counted one more answer
+    if (report.status === 'sent') noteAutoReplyReported();
+
     return true;
   } catch (err) {
     if (err instanceof GbApiError && REJECTION_STATUSES.has(err.status)) {

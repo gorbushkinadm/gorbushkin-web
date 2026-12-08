@@ -3,7 +3,9 @@ import type { AutoReplyState, CheckResult } from '../autoReply';
 import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
-import type { GbAutoreplyStatus, GbClientConfig, GbClientSettings } from '../types';
+import type {
+  GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings,
+} from '../types';
 
 const STATUS_NO_ANSWER = 0;
 const STATUS_BAD_REQUEST = 400;
@@ -18,6 +20,34 @@ export const SERVICE_STATUS_LABELS: Record<ServiceStatus, string> = {
   otherTab: 'работает в другой вкладке',
   starting: 'подключается',
 };
+
+// How the bar over the page is doing: the colour of its dot, and whether the dot pulses
+export type StatusBarTone = 'working' | 'waiting' | 'paused' | 'problem';
+// What the button of the bar does
+export type StatusBarAction = 'pause' | 'enable' | 'connect';
+
+export type StatusBarStatus = {
+  tone: StatusBarTone;
+  text: string;
+  action?: StatusBarAction;
+};
+
+export const STATUS_BAR_LABEL = 'Автоматические ответы';
+export const STATUS_BAR_ACTION_LABELS: Record<StatusBarAction, string> = {
+  pause: 'Пауза',
+  enable: 'Включить',
+  connect: 'Подключить',
+};
+// The way into the window of the module
+export const SETTINGS_LABEL = 'Настройки';
+
+// The main site as its owner writes it. Any other site is named by its host.
+const SITE_LABELS: Record<string, string> = {
+  'gorbushkinbot.ru': 'GorbushkinBot.ru',
+};
+const WWW_PREFIX_RE = /^www\./;
+// What the link to the main site says where its name does not fit
+export const SITE_SHORT_LABEL = 'Сайт';
 
 export const BINDING_ERROR_LABELS: Record<BindingError, string> = {
   notConfigured: 'Клиент собран без адреса сервера или имени бота.',
@@ -122,6 +152,63 @@ export function getAutoReplyStatusLabel({
     default:
       return `Работает${queue}`;
   }
+}
+
+// What the bar over the page says about the answers, and what its button offers. The hours are counted
+// by the client here: the bar stays on the screen all day, and the last answer of the server may be
+// hours old.
+export function getStatusBarStatus({
+  isConfigured, isBound, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone,
+}: {
+  isConfigured: boolean;
+  isBound: boolean;
+  config?: GbClientConfig;
+  settings?: GbClientSettings;
+  serviceStatus: ServiceStatus;
+  pausedUntil?: number;
+  isScheduleOpen: boolean;
+  timeZone?: string;
+}): StatusBarStatus {
+  if (!isConfigured) return { tone: 'problem', text: 'Автоматические ответы не настроены' };
+  if (!isBound) return { tone: 'problem', text: 'Бот не подключён', action: 'connect' };
+  if (!config || !settings) return { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
+  if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
+  if (!settings.autoreply_enabled) {
+    return { tone: 'paused', text: 'Автоматические ответы на паузе', action: 'enable' };
+  }
+
+  // Whatever holds the answers back from here on, the seller may still turn them off
+  const action = 'pause';
+  if (serviceStatus === 'starting') return { tone: 'waiting', text: 'Автоматические ответы подключаются', action };
+  if (serviceStatus === 'offline') return { tone: 'problem', text: 'Нет связи с Telegram, ответы ждут', action };
+  if (pausedUntil) {
+    const text = `Пауза до ${formatDateTime(pausedUntil, timeZone)} после ограничения Telegram`;
+
+    return { tone: 'paused', text, action };
+  }
+  if (!isScheduleOpen) return { tone: 'waiting', text: 'Сейчас время вне расписания ответов', action };
+
+  // The tab of the service knows about its own connection and pause, any other tab only that it is not the one
+  const text = serviceStatus === 'otherTab'
+    ? 'Автоматические ответы работают в другой вкладке'
+    : 'Автоматические ответы работают';
+
+  return { tone: 'working', text, action };
+}
+
+export function getStatsLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
+  return `За последний час отвечено на ${formatRequestCount(lastHour)}, с начала дня — на ${formatRequestCount(today)}`;
+}
+
+// The same for a screen where the full line does not fit
+export function getStatsShortLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {
+  return `За час: ${lastHour} · за день: ${today}`;
+}
+
+export function getSiteLabel(siteUrl: string) {
+  const host = new URL(siteUrl).host.replace(WWW_PREFIX_RE, '');
+
+  return SITE_LABELS[host] || host;
 }
 
 // The answer to "Check now", in the seller's words
@@ -236,6 +323,10 @@ export function formatDateTime(date: number, timeZone?: string, withSeconds = fa
   const time = [get('hour'), get('minute'), withSeconds ? get('second') : undefined].filter(Boolean).join(':');
 
   return `${time} ${get('day')}.${get('month')}`;
+}
+
+function formatRequestCount(count: number) {
+  return `${count} ${pluralize(count, 'запрос', 'запроса', 'запросов')}`;
 }
 
 export function pluralize(count: number, one: string, few: string, many: string) {

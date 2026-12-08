@@ -42,6 +42,12 @@ initActivityTracking();
 addServiceListener(handleServiceChange);
 initLifecycle();
 
+// The bar over the page is no part of the service. It brings the components of the app with it, and those
+// import the state this module is loaded from, so it is loaded apart, once the handlers above are in place.
+void import('./ui/statusBarRoot').then(({ mountStatusBar }) => {
+  mountStatusBar();
+});
+
 function handleServiceChange() {
   if (getIsServiceActive()) {
     startServerState();

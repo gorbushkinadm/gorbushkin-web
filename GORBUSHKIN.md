@@ -20,13 +20,34 @@ All of them are off until the seller turns them on, and all stop when the tab is
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over or the account logs out (`lifecycle.ts`).
 
-The seller runs the module from its window, which the "Настройки автоответов" link opens
-(`ui/GorbushkinSettingsLink.tsx`); the main menu is upstream's own. The link stands under the tabs of the
-left column, and once the seller has the folder of the answers, under the name of that folder instead. The
-window binds the account to the bot, turns the auto-reply and the forwarding on, each after a consent, turns
-the folder on and off, edits the hours of the auto-reply and shows the journal of what the module has done
-(`journal.ts`). It opens in any tab; the strings of the window are in Russian and live in the module, not in
-the language packs of Telegram.
+A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
+`ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
+
+- A dot and a line: "Автоматические ответы работают" with a green dot that pulses, or what holds the
+  answers back: the seller's own pause, the hours, a limit of Telegram, a lost connection, an account that
+  is not bound to the bot (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
+  by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
+  empty, and the bar stays on the screen all day.
+- A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after the same consent as
+  in the window (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the seller's switch of the
+  server, so it holds for every browser of the seller.
+- How many answers went out within the last hour and since the start of the seller's day (`stats.ts`).
+  The server counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has
+  reported. They are asked for when the bar appears, after each answer of this tab and once a minute. A
+  server that has no such route answers 404, and the bar then shows no numbers.
+- "Настройки", the only way into the window of the module, and a link to the main site.
+
+The bar is no part of the app. The module renders it into an element of its own next to the app
+(`ui/statusBarRoot.tsx`), and its stylesheet moves the app down: `#Main` starts under the bar, becomes the
+box its fixed parts are placed in, and gets a `--vh` that is short of the bar
+(`ui/GorbushkinStatusBar.module.scss`). What the app shows over the whole window, the dialogs and menus of
+`#portals`, stays over the whole window. No file of upstream knows about the bar, and the main menu is
+upstream's own.
+
+The window of the module binds the account to the bot, turns the auto-reply and the forwarding on, each
+after a consent, turns the folder on and off, edits the hours of the auto-reply and shows the journal of
+what the module has done (`journal.ts`). It opens in any tab; the strings of the module are in Russian and
+live in the module, not in the language packs of Telegram.
 
 Binding gives the client a token of the backend, which has to know whose account asks (`binding.ts`). There
 are two ways to get one:
@@ -60,6 +81,12 @@ shapes the rest:
   app of the seller does.
 - The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
   from the browser storage.
+- The apps of Telegram give a new folder the first free id. So the folder under the id the backend keeps
+  is taken for the folder of the answers only while it has the name, the bot or a dialog the client has
+  answered in; any other folder under that id is the seller's own, and the client makes a folder anew.
+- A change of the folder that Telegram refuses is told to the seller in the window and written to the
+  journal (`notSaved`); the dialogs stay in the folder as this client shows it and go to Telegram with
+  the next change.
 
 The seller changes the folder by hand through the regular menus of the app, and upstream's handlers hand
 this folder over to the module (`folderEdit.ts`), in whichever tab the seller clicks:
@@ -76,22 +103,19 @@ this folder over to the module (`folderEdit.ts`), in whichever tab the seller cl
   by being pinned, and a pinned chat is never moved out.
 - The screen of the folder in the settings saves the folder whole. For this folder the save goes by
   `saveGbChatFolder`, which keeps the chats the session does not know. That screen shows the chats of the
-  folder of Telegram alone and takes no chat into a full folder.
+  folder of Telegram alone and takes no chat into a full folder. It saves the chats it read when it was
+  opened, so a dialog the auto-reply has put into the folder within the last ten minutes is kept by the
+  save unless the save names it.
 
 Turned off, the switch stops new dialogs from being added and leaves the folder alone: the seller removes it
 in Telegram like any other. A folder removed in Telegram while the switch is on turns the switch off, after
 a second look half a minute later, and the client makes no other one until the seller turns it on again.
-While the seller has the folder, the link to the window stands under its name and nowhere else
-(`ui/GorbushkinFolderLink.tsx`). A server that knows no folders is offered none: the switch and the box are
-not shown.
+A server that knows no folders is offered none: the switch and the box are not shown.
 
-The client and the main site of the bot are two sites with one pair of tabs, "Автоответчик" and
-"Ручные ответы" (`ui/GorbushkinTabs.tsx`). On the main site the seller answers by hand, and the
-second tab is the current one there; here the first one is, and the second is a link to the main site. The
-tabs stand at the top of the left column, above the search and the chat list, on the chat list screen of
-both the desktop and the phone layout. The login screens carry the same link next to the "unofficial client"
-notice, for whoever does not want to sign in to Telegram here. The link always opens a new browser tab: the
-client answers only while its page stays open, so the main site must not replace it.
+The client and the main site of the bot are two sites. On the main site the seller answers by hand; the
+bar leads there, and the login screens carry the same link next to the "unofficial client" notice, for
+whoever does not want to sign in to Telegram here. The link always opens a new browser tab: the client
+answers only while its page stays open, so the main site must not replace it.
 
 A visitor who is not signed in does not land on the login screens. The first page is the client's own
 (`ui/GorbushkinLanding.tsx`): what the site is, whose it is, what it does with the account, that it is not
@@ -114,7 +138,7 @@ npm i
 | `BASE_URL` | Public address of the deployment; a build without it fails |
 | `VITE_GB_API_URL` | Origin of the backend API |
 | `VITE_GB_BOT_USERNAMES` | Bot usernames, comma-separated; `/login` goes to the first one |
-| `VITE_GB_SITE_URL` | Address of the main site, where the "Ручные ответы" tab leads; without it no tabs are shown |
+| `VITE_GB_SITE_URL` | Address of the main site, where the link of the bar and of the login screens leads; without it there is no such link |
 | `VITE_GB_BOT_APP` | Short name of a Mini App of the first bot; with it the account is bound without a message to the bot |
 
 A development build also takes a login token of a local backend from the address, `?gb_auth=<token>`, and
@@ -129,7 +153,7 @@ the whole repository, the untouched upstream included. `.npmrc` replaces `NODE_O
 raised on the command line:
 
 ```sh
-npm run check:ts --node-options="--no-experimental-strip-types --max-old-space-size=8192"
+npm run check:ts --node-options="--max-old-space-size=8192"
 ```
 
 ## Deploying
@@ -283,8 +307,6 @@ is added with `git add -f`.
 | --- | --- |
 | `src/global/actions/all.ts` | Imports the module |
 | `src/api/gramjs/methods/index.ts` | Exports the module's own Telegram methods |
-| `src/components/left/main/LeftMain.tsx` | The pair of tabs at the top of the left column, and under them the link that opens the module window |
-| `src/components/left/main/ChatFolders.tsx` | The same link between the row of the folder tabs and the chats, shown under the folder of the answers |
 | `src/util/folderManager.ts` | A folder is built with the chats the module adds: the dialogs of the folder of the answers that the folder of Telegram does not name |
 | `src/components/left/ChatFolderModal.tsx` | The window "add to folder" shows the folder of the answers as ticked for those dialogs too |
 | `src/global/actions/api/chats.ts` | `editChatFolders`, `toggleChatPinned` and `editChatFolder` hand the folder of the answers over to the module |
@@ -303,10 +325,27 @@ is added with `git add -f`.
 ```sh
 git fetch upstream
 git merge upstream/master
-npm i
-npm run check
+npm ci
+npm run check:ts --node-options="--max-old-space-size=8192"
+npm run check:css
 npm run test
 ```
+
+The module is written to survive such a merge with no change of its own, and nothing can promise that it
+always will: it calls functions of the app, and the app is free to change them. What makes an update safe
+is that a break is loud:
+
+- A conflict can arise only in the files of the table above, in the few lines the module has there. The
+  merge of 13.0.2 to 13.0.5, about a hundred commits with a redesign among them, gave two, both in the
+  line that titles a dialog: upstream's new line is taken, with `PAGE_TITLE` in place of
+  `lang('Telegram')`.
+- A function of the app that the module calls and upstream has renamed, removed or given other arguments
+  fails `check:ts`.
+- A line of the module that a merge has dropped from a file of upstream without a conflict fails
+  `src/gorbushkin/upstream.test.ts`, which names every such line. The same test names what the stylesheet
+  of the bar takes for granted about the app: the `#Main` element, `--vh`, `#portals`.
+- What the tests cannot see is the look. After an update the bar is worth one glance at a wide window, at
+  a window under 926 pixels, where the app pins the chat list to the window, and at a phone.
 
 The client never calls itself Telegram: that is a condition of Telegram for third-party clients, and a site
 that does gets marked as phishing. Telegram as the service the client works with is named freely. After an

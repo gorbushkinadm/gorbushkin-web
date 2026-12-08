@@ -20,7 +20,6 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useShowTransitionDeprecated from '../../../hooks/useShowTransitionDeprecated';
 
-import GorbushkinTabs from '../../../gorbushkin/ui/GorbushkinTabs';
 import Button from '../../ui/Button';
 import Transition from '../../ui/Transition';
 import NewChatButton from '../NewChatButton';
@@ -198,7 +197,6 @@ const LeftMain = ({
       onMouseEnter={!IS_TOUCH_ENV ? handleMouseEnter : undefined}
       onMouseLeave={!IS_TOUCH_ENV ? handleMouseLeave : undefined}
     >
-      <GorbushkinTabs />
       <LeftMainHeader
         shouldHideSearch={isForumPanelVisible}
         content={content}

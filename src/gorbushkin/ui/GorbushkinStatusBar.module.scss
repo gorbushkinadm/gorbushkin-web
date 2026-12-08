@@ -1,0 +1,245 @@
+// The bar across the top of the window and the room it takes from the app.
+// The app fills the window: `#Main` is as tall as the page, and parts of it are placed against the window
+// itself (`position: fixed`) and sized by `--vh`, a hundredth of the window height. Nothing of that is
+// changed in the files of the app. While the bar is shown, the rules below make `#Main` start under the bar,
+// make it the box its fixed parts are placed in, and give it a `--vh` that is short of the bar. Whatever the
+// app shows over the whole window (menus, dialogs, the media viewer of `#portals`) stays over the whole
+// window, the bar included.
+
+:global(html.gb-has-status-bar) {
+  --gb-status-bar-height: 2.25rem;
+
+  // Two lines where one does not fit
+  @media (max-width: 600px) {
+    --gb-status-bar-height: 4rem;
+  }
+}
+
+// `--vh` of the window, under a name that `#Main` can read while it defines a `--vh` of its own
+:global(html.gb-has-status-bar body) {
+  --gb-window-vh: var(--vh, 1vh);
+}
+
+:global(html.gb-has-status-bar #Main) {
+  --vh: calc(var(--gb-window-vh) - var(--gb-status-bar-height) / 100);
+
+  // Moves `#Main` both where the app keeps it in the flow and where the app pins it to the window
+  top: var(--gb-status-bar-height);
+  // Fixed parts of the app are placed in `#Main` and no longer in the window
+  contain: layout;
+  height: calc(100% - var(--gb-status-bar-height));
+}
+
+.root {
+  position: fixed;
+  // Over the app, under everything the app shows over itself
+  z-index: 1;
+  top: 0;
+  right: 0;
+  left: 0;
+
+  display: flex;
+  gap: 0 1rem;
+  align-items: center;
+
+  height: var(--gb-status-bar-height);
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--color-borders);
+
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-text);
+  white-space: nowrap;
+
+  background: var(--color-background);
+
+  @media (max-width: 600px) {
+    flex-wrap: wrap;
+    align-content: center;
+  }
+}
+
+// The lock screen, the screen of a tab that has been replaced by another one: the app shows them in place
+// of `#Main`, and the bar is not a part of them
+:global(html:not(:has(#Main))) .root {
+  display: none;
+}
+
+.state {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  align-items: center;
+
+  min-width: 0;
+  max-width: 100%;
+
+  @media (max-width: 600px) {
+    flex: 0 0 100%;
+  }
+}
+
+.dot {
+  position: relative;
+
+  flex-shrink: 0;
+
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+
+  background: var(--color-text-secondary);
+}
+
+.working {
+  background: var(--color-green);
+
+  // The ring that grows out of the dot and fades
+  &::after {
+    content: "";
+
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+
+    border-radius: 50%;
+
+    background: inherit;
+
+    animation: gb-status-pulse 2s ease-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::after {
+      animation: none;
+    }
+  }
+}
+
+.waiting {
+  background: var(--color-orange);
+}
+
+.paused {
+  background: var(--color-text-secondary);
+}
+
+.problem {
+  background: var(--color-error);
+}
+
+.text {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+}
+
+.failure {
+  color: var(--color-error);
+}
+
+.action {
+  cursor: pointer;
+
+  flex-shrink: 0;
+
+  padding: 0.0625rem 0.75rem;
+  border: 1px solid var(--color-borders);
+  border-radius: 1rem;
+
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--color-text);
+
+  background: none;
+
+  transition: background-color 150ms;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--color-chat-hover);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+    background: none;
+  }
+}
+
+.stats {
+  overflow: hidden;
+  flex: 1 1 0;
+
+  min-width: 0;
+
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+}
+
+// The words that are shown only where the full ones do not fit
+.statsShort,
+.siteShort {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .statsFull {
+    display: none;
+  }
+
+  .statsShort {
+    display: inline;
+  }
+}
+
+.links {
+  display: flex;
+  flex-shrink: 0;
+  gap: 1rem;
+  align-items: center;
+}
+
+.link {
+  cursor: pointer;
+
+  padding: 0;
+  border: none;
+
+  font: inherit;
+  color: var(--color-links);
+
+  background: none;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--color-links);
+    text-decoration: underline;
+  }
+}
+
+// A phone has room for the numbers or for the name of the site, and the numbers are what the bar is for
+@media (max-width: 600px) {
+  .siteFull {
+    display: none;
+  }
+
+  .siteShort {
+    display: inline;
+  }
+}
+
+@keyframes gb-status-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
+}

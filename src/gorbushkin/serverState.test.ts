@@ -150,4 +150,28 @@ describe('Server state', () => {
     await flush();
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
   });
+
+  test('Reads again when another tab writes, for what shows the settings in a tab without the service', async () => {
+    const { watchServerState, getServerSettings } = await load();
+
+    const stopFirst = watchServerState();
+    const stopSecond = watchServerState();
+    // Watching reads nothing by itself: what shows the settings asks for them
+    await flush();
+    expect(mocks.fetchClientConfig).not.toHaveBeenCalled();
+
+    mocks.storageListeners.forEach((listener) => listener());
+    await flush();
+    expect(getServerSettings()).toEqual(SETTINGS);
+
+    stopFirst();
+    mocks.storageListeners.forEach((listener) => listener());
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+
+    stopSecond();
+    mocks.storageListeners.forEach((listener) => listener());
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
 });

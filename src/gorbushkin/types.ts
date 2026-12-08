@@ -121,6 +121,13 @@ export type GbAutoreplyResult = {
   detail?: string;
 };
 
+// How many answers of the seller went out, as the server has counted them from every browser of his
+export type GbAutoreplyStats = {
+  sent_last_hour: number;
+  // Since the midnight of the seller's timezone
+  sent_today: number;
+};
+
 export type GbIngestMessage = {
   // Supergroup and channel ids go without the `-100` prefix
   chat_id: number;

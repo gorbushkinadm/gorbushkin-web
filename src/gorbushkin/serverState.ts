@@ -14,11 +14,15 @@ let config: GbClientConfig | undefined;
 let settings: GbClientSettings | undefined;
 let refreshInterval: number | undefined;
 let refreshId = 0;
+// What shows the settings in a tab, whether or not the service runs there
+let watcherCount = 0;
 
-// The window of the module works in any tab. What it saves there, or a token it gets there,
-// has to reach the tab that runs the service without waiting for the next refresh.
+// The settings are changed in any tab. What is saved there, or a token that is received there, has to
+// reach the tab that runs the service, and every tab that shows the settings, without waiting for the
+// next refresh. The tab of the service keeps a copy of the settings in the storage, so what it learns
+// from the server reaches the other tabs the same way.
 addSharedStorageListener(() => {
-  if (refreshInterval !== undefined) void refreshServerState();
+  if (refreshInterval !== undefined || watcherCount) void refreshServerState();
 });
 
 // What the server allows and what the seller has turned on. Both are read when the service starts and then
@@ -36,6 +40,16 @@ export function addServerStateListener(listener: NoneToVoidFunction) {
 
   return () => {
     listeners.delete(listener);
+  };
+}
+
+// Called by what keeps the settings on the screen; the answer stops the watch. The settings are read by
+// the caller, this only keeps them fresh in a tab where the service does not run.
+export function watchServerState() {
+  watcherCount++;
+
+  return () => {
+    watcherCount--;
   };
 }
 

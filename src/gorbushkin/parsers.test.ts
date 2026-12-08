@@ -6,6 +6,7 @@ import {
   parseApprovedChatIds,
   parseAuthResponse,
   parseAutoreplyResults,
+  parseAutoreplyStats,
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
@@ -281,5 +282,21 @@ describe('Ingest responses parsing', () => {
 
   test('Rejects incomplete ingest counters', () => {
     expect(parseIngestResponse({ accepted: 3 })).toBeUndefined();
+  });
+
+  test('Accepts the count of the answers, and keeps only what the client shows', () => {
+    expect(parseAutoreplyStats({ sent_last_hour: 32, sent_today: 174, day_start: 1796590800 })).toEqual({
+      sent_last_hour: 32, sent_today: 174,
+    });
+    expect(parseAutoreplyStats({ sent_last_hour: 0, sent_today: 0 })).toEqual({ sent_last_hour: 0, sent_today: 0 });
+  });
+
+  test.each([
+    [{ sent_last_hour: 32 }],
+    [{ sent_last_hour: '32', sent_today: 174 }],
+    [{ sent_last_hour: -1, sent_today: 174 }],
+    [undefined],
+  ])('Rejects a count of the answers that is not one: %j', (value) => {
+    expect(parseAutoreplyStats(value)).toBeUndefined();
   });
 });

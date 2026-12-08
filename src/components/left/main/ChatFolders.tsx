@@ -25,7 +25,6 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import useScrolledState from '../../../hooks/useScrolledState';
 import useShowTransition from '../../../hooks/useShowTransition';
 
-import GorbushkinFolderLink from '../../../gorbushkin/ui/GorbushkinFolderLink';
 import StoryRibbon from '../../story/StoryRibbon';
 import Transition from '../../ui/Transition';
 import ChatFolderTabList from './ChatFolderTabList';
@@ -267,8 +266,6 @@ const ChatFolders = ({
         ) : shouldRenderPlaceholder ? (
           <div ref={placeholderRef} className="tabs-placeholder" />
         ) : undefined}
-        {/* Gorbushkin: the way into the window of the module, shown under the folder of the answers alone */}
-        <GorbushkinFolderLink folderId={hasFolders ? folderTabs[activeChatFolder]?.id : undefined} />
         <Transition
           ref={transitionRef}
           name={resolveTransitionName('slideOptimized', animationLevel, shouldSkipHistoryAnimations, lang.isRtl)}

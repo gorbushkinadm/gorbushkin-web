@@ -1,7 +1,7 @@
 import { getGlobal, setGlobal } from '../global';
 
 import {
-  addFolderViewStorageListener, type GbFolderView, getCachedFolderView, getCachedSettings, setCachedFolderView,
+  addFolderViewStorageListener, type GbFolderView, getCachedFolderView, setCachedFolderView,
 } from './storage';
 
 // The folder of the answers as a tab shows it.
@@ -16,11 +16,7 @@ import {
 
 type TabView = GbFolderView & {
   userId: string;
-  // The seller has the folder switched on
-  isEnabled: boolean;
 };
-
-const listeners = new Set<NoneToVoidFunction>();
 
 // Read from the storage on the first question and after every write to it
 let view: TabView | undefined;
@@ -45,22 +41,6 @@ export function getIsGbFolderExtraChat(chatId: string) {
   return Boolean(getView()?.extraChatIds.includes(chatId));
 }
 
-// The folder the way into the window of the module stands under: the folder of the answers, while the seller
-// has it switched on
-export function getGbFolderLinkId() {
-  const current = getView();
-
-  return current?.isEnabled ? current.folderId : undefined;
-}
-
-export function addGbFolderViewListener(listener: NoneToVoidFunction) {
-  listeners.add(listener);
-
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 // Called with what the server has answered: by the service, and by the tab the seller changes the folder in
 export function setGbFolderView(userId: string, next: GbFolderView) {
   const stored = getCachedFolderView(userId);
@@ -83,7 +63,6 @@ function getView() {
       userId: currentUserId,
       folderId: stored?.folderId,
       extraChatIds: stored?.extraChatIds || [],
-      isEnabled: getCachedSettings(currentUserId)?.folder_enabled === true,
     };
   }
 
@@ -108,8 +87,6 @@ function handleStorageChange() {
     rebuildFolder(previous?.folderId);
     if (current?.folderId !== previous?.folderId) rebuildFolder(current?.folderId);
   }
-
-  listeners.forEach((listener) => listener());
 }
 
 // The folder manager builds its list of a folder anew only when it is given another object of that folder.

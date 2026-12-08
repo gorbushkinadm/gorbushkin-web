@@ -20,6 +20,10 @@ import {
   getSaveErrorLabel,
   getServerStatusLabel,
   getServiceStatus,
+  getSiteLabel,
+  getStatsLabel,
+  getStatsShortLabel,
+  getStatusBarStatus,
   pluralize,
   type ServiceStatus,
 } from './labels';
@@ -275,5 +279,68 @@ describe('Russian plurals', () => {
     [21, 'задание'], [22, 'задания'], [100, 'заданий'], [111, 'заданий'], [0, 'заданий'],
   ])('%i', (count, form) => {
     expect(pluralize(count, 'задание', 'задания', 'заданий')).toBe(form);
+  });
+});
+
+describe('Bar over the page', () => {
+  const KNOWN = {
+    isConfigured: true,
+    isBound: true,
+    config: CONFIG,
+    settings: SETTINGS,
+    serviceStatus: 'active' as ServiceStatus,
+    isScheduleOpen: true,
+    timeZone: 'Europe/Moscow',
+  };
+  const OFF_ON_SERVER = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false } };
+  const PAUSED_BY_SELLER = { ...SETTINGS, autoreply_enabled: false };
+
+  test.each([
+    ['works', {}, 'working', 'Автоматические ответы работают', 'pause'],
+    ['works in another tab', { serviceStatus: 'otherTab' }, 'working',
+      'Автоматические ответы работают в другой вкладке', 'pause'],
+    ['is held back by the seller', { settings: PAUSED_BY_SELLER }, 'paused',
+      'Автоматические ответы на паузе', 'enable'],
+    ['is held back by the seller, whatever the service does', { settings: PAUSED_BY_SELLER, serviceStatus: 'offline' },
+      'paused', 'Автоматические ответы на паузе', 'enable'],
+    ['is off on the server', { config: OFF_ON_SERVER }, 'paused',
+      'Автоматические ответы выключены на сервере', undefined],
+    ['is starting', { serviceStatus: 'starting' }, 'waiting', 'Автоматические ответы подключаются', 'pause'],
+    ['has lost Telegram', { serviceStatus: 'offline' }, 'problem', 'Нет связи с Telegram, ответы ждут', 'pause'],
+    ['sits out a limit of Telegram', { pausedUntil: PAUSED_UNTIL }, 'paused',
+      'Пауза до 21:30 27.11 после ограничения Telegram', 'pause'],
+    ['is outside the hours', { isScheduleOpen: false }, 'waiting', 'Сейчас время вне расписания ответов', 'pause'],
+    ['has lost Telegram outside the hours', { serviceStatus: 'offline', isScheduleOpen: false }, 'problem',
+      'Нет связи с Telegram, ответы ждут', 'pause'],
+    ['has no settings yet', { settings: undefined }, 'waiting', 'Настройки ещё не получены с сервера', undefined],
+    ['has no answer of the server yet', { config: undefined }, 'waiting',
+      'Настройки ещё не получены с сервера', undefined],
+    ['is not bound to the bot', { isBound: false, config: undefined, settings: undefined }, 'problem',
+      'Бот не подключён', 'connect'],
+    ['is built without a server', { isConfigured: false, isBound: false }, 'problem',
+      'Автоматические ответы не настроены', undefined],
+  ])('Says that the auto-reply %s', (_, change, tone, text, action) => {
+    expect(getStatusBarStatus({ ...KNOWN, ...change })).toEqual({ tone, text, action });
+  });
+
+  test.each([
+    [32, 174, 'За последний час отвечено на 32 запроса, с начала дня — на 174 запроса'],
+    [1, 21, 'За последний час отвечено на 1 запрос, с начала дня — на 21 запрос'],
+    [0, 5, 'За последний час отвечено на 0 запросов, с начала дня — на 5 запросов'],
+  ])('Counts %d answers of the hour and %d of the day', (lastHour, today, expected) => {
+    expect(getStatsLabel({ sent_last_hour: lastHour, sent_today: today })).toBe(expected);
+  });
+
+  test('Counts the answers in a few words where the line does not fit', () => {
+    expect(getStatsShortLabel({ sent_last_hour: 32, sent_today: 174 })).toBe('За час: 32 · за день: 174');
+  });
+
+  test.each([
+    ['https://gorbushkinbot.ru', 'GorbushkinBot.ru'],
+    ['https://www.gorbushkinbot.ru/app?tab=1', 'GorbushkinBot.ru'],
+    ['https://example.org/somewhere', 'example.org'],
+    ['http://localhost:8080', 'localhost:8080'],
+  ])('Names the site %s as %s', (siteUrl, expected) => {
+    expect(getSiteLabel(siteUrl)).toBe(expected);
   });
 });

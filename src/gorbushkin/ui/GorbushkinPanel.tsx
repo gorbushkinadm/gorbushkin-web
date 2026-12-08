@@ -1,22 +1,16 @@
 import { memo, useEffect, useState } from '../../lib/teact/teact';
-import { getGlobal } from '../../global';
 
-import type { GlobalState } from '../../global/types';
 import type { GbClientSettings } from '../types';
 
 import { IS_GB_CONFIGURED } from '../config';
-import { selectTabState } from '../../global/selectors';
-import { getCurrentTabId } from '../../util/establishMultitabRole';
-import { checkBackend, GbApiError, saveClientSettings } from '../backend';
-import { getErrorText } from '../errors';
+import { checkBackend } from '../backend';
 import {
   addOnlineListener, addServiceListener, getIsOnline, getIsServiceActive,
 } from '../lifecycle';
-import {
-  addServerStateListener, getServerConfig, getServerSettings, refreshServerState,
-} from '../serverState';
-import { getJwt } from '../storage';
-import { BINDING_ERROR_LABELS, getSaveErrorLabel, getServiceStatus } from './labels';
+import { addServerStateListener, refreshServerState } from '../serverState';
+import { BINDING_ERROR_LABELS, getServiceStatus } from './labels';
+import { getServerSnapshot, selectCurrentUserId, selectIsMasterTab } from './moduleState';
+import saveSettings from './saveSettings';
 import useModuleValue from './useModuleValue';
 
 import useSelector from '../../hooks/data/useSelector';
@@ -32,25 +26,6 @@ import ScheduleSection from './ScheduleSection';
 import StatusSection from './StatusSection';
 
 import styles from './GorbushkinModal.module.scss';
-
-function selectCurrentUserId(global: GlobalState) {
-  return global.currentUserId;
-}
-
-function selectIsMasterTab(global: GlobalState) {
-  return Boolean(selectTabState(global, getCurrentTabId())?.isMasterTab);
-}
-
-// What the server has told, and whether there is a token to ask it with
-function getServerSnapshot() {
-  const { currentUserId } = getGlobal();
-
-  return {
-    config: getServerConfig(),
-    settings: getServerSettings(),
-    isBound: Boolean(currentUserId && getJwt(currentUserId)),
-  };
-}
 
 // Mounted while the window is open, so nothing is listened to behind a closed one
 const GorbushkinPanel = () => {
@@ -91,17 +66,11 @@ const GorbushkinPanel = () => {
   // Answers with what went wrong, in the seller's words, or with nothing
   const handleSave = useLastCallback(async (nextSettings: GbClientSettings) => {
     markSaving();
-    try {
-      await saveClientSettings(nextSettings);
-      await refreshServerState();
+    const error = await saveSettings(nextSettings);
+    unmarkSaving();
+    refreshServerSnapshot();
 
-      return undefined;
-    } catch (err) {
-      return getSaveErrorLabel(err instanceof GbApiError ? err.status : undefined, getErrorText(err));
-    } finally {
-      unmarkSaving();
-      refreshServerSnapshot();
-    }
+    return error;
   });
 
   if (!IS_GB_CONFIGURED) {

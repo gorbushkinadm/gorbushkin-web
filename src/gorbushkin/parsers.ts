@@ -2,6 +2,7 @@ import {
   GB_WEEKDAYS,
   type GbAuthResponse,
   type GbAutoreplyResult,
+  type GbAutoreplyStats,
   type GbAutoreplyStatus,
   type GbAutoreplyTask,
   type GbClaimReason,
@@ -167,6 +168,15 @@ export function parseIngestResponse(value: unknown): GbIngestResponse | undefine
   }
 
   return { accepted, duplicates, filtered };
+}
+
+export function parseAutoreplyStats(value: unknown): GbAutoreplyStats | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { sent_last_hour: sentLastHour, sent_today: sentToday } = value;
+  if (!isNonNegativeNumber(sentLastHour) || !isNonNegativeNumber(sentToday)) return undefined;
+
+  return { sent_last_hour: sentLastHour, sent_today: sentToday };
 }
 
 function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {

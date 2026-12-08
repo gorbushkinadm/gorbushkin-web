@@ -8,7 +8,7 @@ type OwnProps = {
   onClose: NoneToVoidFunction;
 };
 
-// The words of the link that opens it
+// The link that opens it says "Настройки" in a bar that is all about the answers; a window says of what
 const MODAL_TITLE = 'Настройки автоответов';
 
 const GorbushkinModal = ({ isOpen, onClose }: OwnProps) => {
