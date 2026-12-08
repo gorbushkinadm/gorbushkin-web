@@ -98,6 +98,34 @@ are two ways to get one:
   build without the app does, and what the button of the settings falls back to when the launch data gave no
   token.
 
+An answered notification gets a mark: the reaction ✍ on the message of the bot, put on the seller's
+behalf (`answerMark.ts`). A reaction is Telegram's own, so every app of the seller shows which requests were
+answered, and this one is among those an account without Premium may put. Three rules shape it:
+
+- Only after the whole answer has gone. The queue asks for the mark when the outcome of the task is `sent`,
+  which for a long text is after its last part; an answer that was refused, failed or is not known to have
+  gone is not marked. The mark is asked for after the report and is not waited for: it holds neither the
+  report nor the next answer, and what becomes of it never changes the outcome of the task.
+- Only on the notification of that very request. The claim does not say which one that is: when the server
+  has not stored the notification of a message yet, it hands out another waiting request of the same author
+  (`pickClaims` of `notification_api`). So the message the claim came from is checked: it has to link to the
+  request of the task (`message_link`, compared by the rules of `telegramLinkKey` of the server, which
+  `getLinkKey` repeats and whose test cases its test repeats). When it does not, or when no message has
+  claimed the task, as in a manual check, the notification is looked for by that link among the incoming
+  messages of the bots: in the state, then in the latest 100 Telegram gives, read once for all the tasks of
+  one check. A request without a link of its own is known by the link to its author and by its text in the
+  notification, and is marked only on the message that claimed it: two requests of one author can read
+  the same, and nothing would tell their notifications apart.
+- Nothing of the seller's is taken off for nothing. A mark that is there is not sent again: the regular
+  action of the client would take it off. Telegram takes the whole set of an account's reactions at once,
+  so what the seller has put goes with the mark as far as the limit of the account lets it (one reaction,
+  three with Premium), the oldest pushed out, as when a reaction is added by hand.
+
+The reaction is spelled the way the list Telegram has sent spells it: a variation selector may follow the
+sign. This client draws it once Telegram has taken it. A mark that could not be put leaves a line in the
+journal, "Отметка ✍ на уведомлении", with what went wrong: the notification was not found, or the answer
+of Telegram. The consent to the auto-reply tells the seller about the mark.
+
 The folder of the answers is a chat folder of Telegram named "🤖Re" (`FOLDER_TITLE`), with the icon of
 the check mark emoji (`FOLDER_EMOTICON` in `folder.ts`). Telegram keeps an emoji for the icon, and every
 app draws it its own way, out of a short list it has pictures for: this one is a speech bubble with a check
@@ -367,6 +395,11 @@ real bot.
    | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. "Проверить сейчас" in the journal of the client answers it within 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
    | `live.py approve <chat id>` | Approves a group for forwarding, by its bare id as in `t.me/c/<id>/<message>` |
    | `live.py status` | Shows what the client reported and what it sent into the queue |
+
+No bot sends a message about a notification stored by `notify`, so the answer of such a check gets no
+mark, and the journal says the notification was not found. To see the mark, give `notify` a
+`--message-link` and make the bot of the check send the account a message with that link, in a button or
+in the text: the client answers when the message comes and puts ✍ on it.
 
 `notify` makes the client send a real message to a real person, the one named by `--to`. That person has to
 be a second account of one's own.

@@ -15,10 +15,12 @@ const mocks = vi.hoisted(() => ({
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
+  markAnswered: vi.fn(),
   noteAnsweredChat: vi.fn(),
   onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
+  resetAnswerMarks: vi.fn(),
   resetBuyerSearch: vi.fn(),
   sendText: vi.fn(),
 }));
@@ -26,6 +28,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../global', () => ({
   getGlobal: () => ({ currentUserId: '1000' }),
   getActions: () => ({ openChat: mocks.openChat }),
+}));
+vi.mock('./answerMark', () => ({
+  markAnswered: mocks.markAnswered,
+  resetAnswerMarks: mocks.resetAnswerMarks,
 }));
 vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
@@ -86,6 +92,10 @@ function claimWith(...tasks: GbAutoreplyTask[]) {
   mocks.claimAutoreply.mockResolvedValueOnce({ tasks, reason: '' });
 }
 
+function getMarkEntries() {
+  return mocks.addJournalEntry.mock.calls.map(([, entry]) => entry).filter(({ type }) => type === 'mark');
+}
+
 function getReports() {
   return mocks.reportResult.mock.calls.map(([report]) => report);
 }
@@ -126,6 +136,7 @@ beforeEach(() => {
 
   mocks.claimAutoreply.mockResolvedValue(EMPTY);
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
+  mocks.markAnswered.mockResolvedValue({ status: 'set' });
   mocks.sendText.mockResolvedValue({ status: 'sent', message: {} });
   mocks.getIsOnline.mockReturnValue(true);
   mocks.getJwt.mockReturnValue('jwt');
@@ -767,6 +778,135 @@ describe('Outcome of a task', () => {
 
     expect(mocks.sendText).toHaveBeenCalledTimes(2);
     expect(getReports()).toEqual([{ notification_id: 1, status: 'unknown', detail: 'part 2/2' }]);
+  });
+});
+
+describe('Mark of an answered notification', () => {
+  test('Marks the message of the bot the claim came from, after the answer has gone and is reported', async () => {
+    const { handleAutoReplyMessage } = await start();
+    claimWith(buildTask(1));
+    const claimedAt = Date.now();
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await flush();
+
+    expect(mocks.markAnswered).toHaveBeenCalledTimes(1);
+    expect(mocks.markAnswered).toHaveBeenCalledWith(buildTask(1), {
+      botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
+    }, claimedAt);
+
+    const [markOrder] = mocks.markAnswered.mock.invocationCallOrder;
+    expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(markOrder);
+    expect(mocks.reportResult.mock.invocationCallOrder[0]).toBeLessThan(markOrder);
+    // A mark that is put leaves nothing in the journal but the answer itself
+    expect(getMarkEntries()).toEqual([]);
+  });
+
+  test('Gives each answer the message of its own claim', async () => {
+    const { handleAutoReplyMessage } = await start();
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    handleAutoReplyMessage(buildBotMessage(4822));
+    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+
+    expect(mocks.markAnswered.mock.calls.map(([task, hint]) => [task.notification_id, hint.botMessageId])).toEqual([
+      [1, 4821],
+      [2, 4822],
+    ]);
+  });
+
+  test('Names no message for an answer of a manual check', async () => {
+    const { checkNow } = await start();
+    claimWith(buildTask(1));
+
+    await checkNow();
+    await flush();
+
+    expect(mocks.markAnswered).toHaveBeenCalledWith(buildTask(1), {}, expect.any(Number));
+  });
+
+  test.each([
+    ['is not known to have gone', { status: 'unknown' }],
+    ['was refused', { status: 'failed', error: 'USER_PRIVACY_RESTRICTED' }],
+    ['failed', { status: 'failed', error: 'CHAT_WRITE_FORBIDDEN' }],
+  ])('Marks nothing when the answer %s', async (_, sendResult) => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce(sendResult);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await vi.advanceTimersByTimeAsync(600000);
+
+    expect(mocks.markAnswered).not.toHaveBeenCalled();
+  });
+
+  test('Marks nothing when the buyer is not found', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.findBuyer.mockResolvedValueOnce(undefined);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await flush();
+
+    expect(mocks.markAnswered).not.toHaveBeenCalled();
+  });
+
+  test('Marks a long answer once, after its last part', async () => {
+    const { handleAutoReplyMessage } = await start();
+    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}\n${'c'.repeat(10)}`));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await flush();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(3);
+    expect(mocks.markAnswered).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText.mock.invocationCallOrder[2]).toBeLessThan(mocks.markAnswered.mock.invocationCallOrder[0]);
+  });
+
+  test('Marks nothing when only a part of a long answer has gone', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce({ status: 'sent', message: {} });
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_90' });
+    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}`));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await vi.advanceTimersByTimeAsync(600000);
+
+    expect(mocks.markAnswered).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ status: 'noMessage' }, { status: 'noMessage', detail: undefined }],
+    [{ status: 'failed', error: 'REACTION_INVALID' }, { status: 'failed', detail: 'REACTION_INVALID' }],
+  ])('Writes a mark that was not put (%j) into the journal and leaves the answer as sent', async (result, entry) => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.markAnswered.mockResolvedValueOnce(result);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await flush();
+
+    expect(getMarkEntries()).toEqual([expect.objectContaining({ type: 'mark', notificationId: 1, ...entry })]);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+    expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
+      type: 'autoreply', status: 'sent', notificationId: 1,
+    }));
+  });
+
+  test('Does not hold the next answer while Telegram is silent about the mark', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.markAnswered.mockReturnValueOnce(new Promise(() => {}));
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    handleAutoReplyMessage(buildBotMessage(4822));
+    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+
+    expect(getReports().map(({ notification_id: id, status }) => [id, status])).toEqual([[1, 'sent'], [2, 'sent']]);
+    expect(mocks.markAnswered).toHaveBeenCalledTimes(2);
   });
 });
 

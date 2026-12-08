@@ -5,6 +5,7 @@ import type { GbAutoreplyTask, GbClaimReason, GbClaimRequest } from './types';
 
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
+import { markAnswered, resetAnswerMarks } from './answerMark';
 import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
@@ -108,6 +109,7 @@ export function stopAutoReply() {
   cooldownUntil = undefined;
   // The next start may be for another account
   resetBuyerSearch();
+  resetAnswerMarks();
   notifyListeners();
 }
 
@@ -269,6 +271,8 @@ async function processQueue() {
       const outcome = await runTask(item);
       lastTaskAt = performance.now();
       finishTask(item.task, outcome);
+      // Only an answer that has gone whole is marked, and its mark holds neither the report nor the queue
+      if (outcome.status === 'sent') void markTask(item);
 
       if (outcome.status === 'spam_limited') {
         // Telegram has limited the account: every further message would only make it worse
@@ -353,6 +357,22 @@ function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutco
     notificationId: task.notification_id,
     peerId,
     detail,
+  });
+}
+
+// The seller sees which notifications were answered in any Telegram client, not only in this one.
+// A mark that could not be put leaves a line in the journal: the answer itself is not in question.
+async function markTask({ task, hint, claimedAt }: QueueItem) {
+  const result = await markAnswered(task, hint, claimedAt);
+  logGb('Answer mark', task.notification_id, result.status);
+  if (result.status === 'set' || result.status === 'kept') return;
+
+  void addJournalEntry(getGlobal().currentUserId, {
+    date: Date.now(),
+    type: 'mark',
+    status: result.status,
+    notificationId: task.notification_id,
+    detail: result.status === 'failed' ? result.error : undefined,
   });
 }
 

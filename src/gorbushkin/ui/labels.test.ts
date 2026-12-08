@@ -4,6 +4,7 @@ import type { FolderState } from '../folder';
 import type { GbClientConfig, GbClientSettings } from '../types';
 
 import {
+  ANSWER_MARK_SIGN,
   FOLDER_CONSENT_HINT,
   FOLDER_HINT,
   FOLDER_TITLE,
@@ -181,6 +182,19 @@ describe('Journal', () => {
     expect(getJournalOutcomeLabel({ type: 'bound' })).toBe('Подключено');
     expect(getJournalEventLabel({ type: 'bindingFailed' })).toBe('Подключение к боту');
     expect(getJournalOutcomeLabel({ type: 'bindingFailed' })).toBe('Ошибка');
+  });
+
+  test.each([
+    ['noMessage', 'Не поставлена: уведомление бота не найдено'],
+    ['failed', 'Не поставлена'],
+  ])('Names a mark that was not put on an answered notification (%s)', (status, label) => {
+    expect(getJournalEventLabel({ type: 'mark' })).toBe(`Отметка ${ANSWER_MARK_SIGN} на уведомлении`);
+    expect(getJournalOutcomeLabel({ type: 'mark', status })).toBe(label);
+    expect(getIsJournalFailure({ type: 'mark', status })).toBe(true);
+  });
+
+  test('Uses the writing hand without a variation selector as the sign of the mark', () => {
+    expect(Array.from(ANSWER_MARK_SIGN).map((char) => char.codePointAt(0))).toEqual([0x270D]);
   });
 
   test('Shows what it does not know as it is', () => {

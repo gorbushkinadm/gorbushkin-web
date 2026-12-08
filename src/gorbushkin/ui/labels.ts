@@ -109,6 +109,13 @@ export const FOLDER_EDIT_FAILED = `Не удалось изменить папк
 export const FOLDER_LAST_CHAT = `Это последний чат папки «${FOLDER_TITLE}» в Telegram, а пустую папку Telegram `
   + 'не сохраняет.';
 
+// The reaction the client puts on a notification of the bot it has answered
+export const ANSWER_MARK_SIGN = '\u270D';
+const MARK_JOURNAL_LABELS: Record<string, string> = {
+  noMessage: 'Не поставлена: уведомление бота не найдено',
+  failed: 'Не поставлена',
+};
+
 const FOLDER_FAILURES = new Set<string>(['noRoom', 'noBot', 'failed', 'notSaved']);
 const FOLDER_JOURNAL_LABELS: Record<string, string> = {
   created: 'Создана',
@@ -270,6 +277,7 @@ export function getSaveErrorLabel(status: number | undefined, message: string) {
 // What happened, for a journal line
 export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
   if (type === 'autoreply') return 'Автоответ';
+  if (type === 'mark') return `Отметка ${ANSWER_MARK_SIGN} на уведомлении`;
   if (type === 'bound' || type === 'bindingFailed') return 'Подключение к боту';
   if (type === 'folder') return 'Папка диалогов';
 
@@ -281,6 +289,7 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
   if (type === 'bound') return 'Подключено';
   if (type === 'bindingFailed') return 'Ошибка';
   if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
+  if (type === 'mark') return (status && MARK_JOURNAL_LABELS[status]) || status || '';
 
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
 }
@@ -288,7 +297,8 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
 export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
   if (type === 'folder') return Boolean(status && FOLDER_FAILURES.has(status));
 
-  return type === 'bindingFailed' || (type === 'autoreply' && status !== 'sent');
+  // Only the marks that could not be put get into the journal
+  return type === 'bindingFailed' || type === 'mark' || (type === 'autoreply' && status !== 'sent');
 }
 
 // The name the seller knows the buyer by, or at least their id
