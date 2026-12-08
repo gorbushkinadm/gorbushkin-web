@@ -142,7 +142,7 @@ describe('Consent to the auto-reply', () => {
 
     const box = dialog.querySelector('.checkbox')!;
     expect(box.textContent).toBe(CONSENT_LABEL);
-    expect(box.getAttribute('title')).toContain('«Автоответы»');
+    expect(box.getAttribute('title')).toContain('«🤖Re»');
     expect(box.getAttribute('aria-checked')).toBe('true');
 
     getButton(dialog, 'Включить').click();

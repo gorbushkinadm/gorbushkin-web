@@ -88,7 +88,8 @@ vi.mock('./storage', () => ({
 
 const USER_ID = '1000';
 const FOLDER_ID = 2;
-const TITLE = 'Автоответы';
+const TITLE = '🤖Re';
+const EMOTICON = '✅';
 const FLUSH_DELAY_MS = 20000;
 const RECHECK_DELAY_MS = 30000;
 
@@ -354,7 +355,9 @@ describe('Making the folder', () => {
   test('Makes it with the bot pinned, tells the app and the server, and writes it down', async () => {
     const { getFolderState } = await start();
 
-    expect(mocks.callApi).toHaveBeenCalledWith('createGbChatFolder', { title: TITLE, pinnedPeer: mocks.BOT });
+    expect(mocks.callApi).toHaveBeenCalledWith('createGbChatFolder', {
+      title: TITLE, emoticon: EMOTICON, pinnedPeer: mocks.BOT,
+    });
     expect(telegram[FOLDER_ID]).toMatchObject({ title: { text: TITLE }, pinnedChatIds: [mocks.BOT.id] });
     expect(server.folderId).toBe(FOLDER_ID);
 

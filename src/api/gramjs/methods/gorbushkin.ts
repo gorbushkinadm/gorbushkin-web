@@ -155,7 +155,14 @@ export async function fetchGbBotAppLaunchUrl({ bot, appName }: { bot: ApiUser; a
 
 // A new chat folder with one pinned chat, put right after "all chats". An account without Premium cannot
 // move "all chats" from the first place, so there the folder is the second one in every app of the account.
-export async function createGbChatFolder({ title, pinnedPeer }: { title: string; pinnedPeer: GbFolderPeer }) {
+export async function createGbChatFolder({
+  title, emoticon, pinnedPeer,
+}: {
+  title: string;
+  // The emoji the apps draw the icon of the folder by
+  emoticon?: string;
+  pinnedPeer: GbFolderPeer;
+}) {
   const result = await invokeRequest(new GramJs.messages.GetDialogFilters(), { shouldThrow: true });
   if (!result) return undefined;
 
@@ -166,6 +173,7 @@ export async function createGbChatFolder({ title, pinnedPeer }: { title: string;
   const filter = new GramJs.DialogFilter({
     id,
     title: new GramJs.TextWithEntities({ text: title, entities: [] }),
+    emoticon,
     pinnedPeers: [buildInputPeer(pinnedPeer.id, pinnedPeer.accessHash)],
     includePeers: [],
     excludePeers: [],

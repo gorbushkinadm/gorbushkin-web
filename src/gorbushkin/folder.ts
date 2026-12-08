@@ -39,6 +39,10 @@ const FLUSH_DELAY_MS = 20000;
 // A folder that is not in the list of Telegram is looked for once more before it is taken for removed
 const RECHECK_DELAY_MS = 30000;
 const TOO_MANY_FOLDERS_ERROR = 'DIALOG_FILTERS_TOO_MUCH';
+// The icon of the folder. Telegram keeps an emoji for it, and an app that shows icons of folders draws
+// the emoji its own way, out of a short list it has pictures for: this one is a speech bubble in the
+// web apps and a speech bubble with a dot in Telegram Desktop. No app has a bubble with a check mark.
+const FOLDER_EMOTICON = '✅';
 
 export type FolderStatus =
   // The seller has not switched the folder on, or the server knows no folders
@@ -465,6 +469,7 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   try {
     created = await callApi('createGbChatFolder', {
       title: FOLDER_TITLE,
+      emoticon: FOLDER_EMOTICON,
       pinnedPeer: { id: bot.id, accessHash: bot.accessHash },
     });
   } catch (err) {

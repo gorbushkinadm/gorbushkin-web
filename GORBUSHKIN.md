@@ -66,7 +66,10 @@ are two ways to get one:
   build without the app does, and what the button of the window falls back to when the launch data gave no
   token.
 
-The folder of the answers is a chat folder of Telegram named "Автоответы". The client makes it when the
+The folder of the answers is a chat folder of Telegram named "🤖Re" (`FOLDER_TITLE`), with the icon of
+the check mark emoji (`FOLDER_EMOTICON` in `folder.ts`): a speech bubble in the web apps, a speech bubble
+with a dot in Telegram Desktop, and nothing on a phone, which shows the names alone. Telegram has a
+short list of such icons, and a bubble with a check mark is not among them. The client makes it when the
 seller agrees: in the consent to the auto-reply, where the box is checked from the start, or by the switch
 of the window. It goes right after "all chats", with the bot pinned, and every dialog the auto-reply answers
 in is added to it. The folder is Telegram's own, so every app of the seller shows it. Telegram saves a folder

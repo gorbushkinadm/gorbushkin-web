@@ -155,7 +155,7 @@ describe('Folder of the answers', () => {
   });
 
   test.each<[FolderState, string]>([
-    [{ status: 'ready' }, 'Папка «Автоответы» есть в Telegram'],
+    [{ status: 'ready' }, 'Папка «🤖Re» есть в Telegram'],
     [{ status: 'waiting' }, 'Включено, ждёт ответа сервера'],
     [{ status: 'off' }, 'Включено, ждёт ответа сервера'],
     [{ status: 'noBot' }, 'Папка не создана: бот не найден в Telegram.'],

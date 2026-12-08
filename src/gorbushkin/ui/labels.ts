@@ -73,7 +73,7 @@ export const AUTOREPLY_STATUS_LABELS: Record<GbAutoreplyStatus, string> = {
 };
 
 // The name the folder of the answers gets in Telegram, which takes 12 characters for it
-export const FOLDER_TITLE = 'Автоответы';
+export const FOLDER_TITLE = '🤖Re';
 export const FOLDER_SWITCH_LABEL = 'Собирать диалоги автоответчика в отдельную папку';
 export const FOLDER_HINT = `Папка «${FOLDER_TITLE}» появится во всех ваших приложениях Telegram, второй после `
   + '«Все чаты». В ней закреплён бот и собраны диалоги, в которых ответил автоответчик. Telegram ограничивает '

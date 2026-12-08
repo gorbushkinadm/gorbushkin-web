@@ -17,7 +17,7 @@ vi.mock('../updates/apiUpdateEmitter', () => ({ sendApiUpdate: mocks.sendApiUpda
 const { editGbChatFolder, saveGbChatFolder } = await import('./gorbushkin');
 
 const FOLDER_ID = 2;
-const TITLE = 'Автоответы';
+const TITLE = '🤖Re';
 // The key Telegram itself names a chat of the folder by, and the one this session has for a chat
 const TELEGRAM_HASH = '900';
 const SESSION_HASH = '100';
