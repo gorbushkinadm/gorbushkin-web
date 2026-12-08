@@ -622,7 +622,7 @@ describe('Full folder', () => {
     knowUsers('701', '702', '703', '704', '705');
   });
 
-  test('Gives up the oldest dialog of the client, which stays in the folder of this client', async () => {
+  test('Gives up its oldest chat, which stays in the folder of this client', async () => {
     haveFolder(['701', '702', '703']);
     remember(701);
     remember(702);
@@ -663,8 +663,10 @@ describe('Full folder', () => {
     expect(markIndex).toBeLessThan(log.indexOf('telegram:editGbChatFolder'));
   });
 
-  test('Never gives up a chat the seller put there themselves', async () => {
-    haveFolder(['900', '701', '702']);
+  test('Gives up a chat the seller put there themselves when that one is the oldest', async () => {
+    // The folder of Telegram names them in another order than they got there
+    haveFolder(['701', '900', '702']);
+    remember(900);
     remember(701);
     remember(702);
     const { noteAnsweredChat } = await start();
@@ -672,18 +674,32 @@ describe('Full folder', () => {
     noteAnsweredChat('704');
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['900', '702', '704']);
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702', '704']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['900'] });
   });
 
-  test('Keeps a new dialog in the folder of this client when all of the folder is the seller’s own', async () => {
+  test('Gives up a chat of a folder the seller has filled in another app', async () => {
     haveFolder(['900', '901', '902']);
     const { noteAnsweredChat, getFolderState } = await start();
 
     noteAnsweredChat('704');
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['901', '902', '704']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['900'] });
+    expect(getFolderState()).toEqual({ status: 'ready' });
+  });
+
+  test('Keeps a new dialog in the folder of this client when all of the folder is pinned', async () => {
+    haveFolder();
+    telegram[FOLDER_ID].pinnedChatIds = [mocks.BOT.id, '900', '901', '902'];
+    const { noteAnsweredChat, getFolderState } = await start();
+
+    noteAnsweredChat('704');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
     expect(getCallCount('editGbChatFolder')).toBe(0);
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['900', '901', '902']);
+    expect(telegram[FOLDER_ID].pinnedChatIds).toEqual([mocks.BOT.id, '900', '901', '902']);
     expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['704'] });
     expect(getFolderState()).toEqual({ status: 'ready' });
   });
@@ -771,6 +787,37 @@ describe('Changes made in another app', () => {
     expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
   });
 
+  test('A chat the seller put into the folder gets its place among the others, the newest of them', async () => {
+    // A person and a basic group
+    haveFolder(['900', '701', '-42']);
+    remember(701);
+    await start();
+
+    expect(mocks.updateFolder).toHaveBeenCalledTimes(1);
+    expect(mocks.updateFolder).toHaveBeenCalledWith({
+      chats: [{ chat_id: 900, in_telegram: true, fresh: true }, { chat_id: -42, in_telegram: true, fresh: true }],
+    });
+    expect(readServer().chats.map((chat) => chat.chat_id)).toEqual([701, 900, -42]);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+  });
+
+  test('A chat the seller put into the folder is reported once', async () => {
+    haveFolder(['900']);
+    await start();
+    await refresh();
+
+    expect(mocks.updateFolder).toHaveBeenCalledTimes(1);
+  });
+
+  test('A chat the seller pinned there is not reported: it never makes way', async () => {
+    haveFolder(['701']);
+    telegram[FOLDER_ID].pinnedChatIds = [mocks.BOT.id, '900'];
+    remember(701);
+    await start();
+
+    expect(mocks.updateFolder).not.toHaveBeenCalled();
+  });
+
   test('A dialog the seller pinned in the folder counts as being there', async () => {
     haveFolder(['702']);
     telegram[FOLDER_ID].pinnedChatIds = [mocks.BOT.id, '701'];
@@ -804,9 +851,29 @@ describe('Folder removed in Telegram', () => {
     expect(getJournalStatuses()).toEqual(['removed']);
   });
 
+  test('A folder of the seller is not taken for it by one chat they have put into both', async () => {
+    server.folderId = FOLDER_ID;
+    remember(701);
+    remember(900);
+    telegram[FOLDER_ID] = {
+      id: FOLDER_ID, title: { text: 'Работа' }, includedChatIds: ['900', '901', '902'], excludedChatIds: [],
+    };
+
+    await start();
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['900', '901', '902']);
+    expect(server.folderId).toBeUndefined();
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+  });
+
   test.each([
     ['the bot', { pinnedChatIds: ['555'], includedChatIds: ['900'] }],
-    ['a dialog the client has answered in', { includedChatIds: ['701'] }],
+    ['the chats the server keeps for it', { includedChatIds: ['701'] }],
+    // A pinned chat the server has not heard of counts for neither side
+    ['the chats the server keeps for it, as many as the others', {
+      pinnedChatIds: ['950'], includedChatIds: ['701', '900'],
+    }],
   ])('A renamed folder is known by %s', async (_, chats) => {
     server.folderId = FOLDER_ID;
     remember(701);

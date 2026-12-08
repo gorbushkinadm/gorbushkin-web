@@ -21,7 +21,7 @@ import { logGb } from './log';
 // - they save a folder whole, built from the chats this tab happens to know, and the folder of the answers is
 //   full of old dialogs a fresh session has not seen;
 // - they know nothing of the dialogs the folder is shown with that the folder of Telegram does not name;
-// - a full folder is a refusal for them, and here the oldest dialog the client has put there makes way.
+// - a full folder is a refusal for them, and here the oldest chat that is not pinned makes way.
 //
 // So the handlers of the app hand this folder over to the functions below. Unlike the service (`folder.ts`)
 // these work in any tab, the one the seller clicks in: all they need is the folder as the tab shows it.
@@ -122,20 +122,20 @@ async function takeIn(folderId: number, chatId: string, shouldPin: boolean, tabI
     const limit = selectCurrentLimit(global, 'dialogFiltersChats');
 
     if (new Set([...pinnedIds, ...includedIds]).size >= limit) {
-      // Which dialogs the client has put into the folder, and in which order, only the server knows
+      // In which order the chats got into the folder only the server knows
       const kept = await fetchFolder();
       const plan = planFolderChange({
         pinnedIds,
         includedIds,
         // The seller is asking for this very chat, whatever the folder excluded before
         excludedIds: [],
-        ownIds: kept.chats.map((chat) => String(chat.chat_id)),
+        keptIds: kept.chats.map((chat) => String(chat.chat_id)),
         newIds: [chatId],
         limit,
       });
 
       if (!plan.addIds.length) {
-        // Every chat of the folder is pinned or was put there by the seller: there is nothing to move out
+        // Every chat of the folder is pinned, and a pinned chat is never moved out
         getActions().openLimitReachedModal({ limit: 'dialogFiltersChats', tabId });
         return;
       }
@@ -143,7 +143,7 @@ async function takeIn(folderId: number, chatId: string, shouldPin: boolean, tabI
       evictIds = plan.evictIds;
       if (evictIds.length) {
         // As the service does: marked as moved out before they are, so that a tab closed in between does
-        // not make them look like dialogs the seller took out. Shown at once, they never leave the screen.
+        // not make them look like chats the seller took out. Shown at once, they never leave the screen.
         show(currentUserId, await updateFolder({
           chats: evictIds.map((id) => ({ chat_id: Number(id), in_telegram: false })),
         }));
@@ -168,8 +168,14 @@ async function takeIn(folderId: number, chatId: string, shouldPin: boolean, tabI
     throw new Error(NO_KEY_ERROR);
   }
 
-  // The service would put the mark right at its next look, which is minutes away
-  if (isExtra) await tellServer(currentUserId, { chats: [{ chat_id: Number(chatId), in_telegram: true }] });
+  // The service would tell the server the same at its next look, which is minutes away
+  if (!isNamed && !shouldPin) {
+    // The chat the seller has just put in is the newest of the folder, and the last one to make way
+    await tellServer(currentUserId, { chats: [{ chat_id: Number(chatId), in_telegram: true, fresh: true }] });
+  } else if (isExtra) {
+    // A pinned chat never makes way, so only the mark changes
+    await tellServer(currentUserId, { chats: [{ chat_id: Number(chatId), in_telegram: true }] });
+  }
 }
 
 async function unpin(folderId: number, chatId: string) {
@@ -194,9 +200,6 @@ async function takeOut(folderId: number, chatId: string) {
     const updatedFolder = await callApi('editGbChatFolder', { id: folderId, removeIds: [chatId] });
     if (updatedFolder) showInTelegram(folderId, updatedFolder);
   }
-
-  // The server keeps the dialogs with people alone
-  if (!isUserId(chatId)) return;
 
   const update = { removed: [Number(chatId)] };
   if (isExtra) {

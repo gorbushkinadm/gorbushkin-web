@@ -9,7 +9,7 @@ function plan(input: Partial<FolderPlanInput>) {
     pinnedIds: [BOT],
     includedIds: [],
     excludedIds: [],
-    ownIds: [],
+    keptIds: [],
     newIds: [],
     limit: 5,
     ...input,
@@ -18,19 +18,19 @@ function plan(input: Partial<FolderPlanInput>) {
 
 describe('Folder with room', () => {
   test('Takes every new dialog and gives nothing up', () => {
-    expect(plan({ includedIds: ['a'], ownIds: ['a'], newIds: ['b', 'c'] })).toEqual({
+    expect(plan({ includedIds: ['a'], keptIds: ['a'], newIds: ['b', 'c'] })).toEqual({
       addIds: ['b', 'c'], evictIds: [], presentIds: [], overflowIds: [],
     });
   });
 
   test('Fills the last place without taking anything out', () => {
-    expect(plan({ includedIds: ['a', 'b', 'c'], ownIds: ['a', 'b', 'c'], newIds: ['d'] })).toEqual({
+    expect(plan({ includedIds: ['a', 'b', 'c'], keptIds: ['a', 'b', 'c'], newIds: ['d'] })).toEqual({
       addIds: ['d'], evictIds: [], presentIds: [], overflowIds: [],
     });
   });
 
   test('Has nothing to do for a dialog that is there already, pinned or not', () => {
-    expect(plan({ includedIds: ['a'], ownIds: ['a'], newIds: ['a', BOT] })).toEqual({
+    expect(plan({ includedIds: ['a'], keptIds: ['a'], newIds: ['a', BOT] })).toEqual({
       addIds: [], evictIds: [], presentIds: ['a', BOT], overflowIds: [],
     });
   });
@@ -47,9 +47,9 @@ describe('Folder with room', () => {
 });
 
 describe('Full folder', () => {
-  const FULL = { includedIds: ['a', 'b', 'c', 'd'], ownIds: ['a', 'b', 'c', 'd'] };
+  const FULL = { includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'd'] };
 
-  test('Gives up the oldest dialog of the client for a new one', () => {
+  test('Gives up its oldest chat for a new one', () => {
     expect(plan({ ...FULL, newIds: ['e'] })).toEqual({
       addIds: ['e'], evictIds: ['a'], presentIds: [], overflowIds: [],
     });
@@ -67,16 +67,29 @@ describe('Full folder', () => {
     });
   });
 
-  test('Never takes out a chat the seller added themselves', () => {
-    // `m1` and `m2` stand first in the folder, and only `a` and `b` came from the client
-    expect(plan({ includedIds: ['m1', 'm2', 'a', 'b'], ownIds: ['a', 'b'], newIds: ['e'] })).toEqual({
+  test('Gives up a chat the seller has put in when that one is the oldest', () => {
+    // The folder of Telegram names them in another order than they got there
+    expect(plan({ includedIds: ['a', 'b', 'm', 'c'], keptIds: ['m', 'a', 'b', 'c'], newIds: ['e'] })).toEqual({
+      addIds: ['e'], evictIds: ['m'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('Takes a chat the server has not heard of for newer than the ones it keeps', () => {
+    // `m1` and `m2` stand first in the folder, and the seller has put them in a moment ago, in another app
+    expect(plan({ includedIds: ['m1', 'm2', 'a', 'b'], keptIds: ['a', 'b'], newIds: ['e'] })).toEqual({
       addIds: ['e'], evictIds: ['a'], presentIds: [], overflowIds: [],
     });
   });
 
-  test('Never takes out a pinned chat, the client’s own included', () => {
+  test('Gives up the chats the server has not heard of in the order the folder names them', () => {
+    expect(plan({ includedIds: ['m1', 'a', 'm2', 'm3'], keptIds: ['a'], newIds: ['e', 'f', 'g'] })).toEqual({
+      addIds: ['e', 'f', 'g'], evictIds: ['a', 'm1', 'm2'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('Never takes out a pinned chat, however old', () => {
     expect(plan({
-      pinnedIds: [BOT, 'a'], includedIds: ['b', 'c', 'd'], ownIds: ['a', 'b', 'c', 'd'], newIds: ['e'],
+      pinnedIds: [BOT, 'a'], includedIds: ['b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'd'], newIds: ['e'],
     })).toEqual({
       addIds: ['e'], evictIds: ['b'], presentIds: [], overflowIds: [],
     });
@@ -84,7 +97,7 @@ describe('Full folder', () => {
 
   test('Never takes out a pinned chat that Telegram names as included too', () => {
     expect(plan({
-      pinnedIds: [BOT, 'a'], includedIds: ['a', 'b', 'c', 'd'], ownIds: ['a', 'b', 'c', 'd'], newIds: ['e'],
+      pinnedIds: [BOT, 'a'], includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'd'], newIds: ['e'],
     })).toEqual({
       addIds: ['e'], evictIds: ['b'], presentIds: [], overflowIds: [],
     });
@@ -92,25 +105,25 @@ describe('Full folder', () => {
 
   test('Does not count twice a chat that Telegram names both as pinned and as included', () => {
     expect(plan({
-      pinnedIds: [BOT], includedIds: [BOT, 'a', 'b', 'c'], ownIds: ['a', 'b', 'c'], newIds: ['e'],
+      pinnedIds: [BOT], includedIds: [BOT, 'a', 'b', 'c'], keptIds: ['a', 'b', 'c'], newIds: ['e'],
     })).toEqual({
       addIds: ['e'], evictIds: [], presentIds: [], overflowIds: [],
     });
   });
 
   test('Ignores a dialog the server remembers and the folder does not name', () => {
-    expect(plan({ ...FULL, ownIds: ['gone', 'a', 'b', 'c', 'd'], newIds: ['e'] }).evictIds).toEqual(['a']);
+    expect(plan({ ...FULL, keptIds: ['gone', 'a', 'b', 'c', 'd'], newIds: ['e'] }).evictIds).toEqual(['a']);
   });
 
-  test('Is left as it is when all of it is the seller’s own', () => {
-    expect(plan({ includedIds: ['m1', 'm2', 'm3', 'm4'], newIds: ['e', 'f'] })).toEqual({
+  test('Is left as it is when all of it is pinned', () => {
+    expect(plan({ pinnedIds: [BOT, 'p1', 'p2', 'p3', 'p4'], keptIds: ['p1', 'p2'], newIds: ['e', 'f'] })).toEqual({
       addIds: [], evictIds: [], presentIds: [], overflowIds: ['e', 'f'],
     });
   });
 
   test('Takes the latest dialogs when more come than it can hold', () => {
     expect(plan({
-      includedIds: ['a', 'b'], ownIds: ['a', 'b'], newIds: ['c', 'd', 'e', 'f', 'g', 'h'], limit: 4,
+      includedIds: ['a', 'b'], keptIds: ['a', 'b'], newIds: ['c', 'd', 'e', 'f', 'g', 'h'], limit: 4,
     })).toEqual({
       addIds: ['f', 'g', 'h'], evictIds: ['a', 'b'], presentIds: [], overflowIds: ['c', 'd', 'e'],
     });
@@ -121,7 +134,7 @@ describe('Full folder', () => {
 describe('Folder over the limit', () => {
   test('Comes down to the limit with the first new dialog', () => {
     expect(plan({
-      includedIds: ['a', 'b', 'c', 'd'], ownIds: ['a', 'b', 'c', 'd'], newIds: ['e'], limit: 3,
+      includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'd'], newIds: ['e'], limit: 3,
     })).toEqual({
       addIds: ['e'], evictIds: ['a', 'b', 'c'], presentIds: [], overflowIds: [],
     });
@@ -129,15 +142,15 @@ describe('Folder over the limit', () => {
 
   test('Is not touched while there is nothing to add', () => {
     expect(plan({
-      includedIds: ['a', 'b', 'c', 'd'], ownIds: ['a', 'b', 'c', 'd'], newIds: ['a'], limit: 3,
+      includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'd'], newIds: ['a'], limit: 3,
     })).toEqual({
       addIds: [], evictIds: [], presentIds: ['a'], overflowIds: [],
     });
   });
 
-  test('Is not touched when the dialogs of the client are too few to make room', () => {
+  test('Is not touched when the chats that are not pinned are too few to make room', () => {
     expect(plan({
-      includedIds: ['m1', 'm2', 'm3', 'a'], ownIds: ['a'], newIds: ['e'], limit: 3,
+      pinnedIds: [BOT, 'p1', 'p2'], includedIds: ['a'], keptIds: ['a'], newIds: ['e'], limit: 3,
     })).toEqual({
       addIds: [], evictIds: [], presentIds: [], overflowIds: ['e'],
     });

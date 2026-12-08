@@ -24,9 +24,10 @@ import { addFolderViewRemoteListener, getJwt } from './storage';
 // auto-reply has answered in. It is made and filled by the tab of the service, and only while the seller has
 // it switched on. The folder is Telegram's own, so every app of the seller shows it.
 //
-// Telegram limits how many chats a folder names. When the folder is full, the oldest dialog this client put
-// there makes way for a new one. The server of the module remembers every dialog, the ones moved out
-// included, and this client shows the folder with all of them (`folderView.ts`).
+// Telegram limits how many chats a folder names. When the folder is full, its oldest chat that is not
+// pinned makes way for a new one, whether the client put it there or the seller did. The server of the
+// module remembers every chat of the folder, the ones moved out included, and this client shows the
+// folder with all of them (`folderView.ts`).
 
 // The dialogs answered in within this time get into the folder of Telegram by one request
 const FLUSH_DELAY_MS = 20000;
@@ -319,25 +320,34 @@ async function sync(currentRunId: number) {
 
   const global = getGlobal();
   const newIds = Array.from(pendingIds);
+  const keptIds = kept.chats.map((chat) => String(chat.chat_id));
   const plan = planFolderChange({
     pinnedIds,
     includedIds,
     excludedIds: folder.excludedChatIds,
-    // Whatever the mark of a dialog says: a mark that is behind the folder of Telegram is put right below,
-    // and until then the dialog is as much the client's own as the others
-    ownIds: kept.chats.map((chat) => String(chat.chat_id)),
+    // Whatever the mark of a chat says: a mark that is behind the folder of Telegram is put right below,
+    // and until then the chat has its place among the others all the same
+    keptIds,
     // Telegram takes a chat into a folder only with its key
     newIds: newIds.filter((id) => namedIds.has(id) || selectUser(global, id)?.accessHash),
     limit: selectCurrentLimit(global, 'dialogFiltersChats'),
   });
 
   const evictedIds = new Set(plan.evictIds);
+  // A pinned chat is never moved out, so it needs no place among the others. The dialogs just answered in
+  // are reported below, in the order of the answers.
+  const notedIds = new Set([...pinnedIds, ...keptIds, ...newIds]);
   const marks: GbFolderChatUpdate[] = [
     ...kept.chats
       .filter(({ chat_id: chatId, in_telegram: isInTelegram }) => (
         !isInTelegram && namedIds.has(String(chatId)) && !evictedIds.has(String(chatId))
       ))
       .map((chat) => ({ chat_id: chat.chat_id, in_telegram: true })),
+    // A chat the seller has put into the folder in another app. From now on it has a place among the
+    // others: the newest today, and the one to make way once all the others have come after it.
+    ...Array.from(new Set(includedIds))
+      .filter((id) => !notedIds.has(id) && !evictedIds.has(id))
+      .map((id) => ({ chat_id: Number(id), in_telegram: true, fresh: true })),
     // A dialog is marked as moved out before it is: if the tab closes in between, the dialog is found in the
     // folder of Telegram the next time and marked back. Marked after, it would look like one the seller removed.
     ...plan.evictIds.map((id) => ({ chat_id: Number(id), in_telegram: false })),
@@ -438,17 +448,24 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   return { id, folder, isNew: true };
 }
 
-// Whether the folder Telegram has under the kept id is still the one of the answers: it has the name,
-// the bot or a dialog the client has answered in
+// Whether the folder Telegram has under the kept id is still the one of the answers: it has the name or
+// the bot, or the chats the server keeps for the folder are no fewer in it than the chats the server has
+// not heard of. One chat in common is not enough: the server keeps the chats the seller has put into the
+// folder too, and a chat the seller cares for may well be in another folder of theirs. A pinned chat the
+// server does not keep counts for neither side: the service does not report the pinned ones.
 function getIsAnswersFolder(folder: ApiChatFolder, keptFolder: GbFolder) {
   if (folder.title.text === FOLDER_TITLE) return true;
 
   const global = getGlobal();
-  const ownIds = new Set(keptFolder.chats.map((chat) => String(chat.chat_id)));
+  const pinnedIds = new Set(folder.pinnedChatIds);
+  const chatIds = Array.from(new Set([...pinnedIds, ...folder.includedChatIds]));
+  if (chatIds.some((id) => selectIsGbBot(global, id))) return true;
 
-  return [...(folder.pinnedChatIds || []), ...folder.includedChatIds].some((id) => (
-    ownIds.has(id) || selectIsGbBot(global, id)
-  ));
+  const keptIds = new Set(keptFolder.chats.map((chat) => String(chat.chat_id)));
+  const keptCount = chatIds.filter((id) => keptIds.has(id)).length;
+  const unknownCount = chatIds.filter((id) => !keptIds.has(id) && !pinnedIds.has(id)).length;
+
+  return keptCount > 0 && keptCount >= unknownCount;
 }
 
 function report(update: GbFolderUpdate) {

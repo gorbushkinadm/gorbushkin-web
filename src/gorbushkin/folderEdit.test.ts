@@ -180,8 +180,8 @@ function haveFolder(includedChatIds: string[] = [], pinnedChatIds: string[] = [B
   mocks.view = { folderId: FOLDER_ID, extraChatIds: [] };
 }
 
-// A dialog the server remembers as answered in, the oldest first. One that the folder of Telegram does
-// not name is shown in the folder by the tab.
+// A chat the server keeps for the folder, the oldest first. One that the folder of Telegram does not name
+// is shown in the folder by the tab.
 function remember(chatId: number, isInTelegram = true) {
   server.rows.push({ chat_id: chatId, in_telegram: isInTelegram, added_at: ++server.clock });
   if (!isInTelegram) mocks.view.extraChatIds.push(String(chatId));
@@ -324,8 +324,10 @@ describe('Window "add to folder"', () => {
 });
 
 describe('Chat put into the folder', () => {
-  test('Gets into the folder of Telegram by one request, and the server is not asked', async () => {
+  test('Gets into the folder of Telegram by one request and is the newest chat of the folder', async () => {
     haveFolder(['701']);
+    remember(702, false);
+    remember(701);
     know('702');
 
     await putIn('702');
@@ -335,9 +337,25 @@ describe('Chat put into the folder', () => {
       id: FOLDER_ID, evictIds: [], addPeers: [{ id: '702', accessHash: 'hash702' }],
     });
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702']);
-    // The seller's own chat: the server keeps the dialogs the auto-reply answered in, and those alone
+    // With room in the folder nobody makes way, so the server is not asked which chat is the oldest
     expect(mocks.fetchFolder).not.toHaveBeenCalled();
-    expect(mocks.updateFolder).not.toHaveBeenCalled();
+    expect(log).toEqual([
+      'telegram:editGbChatFolder', 'server:{"chats":[{"chat_id":702,"in_telegram":true,"fresh":true}]}',
+    ]);
+    expect(readServer().chats.map((chat) => chat.chat_id)).toEqual([701, 702]);
+    expect(mocks.view).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+  });
+
+  test('Is in the folder for the seller when the server did not hear of it', async () => {
+    haveFolder(['701']);
+    know('702');
+    mocks.updateFolder.mockRejectedValue(new Error('offline'));
+
+    await putIn('702');
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702']);
+    // The service reports the chat at its next look
     expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
@@ -371,6 +389,7 @@ describe('Chat put into the folder', () => {
     await putIn(GROUP);
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual([CHANNEL, GROUP]);
+    expect(readServer().chats.map((chat) => chat.chat_id)).toEqual([Number(CHANNEL), Number(GROUP)]);
     expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
@@ -440,8 +459,9 @@ describe('Chat put into a full folder', () => {
     mocks.limits.dialogFiltersChats = 4;
   });
 
-  test('Takes the place of the oldest dialog the client has put there', async () => {
-    // 701 was put in by the seller; 702 and 703 were answered in, 702 earlier
+  test('Takes the place of the oldest chat of the folder', async () => {
+    // 701 got there a moment ago, in another app, and the server has not heard of it. 702 got there
+    // before 703.
     haveFolder(['701', '703', '702']);
     remember(702);
     remember(703);
@@ -457,7 +477,33 @@ describe('Chat put into a full folder', () => {
     expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
-  test('Leaves the dialog that made way in the folder as this client shows it', async () => {
+  test('Takes the place of a chat the seller put there themselves when that one is the oldest', async () => {
+    // A basic group, which only the seller could have put there
+    haveFolder(['701', GROUP, '703']);
+    remember(Number(GROUP));
+    remember(701);
+    remember(703);
+    know('704');
+
+    await putIn('704');
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '703', '704']);
+    expect(mocks.view).toEqual({ folderId: FOLDER_ID, extraChatIds: [GROUP] });
+    expect(mocks.openLimitReachedModal).not.toHaveBeenCalled();
+  });
+
+  test('Takes the place of a chat the server has not heard of when it keeps none of the folder', async () => {
+    haveFolder(['701', '702'], [BOT, '703']);
+    know('704');
+
+    await putIn('704');
+
+    expect(telegram[FOLDER_ID]).toMatchObject({ pinnedChatIds: [BOT, '703'], includedChatIds: ['702', '704'] });
+    expect(mocks.view).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+    expect(mocks.openLimitReachedModal).not.toHaveBeenCalled();
+  });
+
+  test('Leaves the chat that made way in the folder as this client shows it', async () => {
     haveFolder(['701', '702', '703']);
     remember(702);
     remember(703);
@@ -468,8 +514,8 @@ describe('Chat put into a full folder', () => {
     expect(mocks.view).toEqual({ folderId: FOLDER_ID, extraChatIds: ['702'] });
     expect(getRow(702)).toMatchObject({ in_telegram: false, added_at: 1 });
     expect(getRow(703)).toMatchObject({ in_telegram: true });
-    // The chat the seller has put in is theirs, and the server is told nothing of it
-    expect(getRow(704)).toBeUndefined();
+    // The chat the seller has put in is the newest one
+    expect(getRow(704)).toEqual({ chat_id: 704, in_telegram: true, added_at: 3 });
   });
 
   test('Marks the dialog as moved out before Telegram is asked to move it', async () => {
@@ -483,6 +529,7 @@ describe('Chat put into a full folder', () => {
     expect(log).toEqual([
       'server:{"chats":[{"chat_id":702,"in_telegram":false}]}',
       'telegram:editGbChatFolder',
+      'server:{"chats":[{"chat_id":704,"in_telegram":true,"fresh":true}]}',
     ]);
   });
 
@@ -524,8 +571,8 @@ describe('Chat put into a full folder', () => {
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['703', '704', '705']);
   });
 
-  test('Is refused with the window of the limit when every chat there is pinned or the seller’s own', async () => {
-    haveFolder(['701', '702'], [BOT, '703']);
+  test('Is refused with the window of the limit when every chat there is pinned', async () => {
+    haveFolder([], [BOT, '701', '702', '703']);
     remember(703);
     know('704');
 
@@ -621,14 +668,17 @@ describe('Chat taken out of the folder', () => {
     expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
-  test('Is no matter of the server when it is a group or a channel', async () => {
+  test('Is forgotten by the server too when it is a group or a channel', async () => {
     haveFolder([CHANNEL, GROUP, '701']);
+    remember(Number(CHANNEL));
+    remember(Number(GROUP));
+    remember(701);
 
     await takeOut(CHANNEL);
     await takeOut(GROUP);
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
-    expect(mocks.updateFolder).not.toHaveBeenCalled();
+    expect(server.rows.map((row) => row.chat_id)).toEqual([701]);
   });
 
   test('Cannot be the last chat of the folder of Telegram, which the seller is told', async () => {
@@ -698,6 +748,21 @@ describe('"Pin" and "unpin" in a folder', () => {
     await togglePinned('702');
 
     expect(telegram[FOLDER_ID]).toMatchObject({ pinnedChatIds: ['702', BOT], includedChatIds: ['701'] });
+    expect(mocks.updateFolder).not.toHaveBeenCalled();
+  });
+
+  // As in the apps of Telegram: a folder pins as many chats as it holds
+  test('Pin every chat of a full folder: the pins have no limit of their own', async () => {
+    mocks.limits.dialogFiltersChats = 4;
+    haveFolder(['701', '702', '703']);
+
+    await togglePinned('701');
+    await togglePinned('702');
+    await togglePinned('703');
+
+    expect(telegram[FOLDER_ID]).toMatchObject({ pinnedChatIds: ['703', '702', '701', BOT], includedChatIds: [] });
+    expect(mocks.openLimitReachedModal).not.toHaveBeenCalled();
+    expect(mocks.showNotification).not.toHaveBeenCalled();
     expect(mocks.updateFolder).not.toHaveBeenCalled();
   });
 

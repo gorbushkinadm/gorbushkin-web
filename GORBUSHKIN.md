@@ -44,6 +44,10 @@ box its fixed parts are placed in, and gets a `--vh` that is short of the bar
 `#portals`, stays over the whole window. No file of upstream knows about the bar, and the main menu is
 upstream's own.
 
+The bar has a light blue of its own, a dark blue in the dark theme of the app, so that it is told at a
+glance from the window of the browser above it and from the app below. Its grey and its blue for the texts
+are darker than the app's, which are picked for a white background (the same stylesheet).
+
 The window of the module binds the account to the bot, turns the auto-reply and the forwarding on, each
 after a consent, turns the folder on and off, edits the hours of the auto-reply and shows the journal of
 what the module has done (`journal.ts`). It opens in any tab; the strings of the module are in Russian and
@@ -73,34 +77,48 @@ shapes the rest:
   Telegram and changes its lists of chats alone (`folderLists.ts`). Upstream's request builds the folder
   from the chats this session happens to know and silently drops the others, a chat the seller added in
   another app among them. The changes go one at a time, each reading what the one before has saved.
-- When the folder is full, the oldest dialog the client has put there makes way for a new one
-  (`folderPlan.ts`). Pinned chats and chats the seller added themselves are never taken out. A folder that
-  is all the seller's own is left as it is.
-- The backend remembers every answered dialog, the ones moved out or never taken in included, and this
-  client shows the folder with all of them (`folderView.ts`, which upstream's folder manager asks). No other
-  app of the seller does.
+- When the folder is full, its oldest chat that is not pinned makes way for a new one (`folderPlan.ts`),
+  whether the client put it there or the seller did. A pinned chat is never taken out: pinning is how the
+  seller keeps a chat in the folder. A folder that is all pinned is left as it is.
+- The backend remembers every chat of the folder in the order they got there: the dialogs answered in,
+  the ones moved out or never taken in included, and the chats the seller has put in, groups and channels
+  too. A chat the seller put in in another app is reported at the next look of the service and is the
+  newest from then on. A pinned chat is not reported for that: it never makes way. This client shows the
+  folder with all the chats the backend remembers (`folderView.ts`, which upstream's folder manager
+  asks). No other app of the seller does.
 - The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
   from the browser storage.
 - The apps of Telegram give a new folder the first free id. So the folder under the id the backend keeps
-  is taken for the folder of the answers only while it has the name, the bot or a dialog the client has
-  answered in; any other folder under that id is the seller's own, and the client makes a folder anew.
+  is taken for the folder of the answers only while it has the name or the bot, or while the chats the
+  backend keeps are no fewer in it than the chats the backend has not heard of. One chat in common is not
+  enough: a chat the seller cares for may well be in two folders. Any other folder under that id is the
+  seller's own, and the client makes a folder anew.
 - A change of the folder that Telegram refuses is told to the seller in the window and written to the
   journal (`notSaved`); the dialogs stay in the folder as this client shows it and go to Telegram with
   the next change.
 
+How the limit counts the pinned chats is not in the documents of Telegram, which disagree: the page of
+`dialogFilter` says a folder has unlimited pinned chats, the page of folders says up to
+`dialogs_folder_pinned_limit_*`, and no page names an error for a folder over the limit. The apps of
+Telegram agree with each other, as their sources stood in December 2026: TDLib, iOS, Desktop, Android and
+Web K count the pinned and the included chats of a folder together against
+`dialog_filters_chats_limit_*`, and none has another limit for the pins of a folder
+(`dialogs_folder_pinned_limit_*` is the archive's). The module counts the same way. Upstream's own check
+counts the included chats alone. What the server itself does with a folder over the limit was not tried.
+
 The seller changes the folder by hand through the regular menus of the app, and upstream's handlers hand
 this folder over to the module (`folderEdit.ts`), in whichever tab the seller clicks:
 
-- "Add to folder" of a chat puts any chat into the folder of Telegram. Such a chat is the seller's own: the
-  backend is not told, and the chat is not moved out. Once the auto-reply answers in it, it is a dialog of
-  the client like the others, the newest of them. In a full folder the oldest dialog of the client makes
-  way for the chat; when there is none to move, upstream's window of the limit is shown. A chat is counted
-  against the limit of a folder whether it is pinned or not.
+- "Add to folder" of a chat puts any chat into the folder of Telegram. The backend is told at once, and
+  the chat is the newest of the folder: it makes way like any other once it is the oldest. In a full
+  folder the oldest chat that is not pinned makes way for it; when every chat is pinned, upstream's window
+  of the limit is shown. A chat is counted against the limit of a folder whether it is pinned or not.
 - Unticked in that window, a chat leaves the folder for good: the folder of Telegram and what the backend
   remembers, a dialog that only this client showed there included. A dialog the auto-reply answers in again
   comes back as a new one. A chat the seller deletes leaves the folder the same way.
 - "Pin" works inside the folder as in any other. A dialog the folder of Telegram did not name gets into it
-  by being pinned, and a pinned chat is never moved out.
+  by being pinned, and a pinned chat is never moved out. The module has no limit of its own for the pins:
+  a folder pins as many chats as it holds, as in the apps of Telegram.
 - The screen of the folder in the settings saves the folder whole. For this folder the save goes by
   `saveGbChatFolder`, which keeps the chats the session does not know. That screen shows the chats of the
   folder of Telegram alone and takes no chat into a full folder. It saves the chats it read when it was

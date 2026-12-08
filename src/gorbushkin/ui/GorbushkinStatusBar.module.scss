@@ -31,6 +31,17 @@
 }
 
 .root {
+  // A light blue of its own tells the bar at a glance from the window of the browser above it and from
+  // the app below. The texts get darker shades than the app has: its grey and its blue are picked for a
+  // white background and are too pale on a tinted one.
+  --gb-bar-background: #e3f1fd;
+  --gb-bar-border: #bbd9f6;
+  --gb-bar-text-secondary: #56646f;
+  --gb-bar-link: #1a6dbf;
+  --gb-bar-error: #c62828;
+  --gb-bar-button: #fff;
+  --gb-bar-button-hover: #f1f8fe;
+
   position: fixed;
   // Over the app, under everything the app shows over itself
   z-index: 1;
@@ -44,19 +55,30 @@
 
   height: var(--gb-status-bar-height);
   padding: 0 0.75rem;
-  border-bottom: 1px solid var(--color-borders);
+  border-bottom: 1px solid var(--gb-bar-border);
 
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: var(--color-text);
   white-space: nowrap;
 
-  background: var(--color-background);
+  background: var(--gb-bar-background);
 
   @media (max-width: 600px) {
     flex-wrap: wrap;
     align-content: center;
   }
+}
+
+// The same blue for the dark theme of the app
+:global(html.theme-dark) .root {
+  --gb-bar-background: #1a2a3c;
+  --gb-bar-border: #2b4058;
+  --gb-bar-text-secondary: #a9b8c7;
+  --gb-bar-link: #7db9f5;
+  --gb-bar-error: #ff6b66;
+  --gb-bar-button: #24384f;
+  --gb-bar-button-hover: #2d4561;
 }
 
 // The lock screen, the screen of a tab that has been replaced by another one: the app shows them in place
@@ -88,7 +110,7 @@
   height: 0.5rem;
   border-radius: 50%;
 
-  background: var(--color-text-secondary);
+  background: var(--gb-bar-text-secondary);
 }
 
 .working {
@@ -123,7 +145,7 @@
 }
 
 .paused {
-  background: var(--color-text-secondary);
+  background: var(--gb-bar-text-secondary);
 }
 
 .problem {
@@ -138,7 +160,7 @@
 }
 
 .failure {
-  color: var(--color-error);
+  color: var(--gb-bar-error);
 }
 
 .action {
@@ -147,26 +169,26 @@
   flex-shrink: 0;
 
   padding: 0.0625rem 0.75rem;
-  border: 1px solid var(--color-borders);
+  border: 1px solid var(--gb-bar-border);
   border-radius: 1rem;
 
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--color-text);
 
-  background: none;
+  background: var(--gb-bar-button);
 
   transition: background-color 150ms;
 
   &:hover,
   &:focus-visible {
-    background: var(--color-chat-hover);
+    background: var(--gb-bar-button-hover);
   }
 
   &:disabled {
     cursor: default;
     opacity: 0.5;
-    background: none;
+    background: var(--gb-bar-button);
   }
 }
 
@@ -176,7 +198,7 @@
 
   min-width: 0;
 
-  color: var(--color-text-secondary);
+  color: var(--gb-bar-text-secondary);
   text-overflow: ellipsis;
 }
 
@@ -210,13 +232,13 @@
   border: none;
 
   font: inherit;
-  color: var(--color-links);
+  color: var(--gb-bar-link);
 
   background: none;
 
   &:hover,
   &:focus-visible {
-    color: var(--color-links);
+    color: var(--gb-bar-link);
     text-decoration: underline;
   }
 }

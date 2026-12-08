@@ -1,19 +1,21 @@
 import type { GbFolderView } from './storage';
 import type { GbFolder } from './types';
 
-// What to change in the folder of Telegram so that the dialogs just answered in get into it.
-// Telegram limits how many chats a folder names. When there is no room, the oldest dialogs this client put
-// there make way. Pinned chats and chats the seller added themselves are never taken out.
+// What to change in the folder of Telegram so that the chats just put into it get there.
+// Telegram limits how many chats a folder names. When there is no room, the oldest chats of the folder make
+// way, whoever put them there: the client that answered in them or the seller. A pinned chat is never
+// taken out: pinning is how the seller keeps a chat in the folder.
 
 export type FolderPlanInput = {
   // What the folder of Telegram names now
   pinnedIds: string[];
   includedIds: string[];
   excludedIds: string[];
-  // The dialogs the client has answered in, the oldest first. The ones of them the folder names are
-  // the only chats that can be taken out of it.
-  ownIds: string[];
-  // The dialogs to add, in the order they were answered in
+  // The chats the server keeps for the folder, the oldest first: the dialogs the client has answered in
+  // and the chats the seller has put in. A chat of the folder that the server does not keep got there a
+  // moment ago, in another app of the seller, and is newer than all of these.
+  keptIds: string[];
+  // The chats to add, in the order they were answered in
   newIds: string[];
   // How many chats one folder may name, the pinned ones counted
   limit: number;
@@ -31,7 +33,7 @@ export type FolderPlan = {
 };
 
 export function planFolderChange({
-  pinnedIds, includedIds, excludedIds, ownIds, newIds, limit,
+  pinnedIds, includedIds, excludedIds, keptIds, newIds, limit,
 }: FolderPlanInput): FolderPlan {
   const pinned = new Set(pinnedIds);
   const included = new Set(includedIds);
@@ -50,8 +52,15 @@ export function planFolderChange({
 
   const namedCount = new Set([...pinnedIds, ...includedIds]).size;
   const isNew = new Set(uniqueNewIds);
+  const kept = new Set(keptIds);
   // A dialog answered in again is among the new ones and is not the one to go
-  const evictableIds = ownIds.filter((id) => included.has(id) && !pinned.has(id) && !isNew.has(id));
+  const movableIds = new Set(includedIds.filter((id) => !pinned.has(id) && !isNew.has(id)));
+  // The oldest first. Among the chats the server does not keep yet, the folder of Telegram has the ones
+  // put in later closer to its end.
+  const evictableIds = Array.from(new Set([
+    ...keptIds.filter((id) => movableIds.has(id)),
+    ...includedIds.filter((id) => movableIds.has(id) && !kept.has(id)),
+  ]));
 
   // With a limit that got lower than the folder is, as after the end of Premium, Telegram takes no change
   // that leaves the folder over it, so the dialogs over the limit go out with the first change
@@ -59,7 +68,8 @@ export function planFolderChange({
   const evictIds = neededCount > 0 ? evictableIds.slice(0, neededCount) : [];
   const roomCount = limit - (namedCount - evictIds.length);
   if (roomCount <= 0) {
-    // Taking dialogs out would make no room for a new one, so the folder is left as it is
+    // Only pinned chats are left, and taking the others out makes no room for a new one: the folder is
+    // left as it is
     return {
       addIds: [], evictIds: [], presentIds, overflowIds: [...refusedIds, ...candidateIds],
     };
