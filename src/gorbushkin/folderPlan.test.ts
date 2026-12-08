@@ -159,6 +159,109 @@ describe('Folder over the limit', () => {
   });
 });
 
+// Moved out of the folder of Telegram to make room earlier
+describe('Chats that may come back', () => {
+  // The bot and four chats
+  const FULL = { includedIds: ['a', 'b', 'c', 'd'] };
+
+  test('One newer than the oldest chat of a full folder takes its place', () => {
+    expect(plan({ ...FULL, keptIds: ['a', 'x', 'b', 'c', 'd'], returnIds: ['x'] })).toEqual({
+      addIds: ['x'], evictIds: ['a'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('One older than every chat of the folder stays out', () => {
+    expect(plan({ ...FULL, keptIds: ['x', 'a', 'b', 'c', 'd'], returnIds: ['x'] })).toEqual({
+      addIds: [], evictIds: [], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('Several come back by one change, each in place of a chat older than itself', () => {
+    expect(plan({ ...FULL, keptIds: ['x', 'a', 'b', 'y', 'c', 'z', 'd'], returnIds: ['x', 'y', 'z'] })).toEqual({
+      addIds: ['y', 'z'], evictIds: ['a', 'b'], presentIds: [], overflowIds: [],
+    });
+    // The folder is left with its newest chats: `y` is older than `b`, and `b` stays
+    expect(plan({ ...FULL, keptIds: ['x', 'a', 'y', 'b', 'c', 'z', 'd'], returnIds: ['x', 'y', 'z'] })).toEqual({
+      addIds: ['z'], evictIds: ['a'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('One takes a free place and moves nothing out', () => {
+    expect(plan({
+      includedIds: ['a', 'b'], keptIds: ['a', 'x', 'b'], returnIds: ['x'],
+    })).toEqual({
+      addIds: ['x'], evictIds: [], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('One older than every chat of the folder stays out of a folder with room too', () => {
+    expect(plan({
+      includedIds: ['a', 'b'], keptIds: ['x', 'a', 'b'], returnIds: ['x'],
+    }).addIds).toEqual([]);
+  });
+
+  test('The free places go first, and then the oldest chats make way', () => {
+    expect(plan({
+      includedIds: ['a', 'b', 'c'], keptIds: ['a', 'b', 'c', 'x', 'y'], returnIds: ['x', 'y'],
+    })).toEqual({
+      addIds: ['x', 'y'], evictIds: ['a'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('A new dialog comes first, and what makes way for it does not make way twice', () => {
+    expect(plan({
+      ...FULL, keptIds: ['a', 'x', 'b', 'c', 'd'], newIds: ['e'], returnIds: ['x'],
+    })).toEqual({
+      addIds: ['e'], evictIds: ['a'], presentIds: [], overflowIds: [],
+    });
+    expect(plan({
+      ...FULL, keptIds: ['a', 'b', 'x', 'c', 'd'], newIds: ['e'], returnIds: ['x'],
+    })).toEqual({
+      addIds: ['x', 'e'], evictIds: ['a', 'b'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('A pinned chat makes way for none', () => {
+    expect(plan({
+      pinnedIds: [BOT, 'p1', 'p2', 'p3', 'p4'], keptIds: ['p1', 'x'], returnIds: ['x'],
+    }).addIds).toEqual([]);
+  });
+
+  test('A chat the server has not heard of yet makes way for none', () => {
+    expect(plan({
+      includedIds: ['n1', 'n2', 'n3', 'n4'], keptIds: ['x'], returnIds: ['x'],
+    }).addIds).toEqual([]);
+  });
+
+  test('One the seller has excluded from the folder stays out', () => {
+    expect(plan({
+      ...FULL, excludedIds: ['x'], keptIds: ['a', 'x', 'b', 'c', 'd'], returnIds: ['x'],
+    }).addIds).toEqual([]);
+  });
+
+  test('One the folder names already, or one answered in just now, is not counted twice', () => {
+    expect(plan({ ...FULL, keptIds: ['a', 'b', 'c', 'd'], returnIds: ['d'] }).addIds).toEqual([]);
+    expect(plan({
+      ...FULL, keptIds: ['a', 'x', 'b', 'c', 'd'], newIds: ['x'], returnIds: ['x'],
+    })).toEqual({
+      addIds: ['x'], evictIds: ['a'], presentIds: [], overflowIds: [],
+    });
+  });
+
+  test('A folder over the limit comes down to it with the chat that comes back', () => {
+    expect(plan({
+      includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'c', 'x', 'd'], returnIds: ['x'], limit: 3,
+    })).toEqual({
+      addIds: ['x'], evictIds: ['a', 'b', 'c'], presentIds: [], overflowIds: [],
+    });
+    expect(plan({
+      includedIds: ['a', 'b', 'c', 'd'], keptIds: ['a', 'b', 'x', 'c', 'd'], returnIds: ['x'], limit: 3,
+    })).toEqual({
+      addIds: [], evictIds: [], presentIds: [], overflowIds: [],
+    });
+  });
+});
+
 describe('Chats in the order they make way', () => {
   const CHATS = [
     { chat_id: 1, added_at: 100, in_telegram: true },

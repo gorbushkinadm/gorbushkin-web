@@ -8,7 +8,9 @@ import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoRep
 import { setRebindHandler } from './backend';
 import { bindToBot, handleBindingMessage } from './binding';
 import { exchangeDevAuthToken } from './devAuth';
-import { handleFolderUpdate, startFolder, stopFolder } from './folder';
+import {
+  handleFolderUpdate, noteNewMessage, startFolder, stopFolder,
+} from './folder';
 import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
@@ -19,6 +21,11 @@ import { handleSendUpdate } from './telegram';
 addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
   switch (update['@type']) {
     case 'updateMessageSendSucceeded':
+      handleSendUpdate(update);
+      // A message the seller has sent from this app is a new message of the chat too
+      noteNewMessage(update.chatId);
+      break;
+
     case 'updateMessageSendFailed':
       handleSendUpdate(update);
       break;
@@ -68,4 +75,5 @@ function handleNewMessage(message: ApiMessage) {
   handleBindingMessage(message);
   handleAutoReplyMessage(message);
   handleIngestMessage(message);
+  noteNewMessage(message.chatId);
 }

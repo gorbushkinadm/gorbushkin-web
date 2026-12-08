@@ -1,12 +1,14 @@
 import { getActions, getGlobal } from '../global';
 
 import type { ApiChatFolder } from '../api/types';
+import type { GlobalState } from '../global/types';
 import type { GbFolder, GbFolderChatUpdate, GbFolderUpdate } from './types';
 
 import { GB_BOT_USERNAMES } from './config';
 import { fetchChatByUsername } from '../global/actions/api/chats';
-import { selectBot, selectUser } from '../global/selectors';
+import { selectBot, selectChat, selectUser } from '../global/selectors';
 import { selectCurrentLimit } from '../global/selectors/limits';
+import { isChannelId, isUserId } from '../util/entities/ids';
 import { callApi } from '../api/gramjs';
 import { FOLDER_TITLE } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
@@ -29,7 +31,8 @@ import { addFolderViewRemoteListener, getJwt } from './storage';
 // pinned makes way for a new one, whether the client put it there or the seller did. The oldest chat is
 // the one that has had no new message for the longest time, the one the list of chats shows the lowest.
 // The server of the module remembers every chat of the folder, the ones moved out included, and this
-// client shows the folder with all of them (`folderView.ts`).
+// client shows the folder with all of them (`folderView.ts`). A chat that was moved out comes back
+// when somebody writes there: it is newer then than a chat that stayed, and that one goes instead.
 
 // The dialogs answered in within this time get into the folder of Telegram by one request
 const FLUSH_DELAY_MS = 20000;
@@ -84,6 +87,8 @@ let wasEnabled: boolean | undefined;
 let suspect: { folderId: number; isSwitchedOn: boolean } | undefined;
 // Reports go to the server one at a time: each answer is the whole of the folder, and the last one is kept
 let reportQueue: Promise<unknown> = Promise.resolve();
+// The chats of the last answer of the server that the folder of Telegram does not name
+let movedOut: { source?: GbFolder; ids: Set<string> } = { ids: new Set() };
 
 // The settings are read at the start, every few minutes and after every save, the seller's switch among them
 addServerStateListener(() => {
@@ -148,6 +153,19 @@ export function noteAnsweredChat(chatId: string) {
   void reportAnsweredChat(chatId);
 }
 
+// Fed by the `apiUpdate` router with the chat of every new message of the account. A message in a chat
+// that was moved out of the folder of Telegram makes the chat newer than the ones that stayed, and the
+// next look brings it back. The look waits as it does for the answers, so that several chats come back
+// by one request.
+export function noteNewMessage(chatId: string) {
+  if (!isRunning || !getIsMovedOutChat(chatId) || getServerSettings()?.folder_enabled !== true) return;
+
+  flushTimeout ??= window.setTimeout(() => {
+    flushTimeout = undefined;
+    requestSync();
+  }, FLUSH_DELAY_MS);
+}
+
 // Called when the seller has changed the folder by hand in this tab (`folderEdit.ts`). What a sync on its way
 // has read is behind by that change, so another one follows it.
 export function noteFolderEdited() {
@@ -180,6 +198,14 @@ async function reportAnsweredChat(chatId: string) {
   } catch (err) {
     logGb('Folder report failed', err);
   }
+}
+
+function getIsMovedOutChat(chatId: string) {
+  if (movedOut.source !== kept) {
+    movedOut = { source: kept, ids: new Set(buildFolderView(kept).extraChatIds) };
+  }
+
+  return movedOut.ids.has(chatId);
 }
 
 function requestSync() {
@@ -323,6 +349,7 @@ async function sync(currentRunId: number) {
   const global = getGlobal();
   const newIds = Array.from(pendingIds);
   const keptIds = orderChatsByListDate(kept.chats, (id) => selectChatListDate(global, id));
+  const movedOutIds = new Set(buildFolderView(kept).extraChatIds);
   const plan = planFolderChange({
     pinnedIds,
     includedIds,
@@ -332,6 +359,9 @@ async function sync(currentRunId: number) {
     keptIds,
     // Telegram takes a chat into a folder only with its key
     newIds: newIds.filter((id) => namedIds.has(id) || selectUser(global, id)?.accessHash),
+    // By the mark of the server alone: a chat marked as being in the folder and not found there was
+    // taken out by the seller, and is not to come back
+    returnIds: keptIds.filter((id) => movedOutIds.has(id) && getHasPeerKey(global, id)),
     limit: selectCurrentLimit(global, 'dialogFiltersChats'),
   });
 
@@ -363,7 +393,7 @@ async function sync(currentRunId: number) {
   }
 
   if (plan.addIds.length || plan.evictIds.length) {
-    const addPeers = plan.addIds.map((id) => ({ id, accessHash: selectUser(global, id)?.accessHash }));
+    const addPeers = plan.addIds.map((id) => ({ id, accessHash: selectPeerKey(global, id) }));
     let updatedFolder;
     try {
       updatedFolder = await callApi('editGbChatFolder', { id: folderId, addPeers, evictIds: plan.evictIds });
@@ -388,11 +418,17 @@ async function sync(currentRunId: number) {
     getActions().apiUpdate({ '@type': 'updateChatFolder', id: folderId, folder: updatedFolder });
   }
 
-  if (newIds.length) {
-    const inTelegramIds = new Set([...plan.addIds, ...plan.presentIds]);
-    kept = await report({
-      chats: newIds.map((id) => ({ chat_id: Number(id), in_telegram: inTelegramIds.has(id), fresh: true })),
-    });
+  const inTelegramIds = new Set([...plan.addIds, ...plan.presentIds]);
+  const placedMarks: GbFolderChatUpdate[] = [
+    // A chat that has come back keeps the time the server has for it: what made it newer is a message,
+    // and the server keeps no times of those
+    ...plan.addIds
+      .filter((id) => !newIds.includes(id))
+      .map((id) => ({ chat_id: Number(id), in_telegram: true })),
+    ...newIds.map((id) => ({ chat_id: Number(id), in_telegram: inTelegramIds.has(id), fresh: true as const })),
+  ];
+  if (placedMarks.length) {
+    kept = await report({ chats: placedMarks });
     if (currentRunId !== runId) return;
 
     newIds.forEach((id) => pendingIds.delete(id));
@@ -468,6 +504,15 @@ function getIsAnswersFolder(folder: ApiChatFolder, keptFolder: GbFolder) {
   const unknownCount = chatIds.filter((id) => !keptIds.has(id) && !pinnedIds.has(id)).length;
 
   return keptCount > 0 && keptCount >= unknownCount;
+}
+
+function selectPeerKey(global: GlobalState, chatId: string) {
+  return selectChat(global, chatId)?.accessHash ?? selectUser(global, chatId)?.accessHash;
+}
+
+// Telegram takes a chat into a folder only with its key, a basic group apart: it has none
+function getHasPeerKey(global: GlobalState, chatId: string) {
+  return Boolean(selectPeerKey(global, chatId)) || !(isUserId(chatId) || isChannelId(chatId));
 }
 
 function report(update: GbFolderUpdate) {

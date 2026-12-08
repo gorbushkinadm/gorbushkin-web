@@ -87,8 +87,16 @@ shapes the rest:
   list keeps none in the folder: an edit, a reaction, a message unpinned or read. The backend adds what
   the list does not show (`orderChatsByListDate`): when the seller put the chat into the folder, so that
   a chat just put in is not the first to leave, and when the client answered there, for a chat the app
-  has not loaded. A new message makes a chat newer and nothing else: a chat that was moved out before
-  does not come back by it.
+  has not loaded.
+- A chat that was moved out comes back when it is not the one to go any more: when it is newer than the
+  oldest chat the folder of Telegram still has that is not pinned, which a new message there makes it.
+  It takes a free place, or else the place of that oldest chat (`returnIds` of `planFolderChange`). The
+  service looks at it on every sync, the first one after the start included, so a message that came
+  while the client was closed counts too; a new message in a moved-out chat asks for a sync, put off
+  as for the answers (`noteNewMessage` in `folder.ts`). A chat without a new message stays out even
+  when the folder has room, and so does a chat the app has no key of. The backend is told where the
+  two chats are now and keeps the times it had for them. Not tried on a live account: how often
+  Telegram lets a folder be changed when many chats take turns.
 - The backend remembers every chat of the folder in the order they got there: the dialogs answered in,
   the ones moved out or never taken in included, and the chats the seller has put in, groups and channels
   too. A chat the seller put in in another app is reported at the next look of the service and is the

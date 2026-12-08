@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   addJournalEntry: vi.fn(),
   apiUpdate: vi.fn(),
   callApi: vi.fn(),
+  // The groups and channels the app knows
+  chats: {},
   fetchChatByUsername: vi.fn(),
   fetchFolder: vi.fn(),
   getIsOnline: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('../global', () => ({
 vi.mock('../global/actions/api/chats', () => ({ fetchChatByUsername: mocks.fetchChatByUsername }));
 vi.mock('../global/selectors', () => ({
   selectBot: (_: unknown, id: string) => (id === mocks.BOT.id ? mocks.BOT : undefined),
+  selectChat: (_: unknown, id: string) => mocks.chats[id],
   selectUser: (_: unknown, id: string) => mocks.users[id],
 }));
 vi.mock('./chatDate', () => ({ selectChatListDate: (_: unknown, id: string) => mocks.listDates[id] ?? 0 }));
@@ -261,6 +264,7 @@ beforeEach(() => {
   mocks.global = { currentUserId: USER_ID, chatFolders: { byId: {} } };
   mocks.limits = { dialogFilters: 11, dialogFiltersChats: 100 };
   mocks.users = {};
+  mocks.chats = {};
   mocks.listDates = {};
 
   mocks.getIsOnline.mockReturnValue(true);
@@ -757,6 +761,194 @@ describe('Full folder', () => {
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['702', '703', '704']);
     expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+  });
+});
+
+// Moved out of the folder of Telegram to make room, and shown in the folder by this client alone
+describe('Chat moved out earlier', () => {
+  beforeEach(() => {
+    // The bot and three chats
+    mocks.limits.dialogFiltersChats = 4;
+    knowUsers('701', '702', '703', '704', '705');
+  });
+
+  test('Comes back when somebody writes there, and the oldest chat goes instead', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    const { noteNewMessage } = await start();
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+
+    mocks.listDates['701'] = 1000;
+    noteNewMessage('701');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(mocks.callApi).toHaveBeenCalledWith('editGbChatFolder', {
+      id: FOLDER_ID, addPeers: [{ id: '701', accessHash: 'hash701' }], evictIds: ['702'],
+    });
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['703', '704', '701']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['702'] });
+  });
+
+  test('Tells the server where the two chats are, and leaves it the time it had for them', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    const { noteNewMessage } = await start();
+    mocks.updateFolder.mockClear();
+
+    mocks.listDates['701'] = 1000;
+    noteNewMessage('701');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(mocks.updateFolder.mock.calls.map(([update]) => update)).toEqual([
+      { chats: [{ chat_id: 702, in_telegram: false }] },
+      { chats: [{ chat_id: 701, in_telegram: true }] },
+    ]);
+    expect(readServer().chats.map((chat) => chat.chat_id)).toEqual([701, 702, 703, 704]);
+  });
+
+  test('Comes back at the start when somebody wrote there while the client was closed', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    mocks.listDates['701'] = 1000;
+
+    await start();
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['703', '704', '701']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['702'] });
+  });
+
+  test('Takes a free place and moves nothing out when the folder has room', async () => {
+    haveFolder(['702', '703']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    mocks.listDates['701'] = 1000;
+
+    await start();
+
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['702', '703', '701']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+  });
+
+  test('Stays out while nobody has written there, room or no room', async () => {
+    haveFolder(['702', '703']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+
+    await start();
+    await refresh();
+
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+  });
+
+  test('Comes back with the others by one request when several of them have a new message', async () => {
+    haveFolder(['703', '704', '705']);
+    remember(701, false);
+    remember(702, false);
+    remember(703);
+    remember(704);
+    remember(705);
+    const { noteNewMessage } = await start();
+
+    mocks.listDates['701'] = 1000;
+    mocks.listDates['702'] = 1001;
+    noteNewMessage('701');
+    noteNewMessage('702');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(getCallCount('editGbChatFolder')).toBe(1);
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['705', '701', '702']);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['703', '704'] });
+  });
+
+  test('Comes back with its own key when it is a channel the seller has put into the folder', async () => {
+    const channel = '-1000000000042';
+    mocks.chats[channel] = { id: channel, accessHash: 'hashChannel' };
+    haveFolder(['702', '703', '704']);
+    remember(Number(channel), false);
+    remember(702);
+    remember(703);
+    remember(704);
+    mocks.listDates[channel] = 1000;
+
+    await start();
+
+    expect(mocks.callApi).toHaveBeenCalledWith('editGbChatFolder', {
+      id: FOLDER_ID, addPeers: [{ id: channel, accessHash: 'hashChannel' }], evictIds: ['702'],
+    });
+  });
+
+  test('Stays out while the app has no key of it', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(700, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    mocks.listDates['700'] = 1000;
+
+    await start();
+
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['700'] });
+  });
+
+  test('Is not brought back after the seller has taken it out in another app', async () => {
+    // Marked as being in the folder, and the folder of Telegram does not name it
+    haveFolder(['702', '703']);
+    remember(701);
+    remember(702);
+    remember(703);
+    mocks.listDates['701'] = 1000;
+
+    await start();
+
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(readServer().chats.map((chat) => chat.chat_id)).toEqual([702, 703]);
+  });
+
+  test('A message in a chat that is in the folder, or is no chat of it, asks for no look', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    const { noteNewMessage } = await start();
+    mocks.fetchFolder.mockClear();
+
+    noteNewMessage('702');
+    noteNewMessage('999');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(mocks.fetchFolder).not.toHaveBeenCalled();
+  });
+
+  test('A message asks for no look while the seller has the folder switched off', async () => {
+    haveFolder(['702', '703', '704']);
+    remember(701, false);
+    remember(702);
+    remember(703);
+    remember(704);
+    const { noteNewMessage } = await start();
+    settings.folder_enabled = false;
+    mocks.fetchFolder.mockClear();
+
+    mocks.listDates['701'] = 1000;
+    noteNewMessage('701');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+
+    expect(mocks.fetchFolder).not.toHaveBeenCalled();
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['702', '703', '704']);
   });
 });
 
