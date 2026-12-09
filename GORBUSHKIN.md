@@ -24,6 +24,20 @@ settings is not looked at. All three stop when the tab is closed. A reconnect do
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over or the account logs out (`lifecycle.ts`).
 
+A request is answered when its notification comes to the tab that answers, and some never do: the client
+was closed, another tab was taking the connection over, Telegram did not deliver the message, or the server
+stored the notification after it was asked about. So the service also asks the server by itself for every
+fresh notification nobody has taken, with a claim that names no links (`sweep` in `autoReply.ts`): when it
+starts, when the connection with Telegram or the settings of the server return, and once a minute, never
+twice within half a minute. The server hands a notification out once and only while it is fresh, 15
+minutes by default, so nothing is answered twice and nothing old is answered at all. It follows that
+requests which came while the answers were off, paused or out of the hours of the schedule are answered
+too, if they are still fresh when the answers go on. A task that comes this way names no message of the
+bot. Its notification is looked for among the messages of the bots (`findNotification` in
+`answerMark.ts`), and when it is found the buyer is searched for by it, as for a task a message has
+claimed. What still gets no answer: the tasks a tab had taken and not sent when it was closed, since the
+server hands a task out once, and whatever is older than those 15 minutes when a tab opens.
+
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
 
@@ -111,7 +125,7 @@ answered, and this one is among those an account without Premium may put. Three 
   (`pickClaims` of `notification_api`). So the message the claim came from is checked: it has to link to the
   request of the task (`message_link`, compared by the rules of `telegramLinkKey` of the server, which
   `getLinkKey` repeats and whose test cases its test repeats). When it does not, or when no message has
-  claimed the task, as in a manual check, the notification is looked for by that link among the incoming
+  claimed the task, as when the service asks by itself or in a manual check, the notification is looked for by that link among the incoming
   messages of the bots: in the state, then in the latest 100 Telegram gives, read once for all the tasks of
   one check. A request without a link of its own is known by the link to its author and by its text in the
   notification, and is marked only on the message that claimed it: two requests of one author can read
@@ -392,7 +406,7 @@ real bot.
    | Command | What it does |
    | --- | --- |
    | `live.py switch-on <id>` | Turns the auto-reply on, round the clock, as "Включить" of the bar does. The client learns it when the schedule or the settings are opened, when the page is reloaded, or within five minutes. It sets `ingest_enabled` too, which the client does not look at: who forwards is `CLIENT_INGEST_MODE` of the server |
-   | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. "Проверить сейчас" in the journal of the client answers it within 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
+   | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. The client answers it by itself within a minute, and at once on "Проверить сейчас" in its journal; the notification is good for 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
    | `live.py approve <chat id>` | Approves a group for forwarding, by its bare id as in `t.me/c/<id>/<message>` |
    | `live.py status` | Shows what the client reported and what it sent into the queue |
 

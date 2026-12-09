@@ -5,7 +5,7 @@ import type { GbAutoreplyTask, GbClaimReason, GbClaimRequest } from './types';
 
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
-import { markAnswered, resetAnswerMarks } from './answerMark';
+import { findNotification, markAnswered, resetAnswerMarks } from './answerMark';
 import { claimAutoreply } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
@@ -34,6 +34,10 @@ const MAX_FLOOD_WAIT_SECONDS = 300;
 const DEFAULT_MAX_AGE_SECONDS = 15 * 60;
 // How many messages of the bot are kept while Telegram is out of reach
 const PENDING_MESSAGE_LIMIT = 20;
+// How often the server is asked for the requests no message of the bot has brought to this tab
+const SWEEP_INTERVAL_MS = 60000;
+// Several reasons to ask can come at once: a reconnect, the settings read again, the minute that has passed
+const SWEEP_MIN_GAP_MS = 30000;
 
 type QueueItem = {
   task: GbAutoreplyTask;
@@ -79,10 +83,17 @@ let lastTaskAt: number | undefined;
 let cooldownUntil: number | undefined;
 let pausedUntil: number | undefined;
 let lastEmptyReason: GbClaimReason | undefined;
+let sweepInterval: number | undefined;
+let lastSweepAt: number | undefined;
+let isSweeping = false;
 
 // The server state is read every few minutes, which is also when the reports that did not get through go again
 addServerStateListener(() => {
-  if (isRunning) void flushPendingReports();
+  if (isRunning) {
+    void flushPendingReports();
+    // The settings come after the start, and with them the answers may have just been turned on
+    void sweep();
+  }
   notifyListeners();
 });
 // What waited for the connection goes on when it is back: the tasks taken before it was lost,
@@ -91,12 +102,16 @@ addOnlineListener(() => {
   if (!getIsOnline()) return;
 
   void processQueue();
-  void claimPendingMessages();
+  // The messages kept without the connection go first: they tell more about their requests than the server
+  void claimPendingMessages().then(sweep);
 });
 
 export function startAutoReply() {
   isRunning = true;
   void flushPendingReports();
+  clearInterval(sweepInterval);
+  sweepInterval = window.setInterval(sweep, SWEEP_INTERVAL_MS);
+  void sweep();
   notifyListeners();
 }
 
@@ -107,6 +122,11 @@ export function stopAutoReply() {
   skipQueue({ status: 'failed', detail: 'skipped: stopped' });
   pendingMessages = [];
   cooldownUntil = undefined;
+  clearInterval(sweepInterval);
+  sweepInterval = undefined;
+  lastSweepAt = undefined;
+  // An answer of the server that is still on its way belongs to the run that has ended
+  isSweeping = false;
   // The next start may be for another account
   resetBuyerSearch();
   resetAnswerMarks();
@@ -193,6 +213,26 @@ export async function checkNow(): Promise<CheckResult> {
   return claim({}, {});
 }
 
+// The same claim, made by the service itself. A request is answered when its notification comes to the tab
+// that answers, and some never do: the client was closed, another tab was taking the connection over,
+// Telegram did not deliver the message, or the server stored the notification later than it was asked.
+// The server gives each of them once and only while it is fresh, so asking again and again brings
+// what was missed and nothing twice. Asked when the service starts, when the connection or the settings
+// return, and every minute.
+async function sweep() {
+  if (!isRunning || isSweeping || !getIsOnline() || !getCanClaim()) return;
+  if (lastSweepAt !== undefined && performance.now() - lastSweepAt < SWEEP_MIN_GAP_MS) return;
+
+  isSweeping = true;
+  lastSweepAt = performance.now();
+  try {
+    // Nothing found is the usual answer here and not a notification that is late, so it is not asked twice
+    await claim({}, {}, true);
+  } finally {
+    isSweeping = false;
+  }
+}
+
 async function claim(request: GbClaimRequest, hint: BuyerHint, isRetry = false): Promise<CheckResult> {
   const currentRunId = runId;
 
@@ -268,6 +308,7 @@ async function processQueue() {
         continue;
       }
 
+      await completeHint(item);
       const outcome = await runTask(item);
       lastTaskAt = performance.now();
       finishTask(item.task, outcome);
@@ -303,6 +344,22 @@ function getIsOutdated(date: number) {
 
 function getMaxAgeSeconds() {
   return getServerConfig()?.autoreply.max_age_seconds || DEFAULT_MAX_AGE_SECONDS;
+}
+
+// A task no message has claimed still has a notification of the bot, and that message names the author
+// in a way that saves a search by username. It is looked for among the messages of the bots.
+async function completeHint(item: QueueItem) {
+  if (item.hint.botMessageId) return;
+
+  try {
+    const message = await findNotification(item.task, item.hint, item.claimedAt);
+    if (!message) return;
+
+    const { botMessageId, authorUserId } = parseBotMessage(message);
+    item.hint = { botChatId: message.chatId, botMessageId, authorUserId };
+  } catch (err) {
+    logGb('Notification search failed', err);
+  }
 }
 
 async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerId?: string }> {

@@ -148,7 +148,10 @@ export async function markAnswered(task: MarkTask, hint: BuyerHint, claimedAt: n
   }
 }
 
-async function findNotification(task: MarkTask, { botChatId, botMessageId }: BuyerHint, claimedAt: number) {
+// The notification of the bot a task was made from. `claimedAt` is the device clock at the claim of the task.
+export async function findNotification(
+  task: MarkTask, { botChatId, botMessageId }: BuyerHint, claimedAt: number,
+) {
   const global = getGlobal();
 
   // The message the claim came from, which is the notification of the task in all but rare cases
