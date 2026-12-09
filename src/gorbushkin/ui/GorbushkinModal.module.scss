@@ -2,11 +2,11 @@
 // the room the bar leaves, and is no taller than that room.
 .window {
   :global(.modal-container) {
-    top: var(--gb-status-bar-height, 0);
+    top: var(--gb-top-height, 0);
   }
 
   :global(.modal-content) {
-    max-height: min(calc(92vh - var(--gb-status-bar-height, 0rem) - 4rem), 50rem);
+    max-height: min(calc(92vh - var(--gb-top-height, 0rem) - 4rem), 50rem);
   }
 }
 
@@ -114,8 +114,16 @@
   color: var(--color-text-secondary);
 }
 
+// The two lists of a time with the colon between them
+.timeParts {
+  display: flex;
+  gap: 0.125rem;
+  align-items: center;
+  color: var(--color-text);
+}
+
 .time {
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem 0.25rem;
   border: 1px solid var(--color-borders-input);
   border-radius: var(--border-radius-default-small);
 

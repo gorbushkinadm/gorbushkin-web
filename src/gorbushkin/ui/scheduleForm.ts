@@ -4,6 +4,18 @@ import {
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_LENGTH = 5;
+const HOUR_COUNT = 24;
+const MINUTE_COUNT = 60;
+
+function buildTimeParts(count: number) {
+  return Array.from({ length: count }, (_, index) => String(index).padStart(2, '0'));
+}
+
+// What the two lists of a time offer: every hour of the 24 and every minute
+export const TIME_PART_OPTIONS = {
+  hours: buildTimeParts(HOUR_COUNT),
+  minutes: buildTimeParts(MINUTE_COUNT),
+};
 
 export type TimeRangeFields = {
   from: string;
@@ -134,11 +146,21 @@ export function isValidTime(value: string) {
   return TIME_RE.test(value);
 }
 
-// A time input can add seconds to its value. The server takes hours and minutes.
-export function normalizeTimeInput(value: string) {
+// The hours and the minutes of a time, each as the two digits its list shows. Empty for what is not a time:
+// the lists then show that nothing is picked.
+export function splitTime(value: string) {
   const time = value.slice(0, TIME_LENGTH);
+  if (!isValidTime(time)) return { hours: '', minutes: '' };
 
-  return isValidTime(time) ? time : value;
+  const [hours, minutes] = time.split(':');
+
+  return { hours, minutes };
+}
+
+// A time out of what the two lists hold. The list that was not touched yet counts as its first line, so
+// that the first pick already gives a time.
+export function joinTime(hours: string, minutes: string) {
+  return `${hours || TIME_PART_OPTIONS.hours[0]}:${minutes || TIME_PART_OPTIONS.minutes[0]}`;
 }
 
 function isValidTimeRange({ from, to }: TimeRangeFields) {

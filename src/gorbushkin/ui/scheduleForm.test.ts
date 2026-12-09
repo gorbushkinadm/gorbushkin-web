@@ -10,8 +10,10 @@ import {
   getScheduleFormError,
   getScheduleFormWarning,
   isValidTime,
-  normalizeTimeInput,
+  joinTime,
   type ScheduleForm,
+  splitTime,
+  TIME_PART_OPTIONS,
 } from './scheduleForm';
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
@@ -161,12 +163,31 @@ describe('Time', () => {
     expect(isValidTime(value)).toBe(false);
   });
 
-  test('Cuts the seconds a time input may add and leaves the rest as typed', () => {
-    expect(normalizeTimeInput('09:30:00')).toBe('09:30');
-    expect(normalizeTimeInput('09:30:15.250')).toBe('09:30');
-    expect(normalizeTimeInput('09:30')).toBe('09:30');
-    expect(normalizeTimeInput('')).toBe('');
-    expect(normalizeTimeInput('9:30')).toBe('9:30');
+  test('A time is split into the two parts its lists show, and what is not a time into none', () => {
+    expect(splitTime('09:30')).toEqual({ hours: '09', minutes: '30' });
+    expect(splitTime('23:59')).toEqual({ hours: '23', minutes: '59' });
+    // A copy of the settings kept by an older page may carry seconds
+    expect(splitTime('09:30:00')).toEqual({ hours: '09', minutes: '30' });
+    expect(splitTime('')).toEqual({ hours: '', minutes: '' });
+    expect(splitTime('9:30')).toEqual({ hours: '', minutes: '' });
+    expect(splitTime('24:00')).toEqual({ hours: '', minutes: '' });
+  });
+
+  test('The lists offer all 24 hours and every minute, none of them by a 12-hour clock', () => {
+    expect(TIME_PART_OPTIONS.hours).toHaveLength(24);
+    expect(TIME_PART_OPTIONS.hours[0]).toBe('00');
+    expect(TIME_PART_OPTIONS.hours[13]).toBe('13');
+    expect(TIME_PART_OPTIONS.hours[23]).toBe('23');
+    expect(TIME_PART_OPTIONS.minutes).toHaveLength(60);
+    expect(TIME_PART_OPTIONS.minutes[59]).toBe('59');
+  });
+
+  test('What the lists hold is joined into a time the server takes', () => {
+    expect(joinTime('21', '05')).toBe('21:05');
+    // The first pick in an empty field already gives a time
+    expect(joinTime('21', '')).toBe('21:00');
+    expect(joinTime('', '45')).toBe('00:45');
+    expect(isValidTime(joinTime('00', '00'))).toBe(true);
   });
 
   test('Explains hours that are not a plain stretch of one day', () => {
