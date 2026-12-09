@@ -60,6 +60,10 @@ vi.mock('../global', () => ({
     showNotification: mocks.showNotification,
   }),
 }));
+vi.mock('./folderShow', () => ({
+  // The app is told about the folder, and that is all these tests look at
+  showFolderChange: (id: number, folder: unknown) => mocks.apiUpdate({ '@type': 'updateChatFolder', id, folder }),
+}));
 vi.mock('../global/selectors', () => ({
   selectChat: (_: unknown, id: string) => (
     id in mocks.chatHashes ? { id, accessHash: mocks.chatHashes[id] } : undefined

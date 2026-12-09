@@ -13,6 +13,7 @@ import { selectChatListDate } from './chatDate';
 import { getErrorText } from './errors';
 import { noteFolderEdited } from './folder';
 import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
+import { showFolderChange } from './folderShow';
 import { getGbFolderId, getIsGbFolderExtraChat, setGbFolderView } from './folderView';
 import { logGb } from './log';
 
@@ -226,9 +227,8 @@ function show(userId: string, folder: GbFolder) {
   setGbFolderView(userId, buildFolderView(folder));
 }
 
-// Telegram tells the other apps of the account and not the one that made the change
 function showInTelegram(folderId: number, folder: ApiChatFolder) {
-  getActions().apiUpdate({ '@type': 'updateChatFolder', id: folderId, folder });
+  showFolderChange(folderId, folder);
 }
 
 // Without a tab the failure is only logged

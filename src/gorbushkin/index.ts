@@ -11,6 +11,7 @@ import { exchangeDevAuthToken } from './devAuth';
 import {
   handleFolderUpdate, noteNewMessage, startFolder, stopFolder,
 } from './folder';
+import { initFolderDefault } from './folderDefault';
 import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
@@ -47,6 +48,8 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 setRebindHandler(async () => (await bindToBot()).isBound);
 addServiceListener(handleServiceChange);
 initLifecycle();
+// Every tab opens with the folder of the answers, the one of the service or not
+initFolderDefault();
 
 // The bar over the page is no part of the service. It brings the components of the app with it, and those
 // import the state this module is loaded from, so it is loaded apart, once the handlers above are in place.

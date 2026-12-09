@@ -49,6 +49,10 @@ vi.mock('../global', () => ({
   getGlobal: () => mocks.global,
   getActions: () => ({ apiUpdate: mocks.apiUpdate }),
 }));
+vi.mock('./folderShow', () => ({
+  // The app is told about the folder, and that is all these tests look at
+  showFolderChange: (id: number, folder: unknown) => mocks.apiUpdate({ '@type': 'updateChatFolder', id, folder }),
+}));
 vi.mock('../global/actions/api/chats', () => ({ fetchChatByUsername: mocks.fetchChatByUsername }));
 vi.mock('../global/selectors', () => ({
   selectBot: (_: unknown, id: string) => (id === mocks.BOT.id ? mocks.BOT : undefined),

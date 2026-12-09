@@ -16,6 +16,7 @@ import { selectIsGbBot } from './bots';
 import { selectChatListDate } from './chatDate';
 import { getErrorText } from './errors';
 import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
+import { showFolderChange } from './folderShow';
 import { setGbFolderView } from './folderView';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
@@ -420,8 +421,7 @@ async function sync(currentRunId: number) {
       return;
     }
 
-    // Telegram tells the other apps of the account and not the one that made the change
-    getActions().apiUpdate({ '@type': 'updateChatFolder', id: folderId, folder: updatedFolder });
+    showFolderChange(folderId, updatedFolder);
   }
 
   const inTelegramIds = new Set([...plan.addIds, ...plan.presentIds]);
@@ -486,8 +486,8 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   }
 
   const { id, folder, orderedIds } = created;
+  showFolderChange(id, folder);
   // Telegram tells the other apps of the account and not the one that made the change
-  getActions().apiUpdate({ '@type': 'updateChatFolder', id, folder });
   if (orderedIds) getActions().apiUpdate({ '@type': 'updateChatFoldersOrder', orderedIds });
 
   return { id, folder, isNew: true };
