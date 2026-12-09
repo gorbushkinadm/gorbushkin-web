@@ -4,9 +4,10 @@ import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
 import type {
-  GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings,
+  GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
 } from '../types';
 
+const SECONDS_IN_MINUTE = 60;
 const STATUS_NO_ANSWER = 0;
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
@@ -30,6 +31,10 @@ export type StatusBarStatus = {
 };
 
 export const STATUS_BAR_LABEL = 'Автоматические ответы';
+// The line a phone shows over the bar
+export const MOBILE_NOTICE = 'Автоответы на телефоне работают только пока вы держите этот сайт открытым на телефоне';
+export const MISSED_TITLE = 'Пропущенные автоответы';
+export const MISSED_DECLINE_LABEL = 'Не отвечать';
 export const STATUS_BAR_ACTION_LABELS: Record<StatusBarAction, string> = {
   pause: 'Пауза',
   enable: 'Включить',
@@ -111,6 +116,11 @@ export const FOLDER_LAST_CHAT = `Это последний чат папки «$
 
 // The reaction the client puts on a notification of the bot it has answered
 export const ANSWER_MARK_SIGN = '\u270D';
+// The number of the requests follows in the line
+const MISSED_JOURNAL_LABELS: Record<string, string> = {
+  answer: 'Вы согласились ответить, запросов:',
+  decline: 'Вы отказались отвечать, запросов:',
+};
 const MARK_JOURNAL_LABELS: Record<string, string> = {
   noMessage: 'Не поставлена: уведомление бота не найдено',
   failed: 'Не поставлена',
@@ -215,11 +225,15 @@ export function getSiteLabel(siteUrl: string) {
 // The answer to "Check now", in the seller's words
 export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
   if (taskCount) {
-    return `Взято ${taskCount} ${pluralize(taskCount, 'задание', 'задания', 'заданий')}, ответы уходят по очереди.`;
+    const found = pluralize(taskCount, 'Найдена', 'Найдено', 'Найдено');
+    const requests = pluralize(taskCount, 'заявка', 'заявки', 'заявок');
+
+    return `${found} ${taskCount} ${requests}, ответы уходят по очереди.`;
   }
 
   if (error === 'NOT_RUNNING') return 'Служба работает в другой вкладке или ещё подключается.';
   if (error === 'OFFLINE') return 'Нет связи с Telegram.';
+  if (error === 'OLD_SERVER') return 'Проверка появится, когда сервер будет обновлён.';
   if (error) return `Не удалось спросить сервер: ${error}`;
 
   switch (reason) {
@@ -278,6 +292,7 @@ export function getSaveErrorLabel(status: number | undefined, message: string) {
 export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
   if (type === 'autoreply') return 'Автоответ';
   if (type === 'mark') return `Отметка ${ANSWER_MARK_SIGN} на уведомлении`;
+  if (type === 'missed') return MISSED_TITLE;
   if (type === 'bound' || type === 'bindingFailed') return 'Подключение к боту';
   if (type === 'folder') return 'Папка диалогов';
 
@@ -290,12 +305,16 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
   if (type === 'bindingFailed') return 'Ошибка';
   if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
   if (type === 'mark') return (status && MARK_JOURNAL_LABELS[status]) || status || '';
+  if (type === 'missed') return (status && MISSED_JOURNAL_LABELS[status]) || status || '';
 
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
 }
 
 export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
   if (type === 'folder') return Boolean(status && FOLDER_FAILURES.has(status));
+
+  // What the seller has said about the missed requests is no failure
+  if (type === 'missed') return false;
 
   // Only the marks that could not be put get into the journal
   return type === 'bindingFailed' || type === 'mark' || (type === 'autoreply' && status !== 'sent');
@@ -327,6 +346,43 @@ export function formatDateTime(date: number, timeZone?: string, withSeconds = fa
   const time = [get('hour'), get('minute'), withSeconds ? get('second') : undefined].filter(Boolean).join(':');
 
   return `${time} ${get('day')}.${get('month')}`;
+}
+
+// The question about what came while nobody was answering, and the button that agrees to answer it.
+// The seller is told since when there were no answers and how much of that time can still be answered:
+// the server gives no request older than its window, and a gap shorter than the window is named itself.
+export function getMissedLabels({
+  since, since_seconds: sinceSeconds, total, recent, window_seconds: windowSeconds,
+}: GbMissedRequests) {
+  const isShort = sinceSeconds < windowSeconds;
+  const minutes = Math.max(Math.ceil(Math.min(sinceSeconds, windowSeconds) / SECONDS_IN_MINUTE), 1);
+  const period = `${pluralize(minutes, 'последнюю', 'последние', 'последние')} ${minutes} `
+    + pluralize(minutes, 'минуту', 'минуты', 'минут');
+  const start = `Автоответов не было с ${formatSince(Date.parse(since))}`;
+  const count = isShort ? recent : total;
+  const missed = `${pluralize(count, 'пропущен', 'пропущено', 'пропущено')} ${count} `
+    + pluralize(count, 'автоответ', 'автоответа', 'автоответов');
+
+  return {
+    text: isShort
+      ? `${start}. За это время ${missed}.`
+      : `${start}. За это время ${missed}, за ${period} — ${recent}.`,
+    button: `Автоответить на ${formatRequestCount(recent)} за ${period}`,
+  };
+}
+
+// "13:05 9 декабря", by the clock of the device
+function formatSince(date: number) {
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
+
+  return `${get('hour')}:${get('minute')} ${get('day')} ${get('month')}`;
 }
 
 function formatRequestCount(count: number) {

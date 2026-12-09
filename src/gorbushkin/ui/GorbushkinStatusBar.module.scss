@@ -8,6 +8,8 @@
 
 :global(html.gb-has-status-bar) {
   --gb-status-bar-height: 2.25rem;
+  // The room taken from the app: the bar, and on a phone the line over it
+  --gb-top-height: calc(var(--gb-status-bar-height) + var(--gb-mobile-notice-height, 0rem));
 
   // Two lines where one does not fit
   @media (max-width: 600px) {
@@ -30,19 +32,24 @@
   }
 }
 
+// A phone has one more line over the bar, as tall as two rows of its text
+:global(html.gb-has-status-bar.gb-has-mobile-notice) {
+  --gb-mobile-notice-height: 2.5rem;
+}
+
 // `--vh` of the window, under a name that `#Main` can read while it defines a `--vh` of its own
 :global(html.gb-has-status-bar body) {
   --gb-window-vh: var(--vh, 1vh);
 }
 
 :global(html.gb-has-status-bar #Main) {
-  --vh: calc(var(--gb-window-vh) - var(--gb-status-bar-height) / 100);
+  --vh: calc(var(--gb-window-vh) - var(--gb-top-height) / 100);
 
   // Moves `#Main` both where the app keeps it in the flow and where the app pins it to the window
-  top: var(--gb-status-bar-height);
+  top: var(--gb-top-height);
   // Fixed parts of the app are placed in `#Main` and no longer in the window
   contain: layout;
-  height: calc(100% - var(--gb-status-bar-height));
+  height: calc(100% - var(--gb-top-height));
 }
 
 .root {
@@ -60,7 +67,7 @@
   position: fixed;
   // Over the app, under everything the app shows over itself
   z-index: 1;
-  top: 0;
+  top: var(--gb-mobile-notice-height, 0rem);
   right: 0;
   left: 0;
 
@@ -83,6 +90,33 @@
     flex-wrap: wrap;
     align-content: center;
   }
+}
+
+// The line a phone shows over the bar: the answers stop when the page is not on its screen. Red, so that
+// it is not taken for a part of the bar.
+.mobileNotice {
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  left: 0;
+
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  height: var(--gb-mobile-notice-height);
+  padding: 0 0.5rem;
+
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-medium, 500);
+  line-height: 1rem;
+  color: #fff;
+  text-align: center;
+  text-wrap: balance;
+
+  background: #c62828;
 }
 
 // The window of the module is open. The bar stays over it, where the app keeps its dialogs, so that its

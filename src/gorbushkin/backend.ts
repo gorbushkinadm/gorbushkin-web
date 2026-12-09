@@ -18,6 +18,7 @@ import {
   parseClientSettings,
   parseFolder,
   parseIngestResponse,
+  parseWatchResponse,
 } from './parsers';
 import { clearJwt, getDeviceId, getJwt } from './storage';
 
@@ -27,6 +28,10 @@ const REQUEST_TIMEOUT_MS = 15000;
 const REBIND_COOLDOWN_MS = 10 * 60 * 1000;
 const STATUS_NO_ANSWER = 0;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_CONFLICT = 409;
+// The way of asking this client speaks: it keeps a watch, takes one answer at a time and says when it
+// begins to write it. A server that knows no protocols does not read the number.
+const PROTOCOL = 2;
 
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT';
@@ -106,9 +111,42 @@ export async function updateFolder(update: GbFolderUpdate) {
 export async function claimAutoreply(claim: GbClaimRequest) {
   const payload = await request('/api/client/autoreply/claim', {
     method: 'POST',
-    body: { device_id: getDeviceId(), bot_message_id: claim.bot_message_id, links: claim.links },
+    body: {
+      device_id: getDeviceId(),
+      protocol: PROTOCOL,
+      bot_message_id: claim.bot_message_id,
+      links: claim.links,
+      missed_watch: claim.missed_watch,
+    },
   });
   return ensureParsed(parseClaimResponse(payload));
+}
+
+// The sign of life of a client that can answer now. The server answers with what waits for it.
+export async function keepWatch() {
+  const payload = await request('/api/client/autoreply/watch', { method: 'POST', body: { device_id: getDeviceId() } });
+  return ensureParsed(parseWatchResponse(payload));
+}
+
+// The seller's "no" to what came while nobody was answering, in the watch the question was put in
+export async function dismissMissed(watch: number) {
+  await request('/api/client/autoreply/missed', { method: 'POST', body: { watch } });
+}
+
+// "I am writing this answer now", said before its first message goes. `false` when the answer is no
+// longer this device's to write. Safe to send again after a lost response.
+export async function startAutoreply(notificationId: number, attempt: number) {
+  try {
+    await request('/api/client/autoreply/start', {
+      method: 'POST',
+      body: { notification_id: notificationId, attempt },
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof GbApiError && err.status === STATUS_CONFLICT) return false;
+
+    throw err;
+  }
 }
 
 // The server answers a repeated report the same way, so it is safe to send again after a lost response

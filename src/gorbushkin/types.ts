@@ -11,6 +11,9 @@ export type GbClientConfig = {
     enabled: boolean;
     min_interval_seconds: number;
     max_age_seconds: number;
+    // The way of asking the server speaks. From 2 on it keeps a watch (`GbWatchResponse`). Absent from a
+    // server older than that, which hands out everything fresh to whoever asks without naming a message.
+    protocol?: number;
   };
   ingest: {
     allowed: boolean;
@@ -94,15 +97,50 @@ export type GbAutoreplyTask = {
   // The author's own message as the notification shows it, used only to find that message by search
   source_text: string;
   author_fingerprint: string;
+  // Which taking of the answer this is, from a server that keeps a watch. The client names it when it
+  // begins to write and when it reports.
+  attempt?: number;
 };
 
 // Why a claim brought no tasks. Only `not_found` is worth asking again, once: the message of the bot
-// can arrive before the server has stored the notification.
-export type GbClaimReason = '' | 'server_disabled' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found';
+// can arrive before the server has stored the notification. `missed` is a request that came while nobody
+// was answering: the seller has to say first.
+export type GbClaimReason =
+  '' | 'server_disabled' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed';
 
 export type GbClaimRequest = {
   bot_message_id?: number;
   links?: string[];
+  // The seller has agreed to answer what came while nobody was answering, in the watch of this number
+  missed_watch?: number;
+};
+
+// What came while nobody was answering, as the server counts it
+export type GbMissedRequests = {
+  // The watch the count belongs to. The seller's answer names it.
+  watch: number;
+  // RFC 3339, since when nobody was answering
+  since: string;
+  // How long ago that was, by the clock of the server
+  since_seconds: number;
+  // The requests of that time that got no answer
+  total: number;
+  // Those of them that are still fresh enough to answer
+  recent: number;
+  // How fresh that is
+  window_seconds: number;
+};
+
+// The answer to the sign of life the client sends once a minute while it can answer
+export type GbWatchResponse = {
+  // Why answers do not go out now, as in a claim; empty when they do
+  reason: GbClaimReason;
+  // RFC 3339, sent with the `paused` reason
+  paused_until?: string;
+  // The requests that wait untaken since the watch began
+  live: number;
+  // Present while the seller has not said what to do with them
+  missed?: GbMissedRequests;
 };
 
 export type GbClaimResponse = {
@@ -119,6 +157,8 @@ export type GbAutoreplyResult = {
   notification_id: number;
   status: GbAutoreplyStatus;
   detail?: string;
+  // The taking the report is about, as the task named it
+  attempt?: number;
 };
 
 // How many answers of the seller went out, as the server has counted them from every browser of his

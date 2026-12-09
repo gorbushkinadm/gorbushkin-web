@@ -8,11 +8,13 @@ import {
   addFolderViewStorageListener,
   addSharedStorageListener,
   clearJwt,
+  getAnsweredRequests,
   getCachedFolderView,
   getCachedSettings,
   getDeviceId,
   getJwt,
   getPendingReports,
+  setAnsweredRequests,
   setCachedFolderView,
   setCachedSettings,
   setJwt,
@@ -132,6 +134,55 @@ describe('Reports waiting for the server', () => {
 
     expect(localStorage.getItem('gb:reports')).toBeNull();
     expect(getPendingReports(USER_ID)).toEqual([]);
+  });
+});
+
+describe('Answered requests kept for their marks', () => {
+  const REQUESTS = [{
+    notificationId: 1,
+    authorLink: 'https://t.me/ivan_buyer',
+    messageLink: 'https://t.me/c/1993415687/55',
+    botChatId: '555',
+    botMessageId: 4821,
+    claimedAt: 1796800000000,
+    answeredAt: 1796800002000,
+    isMarked: true,
+  }];
+
+  test('Are kept for their account, a reload included', () => {
+    setAnsweredRequests(USER_ID, REQUESTS);
+
+    expect(getAnsweredRequests(USER_ID)).toEqual(REQUESTS);
+    expect(JSON.parse(localStorage.getItem('gb:answered')!)).toEqual({ userId: USER_ID, requests: REQUESTS });
+  });
+
+  test('Are dropped for another account', () => {
+    setAnsweredRequests(USER_ID, REQUESTS);
+
+    expect(getAnsweredRequests(OTHER_USER_ID)).toEqual([]);
+    expect(getAnsweredRequests(USER_ID)).toEqual([]);
+  });
+
+  test('Leave nothing behind when none is left', () => {
+    setAnsweredRequests(USER_ID, REQUESTS);
+    setAnsweredRequests(USER_ID, []);
+
+    expect(localStorage.getItem('gb:answered')).toBeNull();
+  });
+
+  test.each([
+    ['a list that is no list', { userId: USER_ID, requests: 'none' }],
+    ['a request without its notification', {
+      userId: USER_ID, requests: [{ ...REQUESTS[0], notificationId: undefined }],
+    }],
+    ['a request without the time of its claim', {
+      userId: USER_ID, requests: [{ ...REQUESTS[0], claimedAt: undefined }],
+    }],
+  ])('Are dropped when the browser holds %s', (_, stored) => {
+    localStorage.setItem('gb:answered', JSON.stringify(stored));
+
+    expect(getAnsweredRequests(USER_ID)).toEqual([]);
+    expect(localStorage.getItem('gb:answered')).toBeNull();
   });
 });
 

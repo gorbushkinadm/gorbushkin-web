@@ -8,6 +8,7 @@ const DEVICE_ID_KEY = `${KEY_PREFIX}device_id`;
 const SETTINGS_KEY = `${KEY_PREFIX}settings`;
 const REPORTS_KEY = `${KEY_PREFIX}reports`;
 const FOLDER_KEY = `${KEY_PREFIX}folder`;
+const ANSWERED_KEY = `${KEY_PREFIX}answered`;
 
 // What every tab needs to show the folder of the answers. The tab of the service writes it, the rest read it.
 export type GbFolderView = {
@@ -36,6 +37,31 @@ type StoredSettings = {
 type StoredReports = {
   userId: string;
   reports: GbAutoreplyResult[];
+};
+
+// A request the client has answered, kept for the mark its notification gets (`marks.ts`)
+export type GbAnsweredRequest = {
+  notificationId: number;
+  authorLink: string;
+  messageLink: string;
+  // The request as its author wrote it. Kept only for a request without a link of its own, which is told
+  // from the author's other requests by the text.
+  sourceText?: string;
+  // The message of the bot the answer was claimed by, when there was one
+  botChatId?: string;
+  botMessageId?: number;
+  // Device clock in milliseconds: when the answer was taken, and when it had gone
+  claimedAt: number;
+  answeredAt: number;
+  // A notification of the request bears the mark
+  isMarked?: boolean;
+  // The journal was told that the mark could not be put
+  isGivenUp?: boolean;
+};
+
+type StoredAnswered = {
+  userId: string;
+  requests: GbAnsweredRequest[];
 };
 
 // The token belongs to one Telegram account and never survives a switch to another one in this browser
@@ -106,6 +132,46 @@ export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) 
   }
 
   writeJson(REPORTS_KEY, { userId, reports } satisfies StoredReports);
+}
+
+// The requests answered lately. They outlive a reload: a mark that could not be put is tried again, and a
+// notification that comes later gets it too.
+export function getAnsweredRequests(currentUserId: string) {
+  const stored = readJson<Partial<StoredAnswered>>(ANSWERED_KEY);
+  if (!stored) return [];
+
+  const isValid = stored.userId === currentUserId
+    && Array.isArray(stored.requests) && stored.requests.every(isAnsweredRequest);
+  if (!isValid) {
+    localStorage.removeItem(ANSWERED_KEY);
+    return [];
+  }
+
+  return stored.requests as GbAnsweredRequest[];
+}
+
+export function setAnsweredRequests(userId: string, requests: GbAnsweredRequest[]) {
+  if (!requests.length) {
+    localStorage.removeItem(ANSWERED_KEY);
+    return;
+  }
+
+  try {
+    writeJson(ANSWERED_KEY, { userId, requests } satisfies StoredAnswered);
+  } catch {
+    // A storage that is full keeps no marks to try again: the answers themselves do not depend on it
+  }
+}
+
+function isAnsweredRequest(value: unknown): value is GbAnsweredRequest {
+  if (typeof value !== 'object' || !value) return false;
+
+  const {
+    notificationId, authorLink, messageLink, claimedAt, answeredAt,
+  } = value as Partial<GbAnsweredRequest>;
+
+  return typeof notificationId === 'number' && typeof authorLink === 'string' && typeof messageLink === 'string'
+    && typeof claimedAt === 'number' && typeof answeredAt === 'number';
 }
 
 export function getCachedFolderView(currentUserId: string): GbFolderView | undefined {

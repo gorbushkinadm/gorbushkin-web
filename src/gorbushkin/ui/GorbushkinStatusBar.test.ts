@@ -2,7 +2,9 @@ import {
   afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbAutoreplyStats, GbClientConfig, GbClientSettings } from '../types';
+import type {
+  GbAutoreplyStats, GbClientConfig, GbClientSettings, GbMissedRequests,
+} from '../types';
 
 type TestGlobal = {
   byTabId: object;
@@ -20,6 +22,18 @@ type ConsentProps = {
   isOpen: boolean;
   option?: { label: string };
   onConfirm: () => void;
+};
+
+type ModalProps = {
+  isOpen?: boolean;
+  title?: string;
+  children?: unknown;
+  onClose: () => void;
+};
+
+type ButtonProps = {
+  children?: unknown;
+  onClick?: () => void;
 };
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
@@ -43,7 +57,13 @@ const SETTINGS: GbClientSettings = {
   },
 };
 const STATS: GbAutoreplyStats = { sent_last_hour: 32, sent_today: 174 };
+const MISSED: GbMissedRequests = {
+  watch: 7, since: '2026-12-07T08:05:00Z', since_seconds: 3600, total: 12, recent: 2, window_seconds: 900,
+};
+const MOBILE_NOTICE = 'Автоответы на телефоне работают только пока вы держите этот сайт открытым на телефоне';
+const PHONE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile';
 const PAGE_CLASS = 'gb-has-status-bar';
+const MOBILE_PAGE_CLASS = 'gb-has-mobile-notice';
 const BIG_PAGE_CLASS = 'gb-status-bar-big';
 // Noon in Moscow, inside the hours of `SETTINGS`
 const NOON = Date.UTC(2026, 11, 7, 9) / 1000;
@@ -55,6 +75,8 @@ const mocks = vi.hoisted(() => ({
   watchServerState: vi.fn(),
   stopStatsWatch: vi.fn(),
   watchAutoReplyStats: vi.fn(),
+  answerMissed: vi.fn(),
+  declineMissed: vi.fn(),
 }));
 
 type Scene = {
@@ -69,6 +91,8 @@ type Scene = {
   stats?: GbAutoreplyStats;
   siteUrl?: string;
   serverTime?: number;
+  isMobile?: boolean;
+  missed?: GbMissedRequests;
 };
 
 // The bar is drawn by the copy of the renderer it was built with, so every case loads all anew
@@ -85,7 +109,7 @@ async function render(scene: Scene = {}) {
   const {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
     isAutoBindingAhead = false, canBindSilently = false, isMasterTab = true,
-    siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON,
+    siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON, isMobile = false, missed,
   } = scene;
   // "No numbers" is a scene of its own
   const stats = 'stats' in scene ? scene.stats : STATS;
@@ -102,8 +126,12 @@ async function render(scene: Scene = {}) {
   vi.doMock('../binding', () => ({ CAN_BIND_SILENTLY: canBindSilently }));
   vi.doMock('../autoReply', () => ({
     addAutoReplyListener: () => () => {},
-    getAutoReplyState: () => ({ isEnabled: true, queueLength: 0 }),
+    answerMissed: mocks.answerMissed,
+    declineMissed: mocks.declineMissed,
+    getAutoReplyState: () => ({ isEnabled: true, queueLength: 0, missed }),
   }));
+  // The app tells a phone by what the browser says of itself, once, as its modules are loaded
+  if (isMobile) vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(PHONE_USER_AGENT);
   vi.doMock('../lifecycle', () => ({
     addOnlineListener: () => () => {},
     addServiceListener: () => () => {},
@@ -162,6 +190,22 @@ async function render(scene: Scene = {}) {
     ) : undefined),
   }));
 
+  // The window of the question itself is the real one, in a frame that draws what it is given
+  vi.doMock('../../components/ui/Modal', () => ({
+    default: ({
+      isOpen, title, children, onClose,
+    }: ModalProps) => (isOpen ? createElement(
+      'div',
+      { className: 'question' },
+      createElement('h3', {}, title),
+      children,
+      createElement('button', { type: 'button', className: 'close', onClick: onClose }, 'x'),
+    ) : undefined),
+  }));
+  vi.doMock('../../components/ui/Button', () => ({
+    default: ({ children, onClick }: ButtonProps) => createElement('button', { type: 'button', onClick }, children),
+  }));
+
   const { default: GorbushkinStatusBar } = await import('./GorbushkinStatusBar');
 
   const container = document.createElement('div');
@@ -193,8 +237,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
-  document.documentElement.classList.remove(PAGE_CLASS, BIG_PAGE_CLASS);
+  document.documentElement.classList.remove(PAGE_CLASS, BIG_PAGE_CLASS, MOBILE_PAGE_CLASS);
   vi.resetModules();
 });
 
@@ -462,5 +507,73 @@ describe('Bar over the page', () => {
 
     expect(container.querySelector('a')).toBeNull();
     expect(getButton(container, 'Настройки')).toBeDefined();
+  });
+});
+
+describe('Line of a phone over the bar', () => {
+  test('Tells a phone that the answers go out only while the site is open on it', async () => {
+    const { container } = await render({ isMobile: true });
+
+    const notice = container.querySelector('[role="note"]')!;
+    expect(notice.textContent).toBe(MOBILE_NOTICE);
+    // It stands over the bar, and the app is moved down by both
+    expect(notice.nextElementSibling).toBe(container.querySelector('[role="region"]'));
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(MOBILE_PAGE_CLASS)).toBe(true));
+  });
+
+  test('Is not there on a computer', async () => {
+    const { container } = await render();
+
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
+    expect(container.querySelector('[role="note"]')).toBeNull();
+    expect(container.textContent).not.toContain(MOBILE_NOTICE);
+    expect(document.documentElement.classList.contains(MOBILE_PAGE_CLASS)).toBe(false);
+  });
+
+  test('Goes with the bar, and so does the room it took', async () => {
+    const { container, changeGlobal } = await render({ isMobile: true });
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(MOBILE_PAGE_CLASS)).toBe(true));
+
+    changeGlobal({ passcode: { isScreenLocked: true } });
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(MOBILE_PAGE_CLASS)).toBe(false));
+    expect(container.textContent).toBe('');
+
+    changeGlobal({ passcode: {} });
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(MOBILE_PAGE_CLASS)).toBe(true));
+    expect(container.querySelector('[role="note"]')).not.toBeNull();
+  });
+});
+
+describe('Question about what came while nobody was answering', () => {
+  test('Is not asked while there is nothing to ask about', async () => {
+    const { container } = await render();
+
+    expect(container.querySelector('.question')).toBeNull();
+  });
+
+  test('Tells what was missed and takes the seller\'s yes', async () => {
+    const { container } = await render({ missed: MISSED });
+
+    const question = container.querySelector('.question')!;
+    expect(question.querySelector('h3')!.textContent).toBe('Пропущенные автоответы');
+    const text = question.querySelector('p')!.textContent;
+    expect(text).toMatch(/^Автоответов не было с \d\d:\d\d \d{1,2} декабря\. /);
+    expect(text.endsWith(' За это время пропущено 12 автоответов, за последние 15 минут — 2.')).toBe(true);
+
+    getButton(container, 'Автоответить на 2 запроса за последние 15 минут')!.click();
+
+    expect(mocks.answerMissed).toHaveBeenCalledTimes(1);
+    expect(mocks.declineMissed).not.toHaveBeenCalled();
+  });
+
+  test('Takes a no, and a window closed any other way is a no as well', async () => {
+    const { container } = await render({ missed: MISSED });
+
+    getButton(container, 'Не отвечать')!.click();
+    expect(mocks.declineMissed).toHaveBeenCalledTimes(1);
+
+    container.querySelector<HTMLButtonElement>('.question .close')!.click();
+    expect(mocks.declineMissed).toHaveBeenCalledTimes(2);
+    expect(mocks.answerMissed).not.toHaveBeenCalled();
   });
 });

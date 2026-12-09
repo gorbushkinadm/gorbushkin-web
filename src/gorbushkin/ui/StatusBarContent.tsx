@@ -7,7 +7,9 @@ import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import { getServerTime } from '../../util/serverTime';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
-import { addAutoReplyListener, getAutoReplyState } from '../autoReply';
+import {
+  addAutoReplyListener, answerMissed, declineMissed, getAutoReplyState,
+} from '../autoReply';
 import { CAN_BIND_SILENTLY } from '../binding';
 import {
   addOnlineListener, addServiceListener, getIsOnline, getIsServiceActive,
@@ -37,6 +39,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 
 import AutoReplyConsent from './AutoReplyConsent';
 import GorbushkinModal from './GorbushkinModal';
+import MissedDialog from './MissedDialog';
 import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
@@ -81,7 +84,7 @@ const StatusBarContent = () => {
   const [{
     config, settings, isBound, isAutoBindingAhead,
   }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
-  const [{ pausedUntil }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
+  const [{ pausedUntil, missed }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
   const [now, setNow] = useState(getNow);
   // The window that was opened last. It is kept after the window is closed, which takes a moment to go.
   // While the window is open the bar stays over it (`raised` in the stylesheet), so a link of the bar
@@ -256,6 +259,8 @@ const StatusBarContent = () => {
         onConfirm={handleConsent}
         onClose={closeConsent}
       />
+      {/* Asked only in the tab of the service: no other tab is told what was missed */}
+      <MissedDialog missed={missed} onAnswer={answerMissed} onDecline={declineMissed} />
     </div>
   );
 };

@@ -15,6 +15,7 @@ import {
   getIsJournalFailure,
   getJournalEventLabel,
   getJournalOutcomeLabel,
+  getMissedLabels,
   getPeerName,
   getSaveErrorLabel,
   getServiceStatus,
@@ -59,13 +60,80 @@ describe('Service state', () => {
   });
 });
 
+describe('Question about what came while nobody was answering', () => {
+  // 13:05 of the device, whatever its time zone
+  const SINCE = new Date(2026, 11, 9, 13, 5).toISOString();
+  const MISSED = {
+    watch: 7, since: SINCE, since_seconds: 3600, total: 1238, recent: 42, window_seconds: 900,
+  };
+
+  test('Says since when there were no answers, how many were missed and how many can still be answered', () => {
+    expect(getMissedLabels(MISSED)).toEqual({
+      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 1238 автоответов, '
+        + 'за последние 15 минут — 42.',
+      button: 'Автоответить на 42 запроса за последние 15 минут',
+    });
+  });
+
+  test('Names the gap itself when it is shorter than what can be answered', () => {
+    expect(getMissedLabels({
+      ...MISSED, since_seconds: 400, total: 5, recent: 5,
+    })).toEqual({
+      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 5 автоответов.',
+      button: 'Автоответить на 5 запросов за последние 7 минут',
+    });
+  });
+
+  test('Offers no more than can be answered, whatever else the gap holds', () => {
+    // A notification of a short gap that was counted and cannot be answered
+    expect(getMissedLabels({
+      ...MISSED, since_seconds: 899, total: 4, recent: 3,
+    })).toEqual({
+      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 3 автоответа.',
+      button: 'Автоответить на 3 запроса за последние 15 минут',
+    });
+  });
+
+  test.each([
+    [1, 30, 'пропущен 1 автоответ.', 'Автоответить на 1 запрос за последнюю 1 минуту'],
+    [2, 61, 'пропущено 2 автоответа.', 'Автоответить на 2 запроса за последние 2 минуты'],
+    [21, 0, 'пропущен 21 автоответ.', 'Автоответить на 21 запрос за последнюю 1 минуту'],
+  ])('Counts %i in Russian', (recent, sinceSeconds, textEnd, button) => {
+    const labels = getMissedLabels({
+      ...MISSED, since_seconds: sinceSeconds, total: recent, recent,
+    });
+
+    expect(labels.text.endsWith(textEnd)).toBe(true);
+    expect(labels.button).toBe(button);
+  });
+
+  test('Takes the length of what can be answered from the server', () => {
+    expect(getMissedLabels({ ...MISSED, window_seconds: 300 }).button)
+      .toBe('Автоответить на 42 запроса за последние 5 минут');
+  });
+
+  test('Has its lines in the journal, and they are no failures', () => {
+    expect(getJournalEventLabel({ type: 'missed' })).toBe('Пропущенные автоответы');
+    expect(getJournalOutcomeLabel({ type: 'missed', status: 'answer' })).toBe('Вы согласились ответить, запросов:');
+    expect(getJournalOutcomeLabel({ type: 'missed', status: 'decline' })).toBe('Вы отказались отвечать, запросов:');
+    expect(getIsJournalFailure({ type: 'missed', status: 'answer' })).toBe(false);
+    expect(getIsJournalFailure({ type: 'missed', status: 'decline' })).toBe(false);
+  });
+});
+
 describe('Answer to a manual check', () => {
   test.each([
-    [1, 'Взято 1 задание, ответы уходят по очереди.'],
-    [3, 'Взято 3 задания, ответы уходят по очереди.'],
-    [12, 'Взято 12 заданий, ответы уходят по очереди.'],
-  ])('Counts %i taken', (taskCount, label) => {
+    [1, 'Найдена 1 заявка, ответы уходят по очереди.'],
+    [3, 'Найдено 3 заявки, ответы уходят по очереди.'],
+    [12, 'Найдено 12 заявок, ответы уходят по очереди.'],
+    [21, 'Найдена 21 заявка, ответы уходят по очереди.'],
+  ])('Counts %i waiting', (taskCount, label) => {
     expect(getCheckResultLabel({ taskCount })).toBe(label);
+  });
+
+  test('Tells of a server that cannot be asked yet', () => {
+    expect(getCheckResultLabel({ taskCount: 0, error: 'OLD_SERVER' }))
+      .toBe('Проверка появится, когда сервер будет обновлён.');
   });
 
   test.each([

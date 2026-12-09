@@ -13,8 +13,10 @@ import {
   type GbFolder,
   type GbFolderChat,
   type GbIngestResponse,
+  type GbMissedRequests,
   type GbSchedule,
   type GbTimeRange,
+  type GbWatchResponse,
 } from './types';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -22,7 +24,7 @@ const AUTOREPLY_STATUSES = new Set<string>([
   'sent', 'buyer_not_found', 'buyer_refused', 'flood_wait', 'spam_limited', 'unknown', 'failed',
 ] satisfies GbAutoreplyStatus[]);
 const CLAIM_REASONS = new Set<string>([
-  'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found',
+  'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
 ] satisfies GbClaimReason[]);
 
 // Server answers and cached copies are checked before use: the server is developed separately,
@@ -41,7 +43,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
   if (!isRecord(value) || !isRecord(value.autoreply) || !isRecord(value.ingest)) return undefined;
 
   const {
-    enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds,
+    enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds, protocol,
   } = value.autoreply;
   const {
     allowed: isIngestAllowed, interval_seconds: intervalSeconds, max_batch: maxBatch, resync_seconds: resyncSeconds,
@@ -59,6 +61,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
       enabled: isAutoreplyEnabled,
       min_interval_seconds: minIntervalSeconds,
       max_age_seconds: maxAgeSeconds,
+      ...(isPositiveInteger(protocol) && { protocol }),
     },
     ingest: {
       allowed: isIngestAllowed,
@@ -129,6 +132,40 @@ export function parseClaimResponse(value: unknown): GbClaimResponse | undefined 
   };
 }
 
+export function parseWatchResponse(value: unknown): GbWatchResponse | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { reason, paused_until: pausedUntil, live } = value;
+  if (typeof reason !== 'string' || (reason && !CLAIM_REASONS.has(reason))) return undefined;
+
+  return {
+    reason: reason as GbClaimReason,
+    paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+    live: isNonNegativeNumber(live) ? live : 0,
+    // A count that does not read is no question to put to the seller
+    missed: parseMissedRequests(value.missed),
+  };
+}
+
+function parseMissedRequests(value: unknown): GbMissedRequests | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const {
+    watch, since, since_seconds: sinceSeconds, total, recent, window_seconds: windowSeconds,
+  } = value;
+  if (
+    !isPositiveInteger(watch) || typeof since !== 'string' || Number.isNaN(Date.parse(since))
+    || !isNonNegativeNumber(sinceSeconds) || !isNonNegativeNumber(total) || !isPositiveInteger(recent)
+    || !isPositiveInteger(windowSeconds)
+  ) {
+    return undefined;
+  }
+
+  return {
+    watch, since, since_seconds: sinceSeconds, total: Math.max(total, recent), recent, window_seconds: windowSeconds,
+  };
+}
+
 // Reports kept in the browser until the server confirms them
 export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -137,7 +174,9 @@ export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | und
   for (const item of value) {
     if (!isRecord(item)) return undefined;
 
-    const { notification_id: notificationId, status, detail } = item;
+    const {
+      notification_id: notificationId, status, detail, attempt,
+    } = item;
     if (!isNonNegativeNumber(notificationId) || typeof status !== 'string' || !AUTOREPLY_STATUSES.has(status)) {
       return undefined;
     }
@@ -146,6 +185,7 @@ export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | und
       notification_id: notificationId,
       status: status as GbAutoreplyStatus,
       detail: typeof detail === 'string' ? detail : undefined,
+      ...(isPositiveInteger(attempt) && { attempt }),
     });
   }
 
@@ -184,7 +224,7 @@ function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {
 
   const {
     notification_id: notificationId, author_link: authorLink, message_link: messageLink, text,
-    source_text: sourceText, author_fingerprint: authorFingerprint,
+    source_text: sourceText, author_fingerprint: authorFingerprint, attempt,
   } = value;
   if (!isNonNegativeNumber(notificationId) || typeof text !== 'string' || !text) return undefined;
 
@@ -195,6 +235,7 @@ function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {
     text,
     source_text: typeof sourceText === 'string' ? sourceText : '',
     author_fingerprint: typeof authorFingerprint === 'string' ? authorFingerprint : '',
+    ...(isPositiveInteger(attempt) && { attempt }),
   };
 }
 
@@ -248,6 +289,10 @@ function isFolderId(value: unknown): value is number {
 
 // Only dialogs with users get into the folder of the answers
 function isChatId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 

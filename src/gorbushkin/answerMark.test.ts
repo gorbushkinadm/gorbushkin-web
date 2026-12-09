@@ -27,7 +27,7 @@ vi.mock('./bots', () => ({
 }));
 
 const {
-  getIsTaskOfMessage, getLinkKey, getMessageLinkKey, markAnswered, resetAnswerMarks,
+  getIsTaskOfMessage, getLinkKey, getMessageLinkKey, markAnswered, markMessage, resetAnswerMarks,
 } = await import('./answerMark');
 const { getUserReactions } = await import('../global/helpers');
 
@@ -358,6 +358,118 @@ describe('Mark on the message of the claim', () => {
     expect(await markAnswered(buildTask({ message_link: '' }), HINT, CLAIMED_AT)).toEqual({ status: 'set' });
     expect(getCalls('sendReaction')).toEqual([{ chat: BOT_CHAT, messageId: CLAIM_MESSAGE_ID, reactions: [MARK] }]);
   });
+
+  test('Takes the word of Telegram that the message bears these reactions already', async () => {
+    setState({ messages: [buildNotification(CLAIM_MESSAGE_ID)] });
+    mockApi({
+      sendReaction: () => {
+        throw new Error('MESSAGE_NOT_MODIFIED');
+      },
+    });
+
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'kept' });
+  });
+});
+
+describe('Several notifications of one request', () => {
+  // Two searches of the seller have found the same message of a buyer, and each has sent its notification
+  test('Marks them all, the one of the claim first, in the chats of every bot', async () => {
+    setState({
+      messages: [
+        buildNotification(4817, { chatId: SECOND_BOT_CHAT.id }),
+        buildNotification(4819),
+        buildNotification(CLAIM_MESSAGE_ID),
+        buildNotification(4822, { messageLink: OTHER_MESSAGE_LINK }),
+      ],
+    });
+
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'set' });
+
+    expect(getCalls('sendReaction').map(({ chat, messageId }) => [chat.id, messageId])).toEqual([
+      [BOT_CHAT.id, CLAIM_MESSAGE_ID], [BOT_CHAT.id, 4819], [SECOND_BOT_CHAT.id, 4817],
+    ]);
+    // A notification of another request of the same author stays as it is
+    expect(selectOwnReactions(BOT_CHAT.id, 4822)).toEqual([]);
+  });
+
+  test('Marks only the message of the claim for a request without a link of its own', async () => {
+    setState({
+      messages: [
+        buildNotification(4819, { messageLink: '' }),
+        buildNotification(CLAIM_MESSAGE_ID, { messageLink: '' }),
+      ],
+    });
+
+    expect(await markAnswered(buildTask({ message_link: '' }), HINT, CLAIMED_AT)).toEqual({ status: 'set' });
+
+    // The other one may be about another request that reads the same
+    expect(getCalls('sendReaction').map(({ messageId }) => messageId)).toEqual([CLAIM_MESSAGE_ID]);
+  });
+
+  test('Puts the mark where it is missing and leaves the one that is there', async () => {
+    setState({
+      messages: [withOwnReactions(buildNotification(4819), MARK), buildNotification(CLAIM_MESSAGE_ID)],
+    });
+
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'set' });
+    expect(getCalls('sendReaction').map(({ messageId }) => messageId)).toEqual([CLAIM_MESSAGE_ID]);
+
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'kept' });
+    expect(getCalls('sendReaction').length).toBe(1);
+  });
+
+  test('Tells of the mark that could not be put, and puts the rest all the same', async () => {
+    setState({ messages: [buildNotification(4819), buildNotification(CLAIM_MESSAGE_ID)] });
+    mockApi({
+      sendReaction: ({ messageId }: { messageId: number }) => {
+        if (messageId === CLAIM_MESSAGE_ID) throw new Error('FLOOD_WAIT_7');
+
+        return true;
+      },
+    });
+
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'failed', error: 'FLOOD_WAIT_7' });
+
+    expect(selectOwnReactions(BOT_CHAT.id, CLAIM_MESSAGE_ID)).toEqual([]);
+    expect(selectOwnReactions(BOT_CHAT.id, 4819)).toEqual([MARK]);
+  });
+});
+
+describe('A notification that is known to be about an answered request', () => {
+  test('Gets the mark', async () => {
+    const message = buildNotification(4900);
+    setState({ messages: [message] });
+
+    expect(await markMessage(message)).toEqual({ status: 'set' });
+
+    expect(getCalls('sendReaction')).toEqual([{ chat: BOT_CHAT, messageId: 4900, reactions: [MARK] }]);
+    expect(selectOwnReactions(BOT_CHAT.id, 4900)).toEqual([MARK]);
+  });
+
+  test('Is looked at as the app has it now, with the reactions put since it came', async () => {
+    const message = buildNotification(4900);
+    setState({ messages: [withOwnReactions(message, MARK)] });
+
+    expect(await markMessage(message)).toEqual({ status: 'kept' });
+    expect(getCalls('sendReaction')).toEqual([]);
+  });
+
+  test('Gets none in a chat the app does not know', async () => {
+    expect(await markMessage(buildNotification(4900, { chatId: '999' }))).toEqual({ status: 'noMessage' });
+    expect(getCalls('sendReaction')).toEqual([]);
+  });
+
+  test('Never throws', async () => {
+    const message = buildNotification(4900);
+    setState({ messages: [message] });
+    mockApi({
+      sendReaction: () => {
+        throw new Error('REACTION_INVALID');
+      },
+    });
+
+    expect(await markMessage(message)).toEqual({ status: 'failed', error: 'REACTION_INVALID' });
+  });
 });
 
 describe('The claim came from a notification of another request', () => {
@@ -378,7 +490,7 @@ describe('The claim came from a notification of another request', () => {
     expect(selectOwnReactions(BOT_CHAT.id, CLAIM_MESSAGE_ID)).toEqual([]);
   });
 
-  test('Takes the latest of two notifications about the same request', async () => {
+  test('Marks every notification about the same request, the latest first', async () => {
     setState({
       messages: [
         buildNotification(4818),
@@ -387,9 +499,10 @@ describe('The claim came from a notification of another request', () => {
       ],
     });
 
-    await markAnswered(buildTask(), HINT, CLAIMED_AT);
+    expect(await markAnswered(buildTask(), HINT, CLAIMED_AT)).toEqual({ status: 'set' });
 
-    expect(getCalls('sendReaction')[0].messageId).toBe(4820);
+    expect(getCalls('sendReaction').map(({ messageId }) => messageId)).toEqual([4820, 4818]);
+    expect(selectOwnReactions(BOT_CHAT.id, CLAIM_MESSAGE_ID)).toEqual([]);
   });
 
   test('Never takes a message the seller has written to the bot', async () => {
@@ -489,9 +602,30 @@ describe('Answer of a manual check, which no message has claimed', () => {
     expect(getCalls('fetchMessages').length).toBe(1);
     expect(getCalls('sendReaction').map(({ messageId }) => messageId)).toEqual([4700, 4701]);
 
-    // A task claimed after that reading may be about a newer notification
+    // A task claimed long after that reading may be about a newer notification
+    vi.setSystemTime(CLAIMED_AT + 180000);
     await markAnswered(buildTask({ notification_id: 3 }), {}, CLAIMED_AT + 120000);
     expect(getCalls('fetchMessages').length).toBe(2);
+  });
+
+  test('Reads them once for the answers that go one after another', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(CLAIMED_AT + 1000);
+    mockApi({
+      fetchMessages: ({ chat }: { chat: ApiChat }) => ({
+        messages: chat.id === BOT_CHAT.id ? [buildNotification(4701, { messageLink: OTHER_MESSAGE_LINK }),
+          buildNotification(4700)] : [],
+      }),
+    });
+
+    expect(await markAnswered(buildTask(), {}, CLAIMED_AT)).toEqual({ status: 'set' });
+    // The next answer is taken seconds later, and its notification is as old as the first one
+    vi.setSystemTime(CLAIMED_AT + 6000);
+    expect(await markAnswered(
+      buildTask({ notification_id: 2, message_link: OTHER_MESSAGE_LINK }), {}, CLAIMED_AT + 5000,
+    )).toEqual({ status: 'set' });
+
+    expect(getCalls('fetchMessages').length).toBe(1);
   });
 
   test('Draws nothing for a message the state does not hold, the reaction is in Telegram all the same', async () => {

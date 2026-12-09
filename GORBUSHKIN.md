@@ -24,19 +24,43 @@ settings is not looked at. All three stop when the tab is closed. A reconnect do
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over or the account logs out (`lifecycle.ts`).
 
-A request is answered when its notification comes to the tab that answers, and some never do: the client
-was closed, another tab was taking the connection over, Telegram did not deliver the message, or the server
-stored the notification after it was asked about. So the service also asks the server by itself for every
-fresh notification nobody has taken, with a claim that names no links (`sweep` in `autoReply.ts`): when it
-starts, when the connection with Telegram or the settings of the server return, and once a minute, never
-twice within half a minute. The server hands a notification out once and only while it is fresh, 15
-minutes by default, so nothing is answered twice and nothing old is answered at all. It follows that
-requests which came while the answers were off, paused or out of the hours of the schedule are answered
-too, if they are still fresh when the answers go on. A task that comes this way names no message of the
-bot. Its notification is looked for among the messages of the bots (`findNotification` in
-`answerMark.ts`), and when it is found the buyer is searched for by it, as for a task a message has
-claimed. What still gets no answer: the tasks a tab had taken and not sent when it was closed, since the
-server hands a task out once, and whatever is older than those 15 minutes when a tab opens.
+A request is answered when its notification comes to the tab that answers, and nothing is answered behind
+the seller's back (`autoReply.ts`). While the service can answer it tells the server so, the sign of life
+(`keepWatch` of `backend.ts`): when it starts, once a minute, when the connection with Telegram or the
+settings of the server return, and when the page is shown again, never twice within half a minute. The
+server counts the time the clients of a seller answer without a break, the watch, and its answer to the
+sign of life says two things:
+
+- How many requests wait since the watch began (`live`). Some notifications never reach the tab that
+  answers: another tab was taking the connection over, the page was being reloaded, Telegram did not
+  deliver the message, or the server stored the notification after it was asked about. So when the count
+  is not zero the service asks for them with claims that name no links, until one comes back empty. A
+  break shorter than three minutes (`CLIENT_WATCH_GRACE_SECONDS` of the server) is no break, and what
+  came within it is answered this way without a word.
+- What came while nobody was answering (`missed`): the client was closed, the browser had put the tab to
+  sleep, the phone was in a pocket, the answers were off, paused or out of their hours. These requests
+  are minutes old, and the seller is asked first (`ui/MissedDialog.tsx`): since when there were no
+  answers, how many requests came, how many of them can still be answered (not older than 15 minutes,
+  `max_age_seconds`), and a button that names that number. His yes is carried out by claims that name the
+  watch (`missed_watch`), ahead of everything else; his no is told to the server (`dismissMissed`), and
+  those requests are not offered again. A window closed any other way is a no. The question is asked in
+  the tab that answers; it goes away by itself when nothing of the break is fresh any more, and it is
+  asked anew when another break has added to it. Both words leave a line in the journal.
+
+Nothing is taken ahead: one claim brings one task, and it is written at once. Right before the first
+message the client tells the server that it is writing (`startAutoreply`); a task the server no longer
+counts as this device's is left alone, with nothing written and nothing reported. A task that was taken
+and not started — the page was closed, or put to sleep, with it in hand — returns to the others after two
+minutes (`CLIENT_CLAIM_LEASE_SECONDS`), and whoever answers then gets it if it is still fresh. A task
+that was started is nobody else's: if the page dies between the first message and the report, that
+request stays without a known outcome and without a mark, and nobody writes to that buyer again. A task
+that came by a claim without links names no message of the bot. Its notification is looked for among the
+messages of the bots (`findNotification` in `answerMark.ts`), and when it is found the buyer is searched
+for by it, as for a task a message has claimed.
+
+A server built before the watch says so in its config (no `autoreply.protocol`). With it the client sends
+no sign of life and looks for nothing by itself: it answers the messages of the bot it sees, as the first
+versions did, and "Проверить сейчас" says that the check comes with an update of the server.
 
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
@@ -54,6 +78,10 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   the start of the seller's day (`ui/StatusBarStats.tsx`). The line is the same in a tab that does not
   send the answers, and the second line names that tab (`note` of the status). A change that failed is
   told in the bar of the usual size.
+- On a phone or a tablet a red line stands over the bar: "Автоответы на телефоне работают только пока вы
+  держите этот сайт открытым на телефоне" (`mobileNotice`; `gb-has-mobile-notice` on the page moves the
+  app down by it). A phone stops a page it does not show, and a computer does not, so the line goes by
+  the device (`IS_MOBILE` of the app) and not by the width of the window.
 - A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after a consent
   (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the only switch of the answers, and it
   is the seller's switch of the server, so it holds for every browser of the seller. "Подключить", shown
@@ -79,14 +107,18 @@ are darker than the app's, which are picked for a white background (the same sty
 The module has one window with three contents (`ui/GorbushkinModal.tsx`), and the link of the bar says
 which one is shown:
 
-- "Расписание" edits the hours of the auto-reply (`ui/SchedulePanel.tsx`).
+- "Расписание" edits the hours of the auto-reply (`ui/SchedulePanel.tsx`). A time is picked from two
+  lists, hours 00–23 and minutes 00–59 (`ui/TimeRangeInputs.tsx`): the time input of a browser shows the
+  hours the way the device is set up, in many of them as twelve hours with AM and PM, and the schedule is
+  kept in 24. Every option says itself whether it is the chosen one: the renderer of the app gives a list
+  its value before the list has its options.
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
   They are asked for while something shows them, the journal that is open or the bar that is tall: at
   once, after each answer of this tab and once a minute. A server that has no such route answers 404,
-  and neither place then shows numbers. "Проверить сейчас" asks the server for work without waiting for
-  the next round.
+  and neither place then shows numbers. "Проверить сейчас" sends the sign of life without waiting for
+  the next round and tells how many requests it found; they are answered one by one.
 - "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For
   an account that is not bound it has the button that binds it (`ui/BindingSection.tsx`); a bound account
   is shown nothing about the binding.
@@ -120,16 +152,25 @@ answered, and this one is among those an account without Premium may put. Three 
   which for a long text is after its last part; an answer that was refused, failed or is not known to have
   gone is not marked. The mark is asked for after the report and is not waited for: it holds neither the
   report nor the next answer, and what becomes of it never changes the outcome of the task.
-- Only on the notification of that very request. The claim does not say which one that is: when the server
-  has not stored the notification of a message yet, it hands out another waiting request of the same author
-  (`pickClaims` of `notification_api`). So the message the claim came from is checked: it has to link to the
-  request of the task (`message_link`, compared by the rules of `telegramLinkKey` of the server, which
-  `getLinkKey` repeats and whose test cases its test repeats). When it does not, or when no message has
-  claimed the task, as when the service asks by itself or in a manual check, the notification is looked for by that link among the incoming
-  messages of the bots: in the state, then in the latest 100 Telegram gives, read once for all the tasks of
-  one check. A request without a link of its own is known by the link to its author and by its text in the
-  notification, and is marked only on the message that claimed it: two requests of one author can read
-  the same, and nothing would tell their notifications apart.
+- Only on the notifications of that very request, and on all of them. The claim does not say which one
+  that is: when the server has not stored the notification of a message yet, it hands out another waiting
+  request of the same author (`pickClaims` of `notification_api`). So the message the claim came from is
+  checked: it has to link to the request of the task (`message_link`, compared by the rules of
+  `telegramLinkKey` of the server, which `getLinkKey` repeats and whose test cases its test repeats). The
+  bot can notify about one message more than once, so every message of the bots that links to the request
+  is marked (`findNotifications`): the one the claim came from, then the rest among the incoming messages
+  in the state, and, when the state has none, in the latest 100 Telegram gives, read once for the answers
+  that go one after another. A request without a link of its own is known by the link to its author and
+  by its text in the notification, and is marked only on the message that claimed it: two requests of
+  one author can read the same, and nothing would tell their notifications apart.
+- No mark is lost to a passing failure (`marks.ts`). The answered requests are kept in the browser for
+  half an hour (`gb:answered`, the latest 200), written down before Telegram is asked for anything. A
+  mark that was not put — the notification is not there yet, Telegram asked to wait, the connection was
+  lost, the page was reloaded — is tried again once a minute and at the next start of the service, for
+  five minutes. A notification that arrives after the answer, about a request that is in the list, gets
+  the mark as it comes and is not claimed. What is given up leaves one line in the journal; a refusal of
+  Telegram (an error in capital letters that is no request to wait) is given up at once, since the same
+  request would be refused the same.
 - Nothing of the seller's is taken off for nothing. A mark that is there is not sent again: the regular
   action of the client would take it off. Telegram takes the whole set of an account's reactions at once,
   so what the seller has put goes with the mark as far as the limit of the account lets it (one reaction,
@@ -221,6 +262,19 @@ this folder over to the module (`folderEdit.ts`), in whichever tab the seller cl
   folder of Telegram alone and takes no chat into a full folder. It saves the chats it read when it was
   opened, so a dialog the auto-reply has put into the folder within the last ten minutes is kept by the
   save unless the save names it.
+
+A tab opens with the folder of the answers (`folderDefault.ts`), when there is one to open: the seller's
+switch of the folder is on in the settings the browser has kept, the folder the browser remembers is
+among the folders Telegram has sent, by its id and whatever its name, and its tab is one the account may
+show (the limit of folders without Premium). A folder that was removed, declined or never made leaves the
+tab on all the chats. The module follows the list of the folders for the first twenty seconds, so a
+folder that has just been made again, or one a stale copy of the state named wrongly, is put right; the
+first folder the seller opens by hand ends that, and nothing moves a tab later.
+
+Telegram tells the other apps of an account about a change of a folder, and not the one that made it, so
+the module tells the app itself (`folderShow.ts`). The app takes such news as coming from elsewhere and
+brings a tab that has the folder open back to all the chats; the folder of the answers changes with every
+answer, so the module puts such a tab back where it was.
 
 Turned off, the switch stops new dialogs from being added and leaves the folder alone: the seller removes it
 in Telegram like any other. A folder removed in Telegram while the switch is on turns the switch off, after

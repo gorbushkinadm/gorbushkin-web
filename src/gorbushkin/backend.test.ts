@@ -112,3 +112,102 @@ describe('Folder of the answers on the server', () => {
     await expect(updateFolder({ chats: [] })).rejects.toMatchObject({ status: 400, message: 'too many chats' });
   });
 });
+
+describe('Answers of the server about the requests', () => {
+  const TASK = {
+    notification_id: 1,
+    author_link: 'https://t.me/buyer',
+    message_link: 'https://t.me/c/1993415687/55',
+    text: 'iPhone 17 Pro 256 — 95 000',
+    source_text: 'куплю 17 pro 256',
+    author_fingerprint: '',
+    attempt: 2,
+  };
+
+  test('A claim names the device, the way of asking and the message of the bot', async () => {
+    answerWith(JSON.stringify({ tasks: [TASK], reason: '' }));
+    const { claimAutoreply } = await import('./backend');
+
+    const response = await claimAutoreply({ bot_message_id: 4821, links: [TASK.message_link] });
+
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/claim',
+      method: 'POST',
+      body: {
+        device_id: 'device', protocol: 2, bot_message_id: 4821, links: [TASK.message_link],
+      },
+    });
+    expect(response.tasks).toEqual([TASK]);
+  });
+
+  test('A claim for what came while nobody was answering names the watch the seller agreed in', async () => {
+    answerWith(JSON.stringify({ tasks: [], reason: 'missed' }));
+    const { claimAutoreply } = await import('./backend');
+
+    expect((await claimAutoreply({ missed_watch: 7 })).reason).toBe('missed');
+    expect(getSent().body).toEqual({ device_id: 'device', protocol: 2, missed_watch: 7 });
+  });
+
+  test('The sign of life brings what waits and what was missed', async () => {
+    const missed = {
+      watch: 7, since: '2026-12-09T10:05:00Z', since_seconds: 3600, total: 12, recent: 2, window_seconds: 900,
+    };
+    answerWith(JSON.stringify({
+      reason: '', watch: 7, live: 3, missed,
+    }));
+    const { keepWatch } = await import('./backend');
+
+    expect(await keepWatch()).toEqual({
+      reason: '', live: 3, paused_until: undefined, missed,
+    });
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/watch', method: 'POST', body: { device_id: 'device' },
+    });
+  });
+
+  test('The seller\'s no names the watch the question was put in', async () => {
+    answerWith(JSON.stringify({ ok: true }));
+    const { dismissMissed } = await import('./backend');
+
+    await dismissMissed(7);
+
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/missed', method: 'POST', body: { watch: 7 },
+    });
+  });
+
+  test('The word that an answer is being written names the notification and its taking', async () => {
+    answerWith(JSON.stringify({ ok: true }));
+    const { startAutoreply } = await import('./backend');
+
+    expect(await startAutoreply(1, 2)).toBe(true);
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/start',
+      method: 'POST',
+      body: { notification_id: 1, attempt: 2 },
+    });
+  });
+
+  test('An answer that is not this device\'s any more is no failure', async () => {
+    answerWith(JSON.stringify({ error: 'the answer is not this device\'s to write' }), 409);
+    const { startAutoreply } = await import('./backend');
+
+    expect(await startAutoreply(1, 2)).toBe(false);
+  });
+
+  test('A server that could not tell is a failure: nothing is written on its silence', async () => {
+    answerWith(JSON.stringify({ error: 'internal error' }), 500);
+    const { startAutoreply } = await import('./backend');
+
+    await expect(startAutoreply(1, 2)).rejects.toThrow();
+  });
+
+  test('A report names the taking it is about', async () => {
+    answerWith(JSON.stringify({ ok: true }));
+    const { reportAutoreplyResult } = await import('./backend');
+
+    await reportAutoreplyResult({ notification_id: 1, status: 'sent', attempt: 2 });
+
+    expect(getSent().body).toEqual({ notification_id: 1, status: 'sent', attempt: 2 });
+  });
+});

@@ -3,12 +3,15 @@ import {
 } from 'vitest';
 
 import type { ApiMessage } from '../api/types';
-import type { GbAutoreplyTask, GbClaimResponse } from './types';
+import type {
+  GbAutoreplyTask, GbClaimResponse, GbMissedRequests, GbWatchResponse,
+} from './types';
 
 const mocks = vi.hoisted(() => ({
   BOT_ID: '555',
   addJournalEntry: vi.fn(),
   claimAutoreply: vi.fn(),
+  dismissMissed: vi.fn(),
   findBuyer: vi.fn(),
   findNotification: vi.fn(),
   flushPendingReports: vi.fn(),
@@ -16,15 +19,21 @@ const mocks = vi.hoisted(() => ({
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
-  markAnswered: vi.fn(),
+  handleMarkMessage: vi.fn(),
+  keepWatch: vi.fn(),
+  noteAnswered: vi.fn(),
   noteAnsweredChat: vi.fn(),
   onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
   resetAnswerMarks: vi.fn(),
   resetBuyerSearch: vi.fn(),
+  retryMarks: vi.fn(),
   sendText: vi.fn(),
   serverStateListeners: [] as (() => void)[],
+  startAutoreply: vi.fn(),
+  startMarks: vi.fn(),
+  stopMarks: vi.fn(),
 }));
 
 vi.mock('../global', () => ({
@@ -33,10 +42,14 @@ vi.mock('../global', () => ({
 }));
 vi.mock('./answerMark', () => ({
   findNotification: mocks.findNotification,
-  markAnswered: mocks.markAnswered,
   resetAnswerMarks: mocks.resetAnswerMarks,
 }));
-vi.mock('./backend', () => ({ claimAutoreply: mocks.claimAutoreply }));
+vi.mock('./backend', () => ({
+  claimAutoreply: mocks.claimAutoreply,
+  dismissMissed: mocks.dismissMissed,
+  keepWatch: mocks.keepWatch,
+  startAutoreply: mocks.startAutoreply,
+}));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
 vi.mock('./folder', () => ({ noteAnsweredChat: mocks.noteAnsweredChat }));
 vi.mock('./journal', () => ({ addJournalEntry: mocks.addJournalEntry }));
@@ -47,6 +60,13 @@ vi.mock('./lifecycle', () => ({
   getIsOnline: mocks.getIsOnline,
 }));
 vi.mock('./log', () => ({ logGb: () => {} }));
+vi.mock('./marks', () => ({
+  handleMarkMessage: mocks.handleMarkMessage,
+  noteAnswered: mocks.noteAnswered,
+  retryMarks: mocks.retryMarks,
+  startMarks: mocks.startMarks,
+  stopMarks: mocks.stopMarks,
+}));
 vi.mock('./reports', () => ({ reportResult: mocks.reportResult, flushPendingReports: mocks.flushPendingReports }));
 vi.mock('./resolve', () => ({ findBuyer: mocks.findBuyer, resetBuyerSearch: mocks.resetBuyerSearch }));
 vi.mock('./serverState', () => ({
@@ -61,13 +81,37 @@ vi.mock('./telegram', () => ({ sendText: mocks.sendText }));
 
 const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
 const MIN_INTERVAL_SECONDS = 3;
+const INTERVAL_MS = MIN_INTERVAL_SECONDS * 1000;
+const MINUTE_MS = 60000;
 const BUYER = {
   user: { id: '777', isMin: false, type: 'userTypeRegular', phoneNumber: '' },
   chat: { id: '777', type: 'chatTypePrivate', title: 'Иван', accessHash: '1' },
 };
 const EMPTY: GbClaimResponse = { tasks: [], reason: 'none' };
+const QUIET: GbWatchResponse = { reason: '', live: 0 };
+// A server that keeps a watch, and one from before it
+const CONFIG = {
+  autoreply: {
+    enabled: true, min_interval_seconds: MIN_INTERVAL_SECONDS, max_age_seconds: 900, protocol: 2,
+  },
+};
+const OLD_CONFIG = { autoreply: { enabled: true, min_interval_seconds: MIN_INTERVAL_SECONDS, max_age_seconds: 900 } };
+const MISSED: GbMissedRequests = {
+  watch: 7, since: '2026-12-09T08:05:00Z', since_seconds: 3600, total: 12, recent: 2, window_seconds: 900,
+};
 
-function buildTask(notificationId: number, text = '15 pro 256 - 79.000'): GbAutoreplyTask {
+// The clock of Telegram, which dates the messages
+function getNow() {
+  return Math.floor(Date.now() / 1000);
+}
+
+// `attempt` is what a server that keeps a watch names the taking of an answer by
+function buildTask(notificationId: number, text = '15 pro 256 - 79.000', attempt = 1): GbAutoreplyTask {
+  return { ...buildOldTask(notificationId, text), attempt };
+}
+
+// A task of a server that keeps no watch
+function buildOldTask(notificationId: number, text = '15 pro 256 - 79.000'): GbAutoreplyTask {
   return {
     notification_id: notificationId,
     author_link: 'https://t.me/ivan_buyer',
@@ -83,7 +127,7 @@ function buildBotMessage(id: number, overrides: Partial<ApiMessage> = {}): ApiMe
     id,
     chatId: mocks.BOT_ID,
     isOutgoing: false,
-    date: 1764260000,
+    date: getNow(),
     content: { text: { text: 'Иван · ➡️' } },
     inlineButtons: [[
       { text: 'ЛС', action: { type: 'userProfile', userId: '777' } },
@@ -97,26 +141,25 @@ function claimWith(...tasks: GbAutoreplyTask[]) {
   mocks.claimAutoreply.mockResolvedValueOnce({ tasks, reason: '' });
 }
 
-// The claims made for a message of the bot, apart from the ones the service makes by itself
-function getMessageClaims() {
-  return mocks.claimAutoreply.mock.calls.map(([request]) => request).filter(({ links }) => links);
+function getClaims() {
+  return mocks.claimAutoreply.mock.calls.map(([request]) => request);
 }
 
-// The claims without links: what the service asks by itself, and the manual check
-function getSweepCount() {
-  return mocks.claimAutoreply.mock.calls.filter(([request]) => !request.links).length;
+// The claims made for a message of the bot, apart from the ones the service makes by itself
+function getMessageClaims() {
+  return getClaims().filter(({ links }) => links);
 }
 
 function notifyServerState() {
   mocks.serverStateListeners.forEach((listener) => listener());
 }
 
-function getMarkEntries() {
-  return mocks.addJournalEntry.mock.calls.map(([, entry]) => entry).filter(({ type }) => type === 'mark');
-}
-
 function getReports() {
   return mocks.reportResult.mock.calls.map(([report]) => report);
+}
+
+function getJournal(type: string) {
+  return mocks.addJournalEntry.mock.calls.map(([, entry]) => entry).filter((entry) => entry.type === type);
 }
 
 function setIsOnline(isOnline: boolean) {
@@ -124,20 +167,20 @@ function setIsOnline(isOnline: boolean) {
   mocks.onlineListeners.forEach((listener) => listener());
 }
 
-// The service asks the server for what was missed as it starts. Most tests are about what comes after that.
-async function start({ isSweepKept = false } = {}) {
-  vi.resetModules();
-  mocks.onlineListeners.length = 0;
-  mocks.serverStateListeners.length = 0;
-  const autoReply = await import('./autoReply');
-  autoReply.startAutoReply();
+function showPage() {
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
-  if (!isSweepKept) {
-    await vi.advanceTimersByTimeAsync(0);
-    mocks.claimAutoreply.mockClear();
-  }
+function defer<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
 
-  return autoReply;
+  return { promise, resolve, reject };
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -149,50 +192,78 @@ async function drain() {
   }
 }
 
-// The clock of Telegram, which dates the messages
-function getNow() {
-  return Math.floor(Date.now() / 1000);
+async function advance(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+  await drain();
+}
+
+let stopCurrent: NoneToVoidFunction | undefined;
+
+// The service tells the server that it is alive as it starts. Most tests are about what comes after that.
+async function start({ isFirstKept = false } = {}) {
+  vi.resetModules();
+  mocks.onlineListeners.length = 0;
+  mocks.serverStateListeners.length = 0;
+  const autoReply = await import('./autoReply');
+  autoReply.startAutoReply();
+  stopCurrent = autoReply.stopAutoReply;
+
+  await drain();
+  if (!isFirstKept) {
+    mocks.keepWatch.mockClear();
+    mocks.claimAutoreply.mockClear();
+  }
+
+  return autoReply;
 }
 
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
   });
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 
   mocks.claimAutoreply.mockResolvedValue(EMPTY);
+  mocks.keepWatch.mockResolvedValue(QUIET);
+  mocks.startAutoreply.mockResolvedValue(true);
+  mocks.dismissMissed.mockResolvedValue(undefined);
+  mocks.handleMarkMessage.mockReturnValue(false);
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
   mocks.findNotification.mockResolvedValue(undefined);
-  mocks.markAnswered.mockResolvedValue({ status: 'set' });
   mocks.sendText.mockResolvedValue({ status: 'sent', message: {} });
   mocks.getIsOnline.mockReturnValue(true);
   mocks.getJwt.mockReturnValue('jwt');
-  mocks.getServerConfig.mockReturnValue({
-    autoreply: { enabled: true, min_interval_seconds: MIN_INTERVAL_SECONDS, max_age_seconds: 900 },
-  });
+  mocks.getServerConfig.mockReturnValue(CONFIG);
   mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
 });
 
 afterEach(() => {
+  // The listener of the page the service has set is taken off
+  stopCurrent?.();
+  stopCurrent = undefined;
   vi.useRealTimers();
 });
 
 describe('Signal from the bot', () => {
-  test('Asks the server with the message id and its links, then answers the buyer', async () => {
+  test('Asks the server with the message id and its links, says that it begins, then answers the buyer', async () => {
     const { handleAutoReplyMessage } = await start();
-    claimWith(buildTask(1));
+    claimWith(buildTask(1, undefined, 3));
 
     handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
+    await drain();
 
     expect(mocks.claimAutoreply).toHaveBeenCalledWith({ bot_message_id: 4821, links: [MESSAGE_LINK] });
-    expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1), {
+    expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1, undefined, 3), {
       botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
     });
     // The chat the seller has open stays open
     expect(mocks.openChat).not.toHaveBeenCalled();
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.startAutoreply).toHaveBeenCalledWith(1, 3);
     expect(mocks.sendText).toHaveBeenCalledWith(BUYER.chat, '15 pro 256 - 79.000');
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+    // The server hears of the answer before the buyer does
+    expect(mocks.startAutoreply.mock.invocationCallOrder[0]).toBeLessThan(mocks.sendText.mock.invocationCallOrder[0]);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 3 }]);
     expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
       type: 'autoreply', status: 'sent', notificationId: 1, peerId: '777',
     }));
@@ -202,14 +273,14 @@ describe('Signal from the bot', () => {
   });
 
   test.each([
-    ['an outgoing message', buildBotMessage(1, { isOutgoing: true })],
-    ['a message of another chat', buildBotMessage(1, { chatId: '999' })],
-    ['a message without links', buildBotMessage(1, { inlineButtons: undefined })],
-  ])('Ignores %s', async (_, message) => {
+    ['an outgoing message', { isOutgoing: true }],
+    ['a message of another chat', { chatId: '999' }],
+    ['a message without links', { inlineButtons: undefined }],
+  ])('Ignores %s', async (_, overrides) => {
     const { handleAutoReplyMessage } = await start();
 
-    handleAutoReplyMessage(message);
-    await flush();
+    handleAutoReplyMessage(buildBotMessage(1, overrides));
+    await drain();
 
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
   });
@@ -225,10 +296,31 @@ describe('Signal from the bot', () => {
     mocks.getServerConfig.mockReturnValue(undefined);
     handleAutoReplyMessage(buildBotMessage(2));
 
-    mocks.getServerConfig.mockReturnValue({ autoreply: { enabled: true, min_interval_seconds: 3 } });
+    mocks.getServerConfig.mockReturnValue(CONFIG);
     mocks.getJwt.mockReturnValue(undefined);
     handleAutoReplyMessage(buildBotMessage(3));
-    await flush();
+    await drain();
+
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Asks nothing about a notification of a request that has its answer: it only gets the mark', async () => {
+    const { handleAutoReplyMessage } = await start();
+    const message = buildBotMessage(4822);
+    mocks.handleMarkMessage.mockReturnValue(true);
+
+    handleAutoReplyMessage(message);
+    await drain();
+
+    expect(mocks.handleMarkMessage).toHaveBeenCalledWith(message);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Asks nothing about a buyer who wrote too long ago', async () => {
+    const { handleAutoReplyMessage } = await start();
+
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() - 901 }));
+    await drain();
 
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
   });
@@ -240,13 +332,17 @@ describe('Empty answers of the server', () => {
     mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason: 'not_found' });
 
     handleAutoReplyMessage(buildBotMessage(1));
-    await vi.advanceTimersByTimeAsync(1999);
+    await drain();
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+    await advance(1999);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(10000);
+    await advance(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+    expect(getClaims()[1]).toEqual({ bot_message_id: 1, links: [MESSAGE_LINK] });
+
+    await advance(10000);
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
   });
 
@@ -256,28 +352,50 @@ describe('Empty answers of the server', () => {
     claimWith(buildTask(1));
 
     handleAutoReplyMessage(buildBotMessage(1));
-    await vi.advanceTimersByTimeAsync(2000);
+    await advance(2000);
 
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('Does not hold the other messages while it waits to ask again', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'not_found' });
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    // The first one is asked about again when its time comes, after the pause between two answers
+    await advance(INTERVAL_MS);
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2, 1]);
   });
 
   test.each(['disabled', 'server_disabled', 'schedule'] as const)(
-    'Leaves the server alone for a minute after "%s"',
+    'Stops asking for a minute after "%s"',
     async (reason) => {
       const { handleAutoReplyMessage, getAutoReplyState } = await start();
       mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason });
 
       handleAutoReplyMessage(buildBotMessage(1));
-      await flush();
+      await drain();
       handleAutoReplyMessage(buildBotMessage(2));
-      await vi.advanceTimersByTimeAsync(59000);
+      await drain();
 
       expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
       expect(getAutoReplyState().lastEmptyReason).toBe(reason);
 
-      await vi.advanceTimersByTimeAsync(1000);
+      // The server is still told that the client is alive, and it answers the same
+      mocks.keepWatch.mockResolvedValue({ reason, live: 0 });
+      await advance(MINUTE_MS);
+      mocks.keepWatch.mockResolvedValue(QUIET);
+      await advance(MINUTE_MS);
       handleAutoReplyMessage(buildBotMessage(3));
-      await flush();
+      await drain();
 
       expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
     },
@@ -287,188 +405,280 @@ describe('Empty answers of the server', () => {
     const { handleAutoReplyMessage } = await start();
 
     handleAutoReplyMessage(buildBotMessage(1));
-    await vi.advanceTimersByTimeAsync(10000);
-    handleAutoReplyMessage(buildBotMessage(2));
-    await flush();
+    await advance(10000);
 
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
   });
 
   test('Waits until the end of a pause', async () => {
-    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
     const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const pausedUntil = Date.now() + 10 * MINUTE_MS;
     mocks.claimAutoreply.mockResolvedValueOnce({
-      tasks: [], reason: 'paused', paused_until: '2026-11-27T13:00:00Z',
+      tasks: [], reason: 'paused', paused_until: new Date(pausedUntil).toISOString(),
     });
 
     handleAutoReplyMessage(buildBotMessage(1));
-    await flush();
-    expect(getAutoReplyState().pausedUntil).toBe(Date.parse('2026-11-27T13:00:00Z'));
+    await drain();
+    expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
 
-    await vi.advanceTimersByTimeAsync(59 * 60 * 1000);
+    await advance(9 * MINUTE_MS);
     handleAutoReplyMessage(buildBotMessage(2));
-    await flush();
-    // Neither a message nor the minute that has passed asks the server while the pause lasts
+    await drain();
+    // Neither a question nor a sign of life: the client could not answer
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(60 * 1000);
+    await advance(MINUTE_MS + 1000);
     expect(getAutoReplyState().pausedUntil).toBeUndefined();
     handleAutoReplyMessage(buildBotMessage(3));
-    await flush();
-    expect(getMessageClaims().length).toBe(2);
+    await drain();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+  });
+
+  test('Asks again not at once after a request the server did not answer', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockRejectedValueOnce(new Error('Failed to fetch'));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(14999);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2]);
   });
 });
 
-describe('Queue', () => {
-  test('Sends one answer at a time with the pause the server asks for', async () => {
-    const { checkNow } = await start();
-    claimWith(buildTask(1), buildTask(2), buildTask(3));
+describe('One answer at a time', () => {
+  test('Asks for the next answer only when its turn has come', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
 
-    expect(await checkNow()).toEqual({ taskCount: 3 });
-    expect(mocks.claimAutoreply).toHaveBeenCalledWith({});
-    await flush();
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    // The second request is nobody's yet: a tab closed now holds nothing
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().queueLength).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000 - 1);
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    await advance(INTERVAL_MS - 1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1);
+    await advance(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
     expect(mocks.sendText).toHaveBeenCalledTimes(2);
-
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
-    expect(getReports().map(({ notification_id: id, status }) => [id, status])).toEqual([
-      [1, 'sent'], [2, 'sent'], [3, 'sent'],
-    ]);
+    expect(getAutoReplyState().queueLength).toBe(0);
   });
 
   test('Keeps the pause between answers to notifications that came apart', async () => {
     const { handleAutoReplyMessage } = await start();
     claimWith(buildTask(1));
-    handleAutoReplyMessage(buildBotMessage(1));
-    await vi.advanceTimersByTimeAsync(1000);
-
     claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(1000);
     handleAutoReplyMessage(buildBotMessage(2));
-    await vi.advanceTimersByTimeAsync(1999);
+    await advance(1999);
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1);
+    await advance(1);
     expect(mocks.sendText).toHaveBeenCalledTimes(2);
   });
 
-  test('Stops after the spam limit and gives the rest back as not sent', async () => {
-    const { checkNow } = await start();
-    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
-    claimWith(buildTask(1), buildTask(2), buildTask(3));
+  test('Waits out a flood limit before it asks for the next answer', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_40' });
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
 
-    await checkNow();
-    await vi.advanceTimersByTimeAsync(60000);
-
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-    expect(getReports()).toEqual([
-      { notification_id: 1, status: 'spam_limited', detail: 'PEER_FLOOD' },
-      { notification_id: 2, status: 'failed', detail: 'skipped: spam_limited' },
-      { notification_id: 3, status: 'failed', detail: 'skipped: spam_limited' },
-    ]);
-  });
-
-  test('Waits out a flood limit before the next answer', async () => {
-    const { checkNow } = await start();
-    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_120' });
-    claimWith(buildTask(1), buildTask(2));
-
-    await checkNow();
-    await vi.advanceTimersByTimeAsync(119000);
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_120' }]);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(getReports()[1]).toEqual({ notification_id: 2, status: 'sent', detail: undefined });
-  });
-
-  test('Gives the rest back when the flood limit is longer than five minutes', async () => {
-    const { checkNow } = await start();
-    mocks.findBuyer.mockResolvedValueOnce({ status: 'flood_wait', detail: 'FLOOD_WAIT_600', waitSeconds: 600 });
-    claimWith(buildTask(1), buildTask(2));
-
-    await checkNow();
-    await vi.advanceTimersByTimeAsync(3600 * 1000);
-
-    expect(mocks.sendText).not.toHaveBeenCalled();
-    expect(getReports()).toEqual([
-      { notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_600' },
-      { notification_id: 2, status: 'flood_wait', detail: 'FLOOD_WAIT_600' },
-    ]);
-  });
-
-  test('Does not hold the queue when Telegram limits only one way of the search', async () => {
-    const { checkNow } = await start();
-    mocks.findBuyer.mockResolvedValueOnce({ status: 'flood_wait', detail: 'FLOOD_WAIT_3000' });
-    claimWith(buildTask(1), buildTask(2));
-
-    await checkNow();
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
-
-    expect(getReports()).toEqual([
-      { notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_3000' },
-      { notification_id: 2, status: 'sent', detail: undefined },
-    ]);
-  });
-
-  test('Takes no more than fifty tasks', async () => {
-    const { checkNow, getAutoReplyState } = await start();
-    mocks.sendText.mockReturnValue(new Promise(() => {}));
-    claimWith(...Array.from({ length: 53 }, (_, i) => buildTask(i + 1)));
-
-    await checkNow();
-    await flush();
-
-    expect(getAutoReplyState().queueLength).toBe(49);
-    expect(getReports()).toEqual([51, 52, 53].map((id) => (
-      { notification_id: id, status: 'failed', detail: 'skipped: queue_full' }
-    )));
-  });
-
-  test('On a stop finishes the answer that is being sent and gives the rest back', async () => {
-    const { checkNow, stopAutoReply, handleAutoReplyMessage } = await start();
-    let finishSend!: (result: unknown) => void;
-    mocks.sendText.mockReturnValueOnce(new Promise((resolve) => {
-      finishSend = resolve;
-    }));
-    claimWith(buildTask(1), buildTask(2));
-
-    await checkNow();
-    await flush();
-    stopAutoReply();
-    handleAutoReplyMessage(buildBotMessage(9));
-    await flush();
-
-    expect(getReports()).toEqual([{ notification_id: 2, status: 'failed', detail: 'skipped: stopped' }]);
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(39999);
+    expect(getReports()).toEqual([{
+      notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_40', attempt: 1,
+    }]);
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
-    expect(mocks.resetBuyerSearch).toHaveBeenCalledTimes(1);
 
-    finishSend({ status: 'sent', message: {} });
-    await vi.advanceTimersByTimeAsync(60000);
+    await advance(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+  });
 
-    expect(getReports()[1]).toEqual({ notification_id: 1, status: 'sent', detail: undefined });
+  test('Does not hold the next answer when Telegram limits only one way of the search', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.findBuyer.mockResolvedValueOnce({ status: 'flood_wait', detail: 'search: FLOOD_WAIT_600' });
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(INTERVAL_MS);
+
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 
-  test('Gives back tasks that arrive after a stop', async () => {
-    const { checkNow, stopAutoReply } = await start();
-    let finishClaim!: (response: GbClaimResponse) => void;
-    mocks.claimAutoreply.mockReturnValueOnce(new Promise((resolve) => {
-      finishClaim = resolve;
-    }));
+  test('After the spam limit forgets what waited and asks for nothing for a minute', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
+    claimWith(buildTask(1));
 
-    const check = checkNow();
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+    expect(getReports()).toEqual([expect.objectContaining({ notification_id: 1, status: 'spam_limited' })]);
+
+    await advance(30000);
+    handleAutoReplyMessage(buildBotMessage(3));
+    await advance(29999);
+    // The second message is forgotten, and the third waits for the server to have put the answers on pause
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 3]);
+  });
+
+  test('On a stop finishes the answer that is being written', async () => {
+    const { handleAutoReplyMessage, stopAutoReply } = await start();
+    const sending = defer<{ status: string }>();
+    mocks.sendText.mockReturnValueOnce(sending.promise);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(1);
+
     stopAutoReply();
-    finishClaim({ tasks: [buildTask(1)], reason: '' });
-    await check;
-    await flush();
+    sending.resolve({ status: 'sent' });
+    await advance(MINUTE_MS);
+
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 1 }]);
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+    // What waited is forgotten, and nothing was taken for it
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.resetBuyerSearch).toHaveBeenCalled();
+    expect(mocks.stopMarks).toHaveBeenCalled();
+  });
+
+  test('An answer that was taken and not begun before a stop is left to the server', async () => {
+    const { handleAutoReplyMessage, stopAutoReply } = await start();
+    const search = defer<object>();
+    mocks.findBuyer.mockReturnValueOnce(search.promise);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    stopAutoReply();
+    search.resolve({ buyer: BUYER });
+    await drain();
+
+    // No report: it would close the request, and the server gives it to whoever asks next
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.reportResult).not.toHaveBeenCalled();
+    expect(getJournal('autoreply')).toEqual([]);
+  });
+
+  test('An answer the server gives after a stop is left to it as well', async () => {
+    const { handleAutoReplyMessage, stopAutoReply } = await start();
+    const claim = defer<GbClaimResponse>();
+    mocks.claimAutoreply.mockReturnValueOnce(claim.promise);
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    stopAutoReply();
+    claim.resolve({ tasks: [buildTask(1)], reason: '' });
+    await drain();
 
     expect(mocks.sendText).not.toHaveBeenCalled();
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'failed', detail: 'skipped: stopped' }]);
+    expect(mocks.reportResult).not.toHaveBeenCalled();
+  });
+});
+
+describe('The word that an answer is being written', () => {
+  test('Writes nothing when the server says the answer is not this device\'s any more', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.startAutoreply.mockResolvedValueOnce(false);
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    // Somebody else writes the first answer, or has written it. Nothing was sent, so the next one goes at once.
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([{ notification_id: 2, status: 'sent', attempt: 1 }]);
+    expect(getJournal('autoreply').map((entry) => entry.notificationId)).toEqual([2]);
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+  });
+
+  test('Says it again when the server did not answer, and writes once it has', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.startAutoreply.mockRejectedValueOnce(new Error('Failed to fetch'));
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(1999);
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+
+    await advance(1);
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(2);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('Writes nothing and reports nothing when the server stays silent', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.startAutoreply.mockRejectedValue(new Error('Failed to fetch'));
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(2000);
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(14999);
+
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(2);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    // Whether the server has heard is not known, so the request is neither answered nor closed
+    expect(mocks.reportResult).not.toHaveBeenCalled();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+  });
+
+  test('Writes nothing when the connection with Telegram is lost before the answer is begun', async () => {
+    const { handleAutoReplyMessage } = await start();
+    const search = defer<object>();
+    mocks.findBuyer.mockReturnValueOnce(search.promise);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    mocks.getIsOnline.mockReturnValue(false);
+    search.resolve({ buyer: BUYER });
+    await drain();
+
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.reportResult).not.toHaveBeenCalled();
+  });
+
+  test('Says nothing for an answer that will not be written: the server is told how it ended', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.findBuyer.mockResolvedValueOnce(undefined);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'buyer_not_found', attempt: 1 }]);
   });
 });
 
@@ -476,14 +686,12 @@ describe('Connection with Telegram', () => {
   test('Keeps a message of the bot that comes without the connection and asks about it once it is back', async () => {
     const { handleAutoReplyMessage } = await start();
     setIsOnline(false);
-    claimWith(buildTask(1));
 
-    handleAutoReplyMessage(buildBotMessage(4821, { date: getNow() }));
-    // The same message delivered twice is one question
-    handleAutoReplyMessage(buildBotMessage(4821, { date: getNow() }));
-    await vi.advanceTimersByTimeAsync(60000);
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
 
+    claimWith(buildTask(1));
     setIsOnline(true);
     await drain();
 
@@ -491,12 +699,7 @@ describe('Connection with Telegram', () => {
     expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1), {
       botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
     });
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
-
-    setIsOnline(false);
-    setIsOnline(true);
-    await drain();
-    expect(getMessageClaims().length).toBe(1);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 
   test('Asks about nothing that has become too old for an answer while it waited', async () => {
@@ -504,108 +707,87 @@ describe('Connection with Telegram', () => {
     setIsOnline(false);
 
     handleAutoReplyMessage(buildBotMessage(1, { date: getNow() - 890 }));
-    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() - 100 }));
-    await vi.advanceTimersByTimeAsync(20000);
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() }));
+    await advance(11000);
     setIsOnline(true);
     await drain();
 
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
-    expect(mocks.claimAutoreply).toHaveBeenCalledWith({ bot_message_id: 2, links: [MESSAGE_LINK] });
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([2]);
   });
 
-  test('Keeps the twenty latest messages and asks about them in the order they came', async () => {
+  test('Keeps the fifty latest messages and asks about them in the order they came', async () => {
     const { handleAutoReplyMessage } = await start();
     setIsOnline(false);
 
-    for (let id = 1; id <= 25; id++) {
-      handleAutoReplyMessage(buildBotMessage(id, { date: getNow() }));
+    for (let id = 1; id <= 55; id++) {
+      handleAutoReplyMessage(buildBotMessage(id));
     }
+    // The same message twice is one question
+    handleAutoReplyMessage(buildBotMessage(55));
     setIsOnline(true);
     await drain();
+    await drain();
 
-    expect(mocks.claimAutoreply.mock.calls.map(([request]) => request.bot_message_id))
-      .toEqual(Array.from({ length: 20 }, (_, i) => i + 6));
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual(
+      Array.from({ length: 50 }, (_, i) => i + 6),
+    );
   });
 
-  test('Asks one question at a time and keeps the rest when the connection is lost again', async () => {
+  test('Keeps the rest when the connection is lost again', async () => {
     const { handleAutoReplyMessage } = await start();
     setIsOnline(false);
-    let finishClaim!: (response: GbClaimResponse) => void;
-    mocks.claimAutoreply.mockReturnValueOnce(new Promise((resolve) => {
-      finishClaim = resolve;
-    }));
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
 
-    [1, 2, 3].forEach((id) => handleAutoReplyMessage(buildBotMessage(id, { date: getNow() })));
+    const claim = defer<GbClaimResponse>();
+    mocks.claimAutoreply.mockReturnValueOnce(claim.promise);
     setIsOnline(true);
     await drain();
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
     setIsOnline(false);
-    finishClaim(EMPTY);
+    claim.resolve(EMPTY);
     await drain();
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
     setIsOnline(true);
     await drain();
-    expect(mocks.claimAutoreply.mock.calls.map(([request]) => request.bot_message_id)).toEqual([1, 2, 3]);
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([1, 2]);
   });
 
   test('Leaves the rest alone after an answer that puts the questions off', async () => {
     const { handleAutoReplyMessage } = await start();
     setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
     mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'schedule' });
 
-    [1, 2, 3].forEach((id) => handleAutoReplyMessage(buildBotMessage(id, { date: getNow() })));
     setIsOnline(true);
-    await drain();
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    await advance(2 * MINUTE_MS);
 
-    // They are not kept for later. What is still fresh when the questions go on comes with the claim
-    // the service makes by itself.
-    await vi.advanceTimersByTimeAsync(60000);
-    setIsOnline(false);
-    setIsOnline(true);
-    await drain();
-    expect(getMessageClaims().length).toBe(1);
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([1]);
   });
 
-  test('Asks about nothing when answers are off or the account is not bound as the connection returns', async () => {
+  test('Asks about nothing when answers are off as the connection returns', async () => {
     const { handleAutoReplyMessage } = await start();
-
     setIsOnline(false);
-    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
+    handleAutoReplyMessage(buildBotMessage(1));
+
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
     setIsOnline(true);
     await drain();
-
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
-    setIsOnline(false);
-    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() }));
-    mocks.getJwt.mockReturnValue(undefined);
-    setIsOnline(true);
+    notifyServerState();
     await drain();
 
-    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
-  });
-
-  test('Asks about a message that came while answers were off, if they are on as the connection returns', async () => {
-    const { handleAutoReplyMessage } = await start();
-    setIsOnline(false);
-    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
-
-    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
-    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
-    setIsOnline(true);
-    await drain();
-
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(getMessageClaims()).toEqual([]);
   });
 
   test('Forgets the kept messages when the service stops', async () => {
     const { handleAutoReplyMessage, stopAutoReply, startAutoReply } = await start();
     setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(1));
 
-    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() }));
     stopAutoReply();
     startAutoReply();
     setIsOnline(true);
@@ -614,89 +796,33 @@ describe('Connection with Telegram', () => {
     expect(getMessageClaims()).toEqual([]);
   });
 
-  test('Keeps nothing of a message that is not a notification of the bot', async () => {
-    const { handleAutoReplyMessage } = await start();
-    setIsOnline(false);
+  test('Asks for nothing without the connection, whatever the server has said waits', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 1 });
+    const watch = defer<GbWatchResponse>();
+    mocks.keepWatch.mockReturnValueOnce(watch.promise);
+    await start({ isFirstKept: true });
+    mocks.claimAutoreply.mockClear();
 
-    handleAutoReplyMessage(buildBotMessage(1, { date: getNow(), isOutgoing: true }));
-    handleAutoReplyMessage(buildBotMessage(2, { date: getNow(), chatId: '999' }));
-    handleAutoReplyMessage(buildBotMessage(3, { date: getNow(), inlineButtons: undefined }));
+    await advance(MINUTE_MS);
+    mocks.getIsOnline.mockReturnValue(false);
+    watch.resolve({ reason: '', live: 1 });
+    await drain();
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+
     setIsOnline(true);
     await drain();
-
-    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
-  });
-
-  test('Holds the tasks until the connection is back', async () => {
-    const { checkNow, getAutoReplyState } = await start();
-    claimWith(buildTask(1), buildTask(2), buildTask(3));
-
-    await checkNow();
-    await flush();
-    setIsOnline(false);
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-    expect(getAutoReplyState().queueLength).toBe(2);
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
-
-    setIsOnline(true);
-    await flush();
-    expect(mocks.sendText).toHaveBeenCalledTimes(2);
-
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
-    expect(getReports().map(({ notification_id: id, status }) => [id, status])).toEqual([
-      [1, 'sent'], [2, 'sent'], [3, 'sent'],
-    ]);
-  });
-
-  test('Gives up a task that has waited longer than the server lets a notification be answered', async () => {
-    const { checkNow } = await start();
-    claimWith(buildTask(1), buildTask(2));
-
-    await checkNow();
-    await flush();
-    setIsOnline(false);
-    await vi.advanceTimersByTimeAsync(900 * 1000 + 1);
-    setIsOnline(true);
-    await flush();
-
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-    expect(getReports()).toEqual([
-      { notification_id: 1, status: 'sent', detail: undefined },
-      { notification_id: 2, status: 'failed', detail: 'skipped: stale' },
-    ]);
-  });
-
-  test('Counts the age of a task by the usual limit when the server has not named its own', async () => {
-    const { checkNow } = await start();
-    mocks.getServerConfig.mockReturnValue(undefined);
-
-    // The connection drops while the server is answering, so the task is taken and has to wait
-    async function claimOffline(notificationId: number) {
-      claimWith(buildTask(notificationId));
-      const check = checkNow();
-      setIsOnline(false);
-      await check;
-    }
-
-    await claimOffline(1);
-    await vi.advanceTimersByTimeAsync(900 * 1000 - 1000);
-    setIsOnline(true);
-    await flush();
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-
-    await claimOffline(2);
-    await vi.advanceTimersByTimeAsync(900 * 1000 + 1);
-    setIsOnline(true);
-    await flush();
-
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
-    expect(getReports()[1]).toEqual({ notification_id: 2, status: 'failed', detail: 'skipped: stale' });
+    expect(getClaims()).toEqual([{}]);
   });
 });
 
 describe('Outcome of a task', () => {
+  async function answerOne(task = buildTask(1)) {
+    const { handleAutoReplyMessage } = await start();
+    claimWith(task);
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+  }
+
   test.each([
     ['a buyer that is not found', undefined, { status: 'buyer_not_found', detail: undefined }],
     [
@@ -716,17 +842,16 @@ describe('Outcome of a task', () => {
       status: 'buyer_not_found', detail: 'self',
     }],
   ])('Sends nothing to %s', async (_, search, report) => {
-    const { checkNow } = await start();
     mocks.findBuyer.mockResolvedValueOnce(search);
-    claimWith(buildTask(1));
 
-    await checkNow();
-    await flush();
+    await answerOne();
 
     expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
     expect(mocks.openChat).not.toHaveBeenCalled();
     expect(mocks.noteAnsweredChat).not.toHaveBeenCalled();
-    expect(getReports()).toEqual([{ notification_id: 1, ...report }]);
+    expect(mocks.noteAnswered).not.toHaveBeenCalled();
+    expect(getReports()).toEqual([{ notification_id: 1, attempt: 1, ...report }]);
   });
 
   test.each([
@@ -740,94 +865,87 @@ describe('Outcome of a task', () => {
     [{ status: 'failed', error: 'PEER_ID_INVALID' }, { status: 'buyer_not_found', detail: 'PEER_ID_INVALID' }],
     [{ status: 'failed', error: 'CHAT_WRITE_FORBIDDEN' }, { status: 'failed', detail: 'CHAT_WRITE_FORBIDDEN' }],
   ])('Reports %j once and never sends again', async (sendResult, report) => {
-    const { checkNow } = await start();
     mocks.sendText.mockResolvedValueOnce(sendResult);
-    claimWith(buildTask(1));
 
-    await checkNow();
-    await vi.advanceTimersByTimeAsync(600000);
+    await answerOne();
+    await advance(10 * MINUTE_MS);
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.noteAnsweredChat).not.toHaveBeenCalled();
-    expect(getReports()).toEqual([{ notification_id: 1, ...report }]);
+    expect(mocks.noteAnswered).not.toHaveBeenCalled();
+    expect(getReports()).toEqual([{ notification_id: 1, attempt: 1, ...report }]);
   });
 
   test('Reports a failure of the search itself', async () => {
-    const { checkNow } = await start();
     mocks.findBuyer.mockRejectedValueOnce(new Error('boom'));
-    claimWith(buildTask(1));
 
-    await checkNow();
-    await flush();
+    await answerOne();
 
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'failed', detail: 'boom' }]);
+    expect(getReports()).toEqual([{
+      notification_id: 1, status: 'failed', detail: 'boom', attempt: 1,
+    }]);
   });
 
-  test('Sends a long text in parts and counts it as sent when all have gone', async () => {
-    const { checkNow } = await start();
+  test('Sends a long text in parts, says once that it begins and counts it as sent when all have gone', async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i} iPhone 17 Pro Max 256 Natural - 129.000`);
-    claimWith(buildTask(1, lines.join('\n')));
 
-    await checkNow();
-    await flush();
+    await answerOne(buildTask(1, lines.join('\n')));
 
     const parts = mocks.sendText.mock.calls.map(([, text]) => text as string);
     expect(parts.length).toBe(3);
     expect(parts.join('\n')).toBe(lines.join('\n'));
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+    expect(mocks.startAutoreply).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 1 }]);
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
   });
 
   test('Stops at the part that failed', async () => {
-    const { checkNow } = await start();
     mocks.sendText.mockResolvedValueOnce({ status: 'sent', message: {} });
     mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_90' });
-    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}\n${'c'.repeat(10)}`));
 
-    await checkNow();
-    await flush();
+    await answerOne(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}\n${'c'.repeat(10)}`));
 
     expect(mocks.sendText).toHaveBeenCalledTimes(2);
     expect(getReports()).toEqual([{
-      notification_id: 1, status: 'flood_wait', detail: 'part 2/3: FLOOD_WAIT_90',
+      notification_id: 1, status: 'flood_wait', detail: 'part 2/3: FLOOD_WAIT_90', attempt: 1,
     }]);
     // The buyer has the first part, so the dialog is one of the answered
     expect(mocks.noteAnsweredChat).toHaveBeenCalledTimes(1);
     expect(mocks.noteAnsweredChat).toHaveBeenCalledWith('777');
+    // And an answer that has not gone whole gets no mark
+    expect(mocks.noteAnswered).not.toHaveBeenCalled();
   });
 
   test('Names the part after which nothing is known', async () => {
-    const { checkNow } = await start();
     mocks.sendText.mockResolvedValueOnce({ status: 'sent', message: {} });
     mocks.sendText.mockResolvedValueOnce({ status: 'unknown' });
-    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}`));
 
-    await checkNow();
-    await flush();
+    await answerOne(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}`));
 
     expect(mocks.sendText).toHaveBeenCalledTimes(2);
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'unknown', detail: 'part 2/2' }]);
+    expect(getReports()).toEqual([{
+      notification_id: 1, status: 'unknown', detail: 'part 2/2', attempt: 1,
+    }]);
+    expect(mocks.noteAnswered).not.toHaveBeenCalled();
   });
 });
 
 describe('Mark of an answered notification', () => {
-  test('Marks the message of the bot the claim came from, after the answer has gone and is reported', async () => {
+  test('The answer is noted for its mark once it has gone and is reported, with the message of its claim', async () => {
     const { handleAutoReplyMessage } = await start();
-    claimWith(buildTask(1));
+    const task = buildTask(1);
+    claimWith(task);
     const claimedAt = Date.now();
 
     handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
+    await drain();
 
-    expect(mocks.markAnswered).toHaveBeenCalledTimes(1);
-    expect(mocks.markAnswered).toHaveBeenCalledWith(buildTask(1), {
-      botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777',
-    }, claimedAt);
-
-    const [markOrder] = mocks.markAnswered.mock.invocationCallOrder;
-    expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(markOrder);
-    expect(mocks.reportResult.mock.invocationCallOrder[0]).toBeLessThan(markOrder);
-    // A mark that is put leaves nothing in the journal but the answer itself
-    expect(getMarkEntries()).toEqual([]);
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+    expect(mocks.noteAnswered).toHaveBeenCalledWith(
+      task, { botChatId: mocks.BOT_ID, botMessageId: 4821, authorUserId: '777' }, claimedAt,
+    );
+    expect(mocks.reportResult.mock.invocationCallOrder[0]).toBeLessThan(mocks.noteAnswered.mock.invocationCallOrder[0]);
+    expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.noteAnswered.mock.invocationCallOrder[0]);
   });
 
   test('Gives each answer the message of its own claim', async () => {
@@ -837,291 +955,186 @@ describe('Mark of an answered notification', () => {
 
     handleAutoReplyMessage(buildBotMessage(4821));
     handleAutoReplyMessage(buildBotMessage(4822));
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+    await advance(INTERVAL_MS);
 
-    expect(mocks.markAnswered.mock.calls.map(([task, hint]) => [task.notification_id, hint.botMessageId])).toEqual([
-      [1, 4821],
-      [2, 4822],
+    expect(mocks.noteAnswered.mock.calls.map(([task, hint]) => [task.notification_id, hint.botMessageId])).toEqual([
+      [1, 4821], [2, 4822],
     ]);
   });
 
-  test('Names no message for an answer of a manual check', async () => {
-    const { checkNow } = await start();
-    claimWith(buildTask(1));
+  test('The marks that wait are tried again every minute, and the service starts and stops them', async () => {
+    const { stopAutoReply } = await start();
+    expect(mocks.startMarks).toHaveBeenCalledTimes(1);
+    expect(mocks.retryMarks).not.toHaveBeenCalled();
 
-    await checkNow();
-    await flush();
+    await advance(2 * MINUTE_MS);
+    expect(mocks.retryMarks).toHaveBeenCalledTimes(2);
 
-    expect(mocks.markAnswered).toHaveBeenCalledWith(buildTask(1), {}, expect.any(Number));
-  });
-
-  test.each([
-    ['is not known to have gone', { status: 'unknown' }],
-    ['was refused', { status: 'failed', error: 'USER_PRIVACY_RESTRICTED' }],
-    ['failed', { status: 'failed', error: 'CHAT_WRITE_FORBIDDEN' }],
-  ])('Marks nothing when the answer %s', async (_, sendResult) => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.sendText.mockResolvedValueOnce(sendResult);
-    claimWith(buildTask(1));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    await vi.advanceTimersByTimeAsync(600000);
-
-    expect(mocks.markAnswered).not.toHaveBeenCalled();
-  });
-
-  test('Marks nothing when the buyer is not found', async () => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.findBuyer.mockResolvedValueOnce(undefined);
-    claimWith(buildTask(1));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
-
-    expect(mocks.markAnswered).not.toHaveBeenCalled();
-  });
-
-  test('Marks a long answer once, after its last part', async () => {
-    const { handleAutoReplyMessage } = await start();
-    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}\n${'c'.repeat(10)}`));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
-
-    expect(mocks.sendText).toHaveBeenCalledTimes(3);
-    expect(mocks.markAnswered).toHaveBeenCalledTimes(1);
-    expect(mocks.sendText.mock.invocationCallOrder[2]).toBeLessThan(mocks.markAnswered.mock.invocationCallOrder[0]);
-  });
-
-  test('Marks nothing when only a part of a long answer has gone', async () => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.sendText.mockResolvedValueOnce({ status: 'sent', message: {} });
-    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_90' });
-    claimWith(buildTask(1, `${'a'.repeat(4096)}\n${'b'.repeat(4096)}`));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    await vi.advanceTimersByTimeAsync(600000);
-
-    expect(mocks.markAnswered).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    [{ status: 'noMessage' }, { status: 'noMessage', detail: undefined }],
-    [{ status: 'failed', error: 'REACTION_INVALID' }, { status: 'failed', detail: 'REACTION_INVALID' }],
-  ])('Writes a mark that was not put (%j) into the journal and leaves the answer as sent', async (result, entry) => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.markAnswered.mockResolvedValueOnce(result);
-    claimWith(buildTask(1));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
-
-    expect(getMarkEntries()).toEqual([expect.objectContaining({ type: 'mark', notificationId: 1, ...entry })]);
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
-    expect(mocks.addJournalEntry).toHaveBeenCalledWith('1000', expect.objectContaining({
-      type: 'autoreply', status: 'sent', notificationId: 1,
-    }));
-  });
-
-  test('Does not hold the next answer while Telegram is silent about the mark', async () => {
-    const { handleAutoReplyMessage } = await start();
-    mocks.markAnswered.mockReturnValueOnce(new Promise(() => {}));
-    claimWith(buildTask(1));
-    claimWith(buildTask(2));
-
-    handleAutoReplyMessage(buildBotMessage(4821));
-    handleAutoReplyMessage(buildBotMessage(4822));
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
-
-    expect(getReports().map(({ notification_id: id, status }) => [id, status])).toEqual([[1, 'sent'], [2, 'sent']]);
-    expect(mocks.markAnswered).toHaveBeenCalledTimes(2);
+    stopAutoReply();
+    expect(mocks.stopMarks).toHaveBeenCalledTimes(1);
+    expect(mocks.resetAnswerMarks).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('What no message of the bot has brought', () => {
-  const SWEEP_INTERVAL = 60000;
+describe('The watch', () => {
+  test('Tells the server that it is alive as the service starts and every minute after', async () => {
+    await start({ isFirstKept: true });
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+    // The server hands out nothing to that, and nothing is asked for
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
 
-  test('Asks the server for everything waiting as the service starts, and answers it', async () => {
-    claimWith(buildTask(1), buildTask(2));
-    await start({ isSweepKept: true });
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
 
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
-    expect(mocks.claimAutoreply).toHaveBeenCalledWith({});
-    expect(getReports()).toEqual([
-      { notification_id: 1, status: 'sent', detail: undefined },
-      { notification_id: 2, status: 'sent', detail: undefined },
-    ]);
+    await advance(5 * MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(7);
   });
 
-  test('Asks again every minute', async () => {
-    await start({ isSweepKept: true });
-    await flush();
-    expect(getSweepCount()).toBe(1);
+  test('Does not say it twice in half a minute, however many reasons come', async () => {
+    await start({ isFirstKept: true });
 
-    await vi.advanceTimersByTimeAsync(SWEEP_INTERVAL - 1);
-    expect(getSweepCount()).toBe(1);
+    notifyServerState();
+    setIsOnline(true);
+    showPage();
+    await advance(29000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(getSweepCount()).toBe(2);
-
-    claimWith(buildTask(7));
-    await vi.advanceTimersByTimeAsync(SWEEP_INTERVAL);
-    expect(getSweepCount()).toBe(3);
-    expect(getReports()).toEqual([{ notification_id: 7, status: 'sent', detail: undefined }]);
+    await advance(1000);
+    notifyServerState();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
   });
 
-  test('Waits for the settings of the server and asks as soon as they say the answers are on', async () => {
+  test('Does not say it again while the server has not answered the last time', async () => {
+    const watch = defer<GbWatchResponse>();
+    mocks.keepWatch.mockReturnValue(watch.promise);
+    await start({ isFirstKept: true });
+
+    await advance(3 * MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    watch.resolve(QUIET);
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+  });
+
+  test('Says it as the connection returns and as the seller comes back to the page', async () => {
+    await start();
+
+    await advance(31000);
+    setIsOnline(true);
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    // A tab the browser had put to sleep: its minute has not come, and the seller is asked now
+    await advance(31000);
+    mocks.keepWatch.mockClear();
+    showPage();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['there is no connection with Telegram', () => mocks.getIsOnline.mockReturnValue(false)],
+    ['the seller has the answers off', () => mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false })],
+    ['the server has the answers off', () => mocks.getServerConfig.mockReturnValue({
+      autoreply: { ...CONFIG.autoreply, enabled: false },
+    })],
+    ['the account is not bound', () => mocks.getJwt.mockReturnValue(undefined)],
+    ['the server keeps no watch', () => mocks.getServerConfig.mockReturnValue(OLD_CONFIG)],
+  ])('Says nothing while %s: the server ends the watch by the silence', async (_, prepare) => {
+    prepare();
+    await start({ isFirstKept: true });
+
+    await advance(5 * MINUTE_MS);
+
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Waits for the settings of the server and says it as soon as they have the answers on', async () => {
     mocks.getServerSettings.mockReturnValue(undefined);
-    await start({ isSweepKept: true });
-    await vi.advanceTimersByTimeAsync(10000);
-    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+    await start({ isFirstKept: true });
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
 
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
     notifyServerState();
-    await flush();
-    expect(getSweepCount()).toBe(1);
+    await drain();
+
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+    expect(mocks.flushPendingReports).toHaveBeenCalledTimes(2);
   });
 
-  test('Asks at once when the seller turns the answers on', async () => {
+  test('Says it at once when the seller turns the answers on, however lately it was said', async () => {
+    await start({ isFirstKept: true });
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
-    await start({ isSweepKept: true });
-    await vi.advanceTimersByTimeAsync(5 * SWEEP_INTERVAL);
-    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
-
+    notifyServerState();
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
-    claimWith(buildTask(1));
     notifyServerState();
-    await flush();
+    await drain();
 
-    expect(getSweepCount()).toBe(1);
-    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', detail: undefined }]);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
   });
 
-  test('Asks nothing without the connection and asks when it is back, after the messages kept meanwhile', async () => {
-    mocks.getIsOnline.mockReturnValue(false);
-    const { handleAutoReplyMessage } = await start({ isSweepKept: true });
-    await vi.advanceTimersByTimeAsync(3 * SWEEP_INTERVAL);
+  test('Asks for the requests the server says wait, one at a time, until none is left', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 2 });
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+    await start({ isFirstKept: true });
+
+    // No message of the bot has brought them, so the server is asked without one
+    expect(getClaims()).toEqual([{}]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    await advance(INTERVAL_MS);
+    expect(getClaims()).toEqual([{}, {}]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+
+    await advance(INTERVAL_MS);
+    expect(getClaims()).toEqual([{}, {}, {}]);
+
+    await advance(50000);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(3);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+  });
+
+  test('Asks for nothing by itself while the server says that nothing waits', async () => {
+    await start({ isFirstKept: true });
+
+    await advance(10 * MINUTE_MS);
+
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(11);
     expect(mocks.claimAutoreply).not.toHaveBeenCalled();
-
-    handleAutoReplyMessage(buildBotMessage(4821, { date: getNow() }));
-    setIsOnline(true);
-    await drain();
-
-    expect(mocks.claimAutoreply.mock.calls.map(([request]) => request)).toEqual([
-      { bot_message_id: 4821, links: [MESSAGE_LINK] },
-      {},
-    ]);
   });
 
-  test('Does not ask twice in half a minute, however many reasons come', async () => {
-    await start({ isSweepKept: true });
-    await flush();
-
-    notifyServerState();
-    setIsOnline(false);
-    setIsOnline(true);
-    await drain();
-    await vi.advanceTimersByTimeAsync(29000);
-    notifyServerState();
-    await flush();
-    expect(getSweepCount()).toBe(1);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    notifyServerState();
-    await flush();
-    expect(getSweepCount()).toBe(2);
-  });
-
-  test('Does not ask again while the server has not answered the last time', async () => {
-    mocks.claimAutoreply.mockReturnValueOnce(new Promise(() => {}));
-    await start({ isSweepKept: true });
-
-    await vi.advanceTimersByTimeAsync(5 * SWEEP_INTERVAL);
-
-    expect(getSweepCount()).toBe(1);
-  });
-
-  test('Does not ask a second time in two seconds when the server knows of nothing', async () => {
-    mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason: 'not_found' });
-    await start({ isSweepKept: true });
-
-    await vi.advanceTimersByTimeAsync(SWEEP_INTERVAL - 1);
-
-    expect(getSweepCount()).toBe(1);
-  });
-
-  test.each(['disabled', 'server_disabled', 'schedule'] as const)(
-    'Goes on asking, no more than once a minute, while the server answers "%s"',
-    async (reason) => {
-      mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason });
-      await start({ isSweepKept: true });
-
-      await vi.advanceTimersByTimeAsync(10 * SWEEP_INTERVAL);
-
-      // That is how the service learns that the answers are on again or the hours of the schedule have come.
-      // The minute the server is left alone after such an answer ends with the next one here, where the
-      // server answers in no time; an answer that takes a moment makes it every other minute.
-      expect(getSweepCount()).toBe(11);
-    },
-  );
-
-  test('Asks nothing while a pause lasts', async () => {
-    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
-    mocks.claimAutoreply.mockResolvedValueOnce({
-      tasks: [], reason: 'paused', paused_until: '2026-11-27T12:30:00Z',
-    });
-    await start({ isSweepKept: true });
-
-    await vi.advanceTimersByTimeAsync(29 * SWEEP_INTERVAL);
-    expect(getSweepCount()).toBe(1);
-
-    await vi.advanceTimersByTimeAsync(2 * SWEEP_INTERVAL);
-    expect(getSweepCount()).toBeGreaterThan(1);
-  });
-
-  test('Stops asking when the service stops and starts anew with it', async () => {
-    const { stopAutoReply, startAutoReply } = await start({ isSweepKept: true });
-    await flush();
-    stopAutoReply();
-
-    await vi.advanceTimersByTimeAsync(5 * SWEEP_INTERVAL);
-    expect(getSweepCount()).toBe(1);
-
-    startAutoReply();
-    await flush();
-    expect(getSweepCount()).toBe(2);
-
-    // A new start may be for another account, so it does not wait out the half a minute
-    stopAutoReply();
-    startAutoReply();
-    await flush();
-    expect(getSweepCount()).toBe(3);
-  });
-
-  test('Finds the notification of such a task, so that the buyer and the mark come from it', async () => {
-    const notification = buildBotMessage(4700);
-    mocks.findNotification.mockResolvedValue(notification);
-    claimWith(buildTask(1));
+  test('Finds the notification of a request no message has brought: the buyer and the mark come from it', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 1 });
+    const task = buildTask(1);
+    claimWith(task);
+    mocks.findNotification.mockResolvedValueOnce(buildBotMessage(4900));
     const claimedAt = Date.now();
-    await start({ isSweepKept: true });
-    await flush();
+    await start({ isFirstKept: true });
 
-    const hint = { botChatId: mocks.BOT_ID, botMessageId: 4700, authorUserId: '777' };
-    expect(mocks.findNotification).toHaveBeenCalledWith(buildTask(1), {}, claimedAt);
-    expect(mocks.findBuyer).toHaveBeenCalledWith(buildTask(1), hint);
-    expect(mocks.markAnswered).toHaveBeenCalledWith(buildTask(1), hint, claimedAt);
+    const hint = { botChatId: mocks.BOT_ID, botMessageId: 4900, authorUserId: '777' };
+    expect(mocks.findNotification).toHaveBeenCalledWith(task, {}, claimedAt);
+    expect(mocks.findBuyer).toHaveBeenCalledWith(task, hint);
+    expect(mocks.noteAnswered).toHaveBeenCalledWith(task, hint, claimedAt);
   });
 
   test('Answers all the same when the notification is not found or the search for it fails', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 2 });
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
     mocks.findNotification.mockResolvedValueOnce(undefined);
     mocks.findNotification.mockRejectedValueOnce(new Error('boom'));
-    claimWith(buildTask(1), buildTask(2));
-    await start({ isSweepKept: true });
-    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_SECONDS * 1000);
+    await start({ isFirstKept: true });
 
-    expect(mocks.findBuyer.mock.calls).toEqual([[buildTask(1), {}], [buildTask(2), {}]]);
-    expect(getReports().map(({ status }) => status)).toEqual(['sent', 'sent']);
+    await advance(INTERVAL_MS);
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+    expect(mocks.findBuyer).toHaveBeenLastCalledWith(buildTask(2), {});
   });
 
   test('Does not look for the notification of a task a message has claimed', async () => {
@@ -1129,27 +1142,434 @@ describe('What no message of the bot has brought', () => {
     claimWith(buildTask(1));
 
     handleAutoReplyMessage(buildBotMessage(4821));
-    await flush();
+    await drain();
 
     expect(mocks.findNotification).not.toHaveBeenCalled();
+  });
+
+  test.each(['disabled', 'server_disabled', 'schedule'] as const)(
+    'Asks for nothing for a minute when the server answers "%s" to the sign of life',
+    async (reason) => {
+      mocks.keepWatch.mockResolvedValueOnce({ reason, live: 0 });
+      const { handleAutoReplyMessage, getAutoReplyState } = await start({ isFirstKept: true });
+
+      handleAutoReplyMessage(buildBotMessage(1));
+      await drain();
+      expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+      expect(getAutoReplyState().lastEmptyReason).toBe(reason);
+
+      // The next sign of life is let through: the hours of the answers have come
+      await advance(MINUTE_MS);
+      handleAutoReplyMessage(buildBotMessage(2));
+      await drain();
+      expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([2]);
+    },
+  );
+
+  test('Takes the end of a pause from the answer to the sign of life', async () => {
+    const pausedUntil = Date.now() + 5 * MINUTE_MS;
+    mocks.keepWatch.mockResolvedValueOnce({
+      reason: 'paused', live: 0, paused_until: new Date(pausedUntil).toISOString(),
+    });
+    const { getAutoReplyState } = await start({ isFirstKept: true });
+
+    expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
+
+    await advance(4 * MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    await advance(2 * MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+  });
+
+  test('Stops when the service stops and starts anew with it', async () => {
+    const { stopAutoReply, startAutoReply } = await start({ isFirstKept: true });
+
+    stopAutoReply();
+    showPage();
+    await advance(5 * MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    startAutoReply();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(3);
+  });
+
+  test('An answer of the server that comes after a stop changes nothing', async () => {
+    const watch = defer<GbWatchResponse>();
+    mocks.keepWatch.mockReturnValueOnce(watch.promise);
+    const { stopAutoReply, startAutoReply, getAutoReplyState } = await start({ isFirstKept: true });
+
+    stopAutoReply();
+    startAutoReply();
+    watch.resolve({ reason: '', live: 3, missed: MISSED });
+    await drain();
+
+    expect(getAutoReplyState().missed).toBeUndefined();
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+});
+
+describe('What came while nobody was answering', () => {
+  async function startWithQuestion() {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+
+    return start({ isFirstKept: true });
+  }
+
+  test('Is not answered: the seller is asked', async () => {
+    const { getAutoReplyState } = await startWithQuestion();
+
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+
+    await advance(10 * MINUTE_MS);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.dismissMissed).not.toHaveBeenCalled();
+  });
+
+  test('The question follows what the server counts, and goes when the server has none', async () => {
+    const { getAutoReplyState } = await startWithQuestion();
+
+    const later = { ...MISSED, recent: 1, since_seconds: 3660 };
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: later });
+    await advance(MINUTE_MS);
+    expect(getAutoReplyState().missed).toEqual(later);
+
+    // Every one of them has become too old for an answer
+    await advance(MINUTE_MS);
+    expect(getAutoReplyState().missed).toBeUndefined();
+  });
+
+  test('The requests of the watch are answered meanwhile', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await startWithQuestion();
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+  });
+
+  test('On a yes asks for them one at a time, naming the watch the seller agreed in', async () => {
+    const { answerMissed, getAutoReplyState } = await startWithQuestion();
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    answerMissed();
+    expect(getAutoReplyState().missed).toBeUndefined();
+    await drain();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    await advance(INTERVAL_MS);
+    expect(getClaims()).toEqual([{ missed_watch: 7 }, { missed_watch: 7 }]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+
+    // The third time the server has none left
+    await advance(INTERVAL_MS);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(3);
+
+    await advance(50000);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(3);
+    expect(getJournal('missed')).toEqual([expect.objectContaining({ status: 'answer', detail: '2' })]);
+    expect(mocks.dismissMissed).not.toHaveBeenCalled();
+  });
+
+  test('Does not ask again while the yes is being carried out', async () => {
+    const { answerMissed, getAutoReplyState } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValue({ tasks: [buildTask(1)], reason: '' });
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: { ...MISSED, recent: 1 } });
+
+    answerMissed();
+    await advance(MINUTE_MS);
+
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+    expect(getAutoReplyState().missed).toBeUndefined();
+    expect(getClaims().every((request) => request.missed_watch === 7)).toBe(true);
+  });
+
+  test('They go before the messages that wait: they get too old sooner', async () => {
+    const { answerMissed, handleAutoReplyMessage } = await startWithQuestion();
+    setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(4821));
+    answerMissed();
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    setIsOnline(true);
+    await advance(2 * INTERVAL_MS);
+
+    // The third time the server has none of them left, and the message is asked about at once
+    expect(getClaims()).toEqual([
+      { missed_watch: 7 }, { missed_watch: 7 }, { missed_watch: 7 }, { bot_message_id: 4821, links: [MESSAGE_LINK] },
+    ]);
+  });
+
+  test('A yes given in a watch that has ended is no yes: the seller is asked about the new one', async () => {
+    const { answerMissed, getAutoReplyState } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'missed' });
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: { ...MISSED, watch: 8, recent: 5 } });
+
+    answerMissed();
+    await drain();
+
+    // Asked at once, however lately the server was told of this client
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+    expect(getAutoReplyState().missed).toEqual({ ...MISSED, watch: 8, recent: 5 });
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('The yes is over when the sign of life shows another watch', async () => {
+    const { answerMissed, getAutoReplyState } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValue({ tasks: [buildTask(1)], reason: '' });
+    const send = defer<{ status: string }>();
+    mocks.sendText.mockReturnValueOnce(send.promise);
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: { ...MISSED, watch: 8 } });
+
+    answerMissed();
+    await advance(MINUTE_MS);
+    send.resolve({ status: 'sent' });
+    await advance(MINUTE_MS);
+
+    expect(getAutoReplyState().missed).toEqual({ ...MISSED, watch: 8 });
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+  });
+
+  test('On a no tells the server, and nothing is answered', async () => {
+    const { declineMissed, getAutoReplyState } = await startWithQuestion();
+
+    declineMissed();
+    expect(getAutoReplyState().missed).toBeUndefined();
+    await advance(5 * MINUTE_MS);
+
+    expect(mocks.dismissMissed).toHaveBeenCalledTimes(1);
+    expect(mocks.dismissMissed).toHaveBeenCalledWith(7);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+    expect(getJournal('missed')).toEqual([expect.objectContaining({ status: 'decline', detail: '2' })]);
+  });
+
+  test('A no the server has not heard is said again, and the seller is not asked twice', async () => {
+    const { declineMissed, getAutoReplyState } = await startWithQuestion();
+    mocks.dismissMissed.mockRejectedValueOnce(new Error('Failed to fetch'));
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+
+    declineMissed();
+    await advance(MINUTE_MS);
+
+    expect(mocks.dismissMissed).toHaveBeenCalledTimes(2);
+    expect(getAutoReplyState().missed).toBeUndefined();
+
+    // Another gap is another question
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: { ...MISSED, watch: 9 } });
+    await advance(MINUTE_MS);
+    expect(getAutoReplyState().missed).toEqual({ ...MISSED, watch: 9 });
+    expect(mocks.dismissMissed).toHaveBeenCalledTimes(2);
+  });
+
+  test('A message about such a request is not answered, and the rest of them cost one more question', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+    // What Telegram brings as the tab wakes up: the notifications of the time it slept
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() - 300 }));
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() - 200 }));
+    handleAutoReplyMessage(buildBotMessage(3, { date: getNow() - 100 }));
+    handleAutoReplyMessage(buildBotMessage(4, { date: getNow() - 50 }));
+    mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason: 'missed' });
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: MISSED });
+
+    setIsOnline(true);
+    await advance(10000);
+
+    // The oldest, then the newest: everything between them came while nobody was answering as well
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([1, 4]);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test('After such a message the newer ones are still answered', async () => {
+    const { handleAutoReplyMessage } = await start();
+    setIsOnline(false);
+    handleAutoReplyMessage(buildBotMessage(1, { date: getNow() - 300 }));
+    handleAutoReplyMessage(buildBotMessage(2, { date: getNow() - 200 }));
+    handleAutoReplyMessage(buildBotMessage(3, { date: getNow() }));
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'missed' });
+    claimWith(buildTask(3));
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'missed' });
+
+    setIsOnline(true);
+    await advance(INTERVAL_MS);
+
+    expect(getMessageClaims().map((request) => request.bot_message_id)).toEqual([1, 3, 2]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['the service stops', (autoReply: { stopAutoReply: NoneToVoidFunction }) => autoReply.stopAutoReply()],
+    ['the seller turns the answers off', () => {
+      mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+      notifyServerState();
+    }],
+  ])('The question and the yes are over when %s', async (_, end) => {
+    const autoReply = await startWithQuestion();
+    expect(autoReply.getAutoReplyState().missed).toEqual(MISSED);
+
+    end(autoReply);
+    expect(autoReply.getAutoReplyState().missed).toBeUndefined();
+
+    autoReply.answerMissed();
+    autoReply.declineMissed();
+    await advance(MINUTE_MS);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+    expect(mocks.dismissMissed).not.toHaveBeenCalled();
+  });
+
+  test('The question is over when the server refuses the answers', async () => {
+    const { getAutoReplyState, answerMissed } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValue({ tasks: [buildTask(1)], reason: '' });
+    mocks.keepWatch.mockResolvedValueOnce({ reason: 'schedule', live: 0 });
+
+    await advance(MINUTE_MS);
+    expect(getAutoReplyState().missed).toBeUndefined();
+
+    answerMissed();
+    await advance(5 * MINUTE_MS);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
   });
 });
 
 describe('Manual check', () => {
-  test('Tells why nothing came and what went wrong', async () => {
-    const { checkNow, stopAutoReply } = await start();
+  test('Asks the server at once and tells how many requests wait', async () => {
+    const { checkNow } = await start();
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 2 });
+    claimWith(buildTask(1));
 
-    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], reason: 'schedule' });
+    // Half a minute has not passed since the last sign of life
+    expect(await checkNow()).toEqual({ taskCount: 2 });
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    await drain();
+    expect(getClaims()[0]).toEqual({});
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('Tells why nothing came and what went wrong', async () => {
+    const { checkNow, stopAutoReply, startAutoReply } = await start();
+
+    expect(await checkNow()).toEqual({ taskCount: 0, reason: 'none' });
+
+    mocks.keepWatch.mockResolvedValueOnce({ reason: 'schedule', live: 0 });
     expect(await checkNow()).toEqual({ taskCount: 0, reason: 'schedule' });
 
-    mocks.claimAutoreply.mockRejectedValueOnce(new Error('Network error'));
-    expect(await checkNow()).toEqual({ taskCount: 0, error: 'Network error' });
+    mocks.keepWatch.mockRejectedValueOnce(new Error('Failed to fetch'));
+    expect(await checkNow()).toEqual({ taskCount: 0, error: 'Failed to fetch' });
 
-    setIsOnline(false);
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+    expect(await checkNow()).toEqual({ taskCount: 0, reason: 'disabled' });
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+
+    mocks.getServerConfig.mockReturnValue(OLD_CONFIG);
+    expect(await checkNow()).toEqual({ taskCount: 0, error: 'OLD_SERVER' });
+    mocks.getServerConfig.mockReturnValue(CONFIG);
+
+    mocks.getIsOnline.mockReturnValue(false);
     expect(await checkNow()).toEqual({ taskCount: 0, error: 'OFFLINE' });
+    mocks.getIsOnline.mockReturnValue(true);
 
     stopAutoReply();
     expect(await checkNow()).toEqual({ taskCount: 0, error: 'NOT_RUNNING' });
-    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+
+    startAutoReply();
+    mocks.keepWatch.mockClear();
+    expect(await checkNow()).toEqual({ taskCount: 0, reason: 'none' });
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Shows the question about what came while nobody was answering', async () => {
+    const { checkNow, getAutoReplyState } = await start();
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+
+    expect(await checkNow()).toEqual({ taskCount: 0, reason: 'none' });
+
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+});
+
+describe('A server that keeps no watch', () => {
+  beforeEach(() => {
+    mocks.getServerConfig.mockReturnValue(OLD_CONFIG);
+  });
+
+  test('Is asked about the messages of the bot only, and answers go one by one without a word to it', async () => {
+    const { handleAutoReplyMessage } = await start({ isFirstKept: true });
+    // It gives every request of the author at once, and names no taking
+    claimWith(buildOldTask(1), buildOldTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    await advance(INTERVAL_MS - 1);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+
+    await advance(10 * MINUTE_MS);
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
+    expect(getClaims()).toEqual([{ bot_message_id: 4821, links: [MESSAGE_LINK] }]);
+    expect(getReports()).toEqual([
+      { notification_id: 1, status: 'sent' },
+      { notification_id: 2, status: 'sent' },
+    ]);
+    expect(getReports().every((report) => !('attempt' in report))).toBe(true);
+  });
+
+  test('Is told of the answers a stop has left unwritten: it gave them for good', async () => {
+    const { handleAutoReplyMessage, stopAutoReply } = await start();
+    claimWith(buildOldTask(1), buildOldTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+    stopAutoReply();
+    await advance(INTERVAL_MS);
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([
+      { notification_id: 1, status: 'sent' },
+      { notification_id: 2, status: 'failed', detail: 'skipped: stopped' },
+    ]);
+  });
+
+  test('Is told of the answers the spam limit has left unwritten', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
+    claimWith(buildOldTask(1), buildOldTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await advance(5 * MINUTE_MS);
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([
+      expect.objectContaining({ notification_id: 1, status: 'spam_limited' }),
+      { notification_id: 2, status: 'failed', detail: 'skipped: spam_limited' },
+    ]);
+  });
+
+  test('Gives up an answer that has waited longer than a notification may be answered', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'FLOOD_WAIT_1000' });
+    claimWith(buildOldTask(1), buildOldTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await advance(1000 * 1000);
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()[1]).toEqual({ notification_id: 2, status: 'failed', detail: 'skipped: stale' });
   });
 });

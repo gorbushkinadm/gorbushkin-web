@@ -12,6 +12,7 @@ import {
   parseClientSettings,
   parseFolder,
   parseIngestResponse,
+  parseWatchResponse,
 } from './parsers';
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
@@ -162,6 +163,16 @@ describe('Client config parsing', () => {
     expect(parseClientConfig(CONFIG)).toEqual(CONFIG);
   });
 
+  test('Keeps the way of asking a server that keeps a watch speaks', () => {
+    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol: 2 } };
+
+    expect(parseClientConfig(config)).toEqual(config);
+  });
+
+  test.each([0, -1, 1.5, '2'])('Reads a protocol of %j as none: such a server is asked the old way', (protocol) => {
+    expect(parseClientConfig({ ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol } })).toEqual(CONFIG);
+  });
+
   test.each([
     ['a missing section', { autoreply: CONFIG.autoreply }],
     ['a negative interval', { ...CONFIG, autoreply: { ...CONFIG.autoreply, min_interval_seconds: -1 } }],
@@ -206,7 +217,7 @@ describe('Claim response parsing', () => {
   });
 
   test.each([
-    'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found',
+    'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
   ])('Keeps the "%s" reason', (reason) => {
     expect(parseClaimResponse({ tasks: [], reason })?.reason).toBe(reason);
   });
@@ -227,6 +238,14 @@ describe('Claim response parsing', () => {
     expect(response?.tasks).toEqual([TASK]);
   });
 
+  test('Keeps the number of the taking, which the server is told back', () => {
+    expect(parseClaimResponse({ tasks: [{ ...TASK, attempt: 2 }] })?.tasks).toEqual([{ ...TASK, attempt: 2 }]);
+  });
+
+  test.each([0, -1, 1.5, '2', undefined])('Reads a taking of %j as a task of a server that names none', (attempt) => {
+    expect(parseClaimResponse({ tasks: [{ ...TASK, attempt }] })?.tasks).toEqual([TASK]);
+  });
+
   test('Fills absent optional fields with empty strings', () => {
     const response = parseClaimResponse({ tasks: [{ notification_id: 2, text: 'Привет' }] });
 
@@ -243,11 +262,67 @@ describe('Claim response parsing', () => {
   });
 });
 
+describe('Watch response parsing', () => {
+  const MISSED = {
+    watch: 7, since: '2026-12-09T10:05:00Z', since_seconds: 3600, total: 12, recent: 2, window_seconds: 900,
+  };
+
+  test('Accepts a quiet answer', () => {
+    expect(parseWatchResponse({ reason: '', watch: 7, live: 0 })).toEqual({
+      reason: '', live: 0, paused_until: undefined, missed: undefined,
+    });
+  });
+
+  test('Accepts the requests that wait and the question about the missed ones', () => {
+    expect(parseWatchResponse({
+      reason: '', watch: 7, live: 3, missed: MISSED,
+    })).toEqual({
+      reason: '', live: 3, paused_until: undefined, missed: MISSED,
+    });
+  });
+
+  test('Accepts a refusal with the end of a pause', () => {
+    expect(parseWatchResponse({ reason: 'paused', live: 0, paused_until: '2026-12-09T18:00:00Z' })).toEqual({
+      reason: 'paused', live: 0, paused_until: '2026-12-09T18:00:00Z', missed: undefined,
+    });
+  });
+
+  test('Counts no less missed than can still be answered', () => {
+    expect(parseWatchResponse({ reason: '', live: 0, missed: { ...MISSED, total: 1 } })?.missed?.total).toBe(2);
+  });
+
+  test.each([
+    ['no watch', { ...MISSED, watch: undefined }],
+    ['a date that does not read', { ...MISSED, since: 'yesterday' }],
+    ['nothing that can be answered', { ...MISSED, recent: 0 }],
+    ['no length of what can be answered', { ...MISSED, window_seconds: 0 }],
+    ['a negative gap', { ...MISSED, since_seconds: -1 }],
+    ['a list', [MISSED]],
+  ])('Puts no question from a count with %s', (_, missed) => {
+    expect(parseWatchResponse({ reason: '', live: 1, missed })).toEqual({
+      reason: '', live: 1, paused_until: undefined, missed: undefined,
+    });
+  });
+
+  test('Reads a count that is not a number as nothing waiting', () => {
+    expect(parseWatchResponse({ reason: '', live: '3' })?.live).toBe(0);
+  });
+
+  test.each([
+    ['a string', 'ok'],
+    ['an answer without a reason', { live: 1 }],
+    ['an unknown reason', { reason: 'something_new', live: 1 }],
+  ])('Rejects %s', (_, value) => {
+    expect(parseWatchResponse(value)).toBeUndefined();
+  });
+});
+
 describe('Kept reports parsing', () => {
   test('Accepts a list of reports', () => {
     const reports = [
       { notification_id: 1, status: 'sent' },
       { notification_id: 2, status: 'failed', detail: 'CHAT_WRITE_FORBIDDEN' },
+      { notification_id: 3, status: 'sent', attempt: 2 },
     ];
 
     expect(parseAutoreplyResults(JSON.parse(JSON.stringify(reports)))).toEqual(reports);

@@ -1,12 +1,16 @@
 import { getGlobal } from '../global';
 
 import type { ApiMessage } from '../api/types';
-import type { GbAutoreplyTask, GbClaimReason, GbClaimRequest } from './types';
+import type {
+  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests,
+} from './types';
 
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
-import { findNotification, markAnswered, resetAnswerMarks } from './answerMark';
-import { claimAutoreply } from './backend';
+import { findNotification, resetAnswerMarks } from './answerMark';
+import {
+  claimAutoreply, dismissMissed, keepWatch, startAutoreply,
+} from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
 import { getErrorText } from './errors';
@@ -14,6 +18,9 @@ import { noteAnsweredChat } from './folder';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
+import {
+  handleMarkMessage, noteAnswered, retryMarks, startMarks, stopMarks,
+} from './marks';
 import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
@@ -22,49 +29,85 @@ import { getJwt } from './storage';
 import { sendText } from './telegram';
 import { splitText } from './text';
 
+// How the answers go out.
+//
+// A request is answered when it comes: the message of the bot about it reaches this tab, the server is
+// asked what to write back, and the buyer is written to. Nothing is taken ahead: the server gives one
+// answer at a time, and the client asks for it at the moment it can write. So a tab that is closed, put
+// to sleep or cut off holds nothing that somebody else could have written.
+//
+// What came while nobody was answering is another matter. The client was closed, the phone was in the
+// pocket, the browser put the tab to sleep: the requests of that time are minutes old, and their buyers
+// may have been answered by hand or have bought elsewhere. They are never answered behind the seller's
+// back. The server tells how many there are, the seller is asked, and they go only on a yes.
+//
+// The server tells the two apart by the watch the client keeps: a sign of life once a minute while it can
+// answer. A silence longer than the server allows ends the watch, and the next sign begins a new one.
+
 const SECOND_MS = 1000;
-const QUEUE_LIMIT = 50;
+// How many messages of the bot wait for their turn. What does not fit is not lost: the server counts it
+// among the requests that wait, and the client asks for those.
+const MESSAGE_LIMIT = 50;
 // The message of the bot can arrive before the server has stored the notification
 const NOT_FOUND_RETRY_DELAY_MS = 2000;
 // After an answer that will not change soon, messages of the bot are not worth a request each
 const CLAIM_COOLDOWN_MS = 60000;
-// A longer wait ends the queue instead of holding it
-const MAX_FLOOD_WAIT_SECONDS = 300;
-// How long a taken task may wait when the server has not said it, as when its config got lost with the token
+// After a request the server did not answer
+const FAILURE_HOLD_MS = 15000;
+// A wait is made of steps this long, so that a stop or a new reason to wait is noticed while it lasts
+const WAIT_STEP_MS = 1000;
+// How old a request may be when the server has not said it, as when its config got lost with the token
 const DEFAULT_MAX_AGE_SECONDS = 15 * 60;
-// How many messages of the bot are kept while Telegram is out of reach
-const PENDING_MESSAGE_LIMIT = 20;
-// How often the server is asked for the requests no message of the bot has brought to this tab
-const SWEEP_INTERVAL_MS = 60000;
-// Several reasons to ask can come at once: a reconnect, the settings read again, the minute that has passed
-const SWEEP_MIN_GAP_MS = 30000;
+// How often the server hears that this client can answer. It ends the watch after three such silences.
+const WATCH_INTERVAL_MS = 60000;
+// Several reasons to say it can come at once: a reconnect, the settings read again, the minute that has passed
+const WATCH_MIN_GAP_MS = 30000;
+// The first way of asking in which the server keeps a watch
+const WATCH_PROTOCOL = 2;
+const START_TRIES = 2;
+const START_RETRY_DELAY_MS = 2000;
 
-type QueueItem = {
+// A message of the bot the server has not been asked about yet
+type WaitingMessage = {
+  request: GbClaimRequest;
+  hint: BuyerHint;
+  // Server time in seconds, as Telegram dates the message
+  date: number;
+  // The server did not know the notification of the message, and is asked once more
+  isAskedAgain?: boolean;
+  // `performance.now()` before which it is not asked
+  readyAt?: number;
+};
+
+// What the server is asked for: the answer to a message of the bot, one of the requests the seller has
+// agreed to, or, with neither, any request that waits since the watch began
+type Job = {
+  message?: WaitingMessage;
+  missedWatch?: number;
+};
+
+type TakenTask = {
   task: GbAutoreplyTask;
   hint: BuyerHint;
   // Device clock in milliseconds. It goes on while the computer sleeps, which is when a task gets old.
   claimedAt: number;
 };
 
-// A message of the bot the server has not been asked about yet
-type PendingMessage = {
-  request: GbClaimRequest;
-  hint: BuyerHint;
-  // Server time in seconds, as Telegram dates the message
-  date: number;
-};
-
 export type AutoReplyState = {
   // Turned on both by the seller and by the server
   isEnabled: boolean;
+  // The messages of the bot that wait for their turn
   queueLength: number;
   // Why the last claim brought nothing
   lastEmptyReason?: GbClaimReason;
   // Server time in milliseconds, while a pause after `PEER_FLOOD` lasts
   pausedUntil?: number;
+  // What came while nobody was answering, while the seller has not said what to do with it
+  missed?: GbMissedRequests;
 };
 
 export type CheckResult = {
+  // The requests that wait for an answer
   taskCount: number;
   reason?: GbClaimReason;
   error?: string;
@@ -75,71 +118,105 @@ const listeners = new Set<NoneToVoidFunction>();
 let isRunning = false;
 // Changes on every stop, so that whatever was waiting notices it
 let runId = 0;
-let queue: QueueItem[] = [];
-let isProcessing = false;
-let pendingMessages: PendingMessage[] = [];
-let isClaimingPending = false;
+let messages: WaitingMessage[] = [];
+// A message that waited was about a request that came while nobody was answering. The newest goes next:
+// if it is one of those too, so is everything between them, and the server is not asked about each.
+let isCatchingUp = false;
+// The server has said that requests wait which no message of the bot has brought to this tab
+let isSweepWanted = false;
+// The seller's yes to what came while nobody was answering: the watch the question was put in
+let agreedWatch: number | undefined;
+// The seller's no, until the server is seen to have it
+let declinedWatch: number | undefined;
+let missed: GbMissedRequests | undefined;
+let isWorking = false;
+let wakeTimeout: number | undefined;
+// `performance.now()` of the last answer, and the time before which nothing is asked for
 let lastTaskAt: number | undefined;
+let holdUntil: number | undefined;
 let cooldownUntil: number | undefined;
 let pausedUntil: number | undefined;
 let lastEmptyReason: GbClaimReason | undefined;
-let sweepInterval: number | undefined;
-let lastSweepAt: number | undefined;
-let isSweeping = false;
+let watchInterval: number | undefined;
+// Device clock: the one that goes on while the tab sleeps
+let lastWatchAt: number | undefined;
+let watchRequest: Promise<CheckResult | undefined> | undefined;
+let wasEnabled = false;
 
 // The server state is read every few minutes, which is also when the reports that did not get through go again
 addServerStateListener(() => {
   if (isRunning) {
     void flushPendingReports();
+
+    const isEnabled = getIsEnabled();
+    if (!isEnabled) {
+      // The server has ended the watch, and with it the question and the seller's answer to it
+      forgetMissed();
+    } else if (!wasEnabled) {
+      // The seller has just turned the answers on, however lately the server was told of this client
+      lastWatchAt = undefined;
+    }
+    wasEnabled = isEnabled;
+
     // The settings come after the start, and with them the answers may have just been turned on
-    void sweep();
+    void keepWatching();
   }
   notifyListeners();
 });
-// What waited for the connection goes on when it is back: the tasks taken before it was lost,
-// and the messages of the bot that came without it
+// What waited for the connection goes on when it is back
 addOnlineListener(() => {
   if (!getIsOnline()) return;
 
-  void processQueue();
-  // The messages kept without the connection go first: they tell more about their requests than the server
-  void claimPendingMessages().then(sweep);
+  void work();
+  void keepWatching();
 });
 
 export function startAutoReply() {
   isRunning = true;
+  wasEnabled = getIsEnabled();
   void flushPendingReports();
-  clearInterval(sweepInterval);
-  sweepInterval = window.setInterval(sweep, SWEEP_INTERVAL_MS);
-  void sweep();
+  startMarks();
+  clearInterval(watchInterval);
+  watchInterval = window.setInterval(handleMinute, WATCH_INTERVAL_MS);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  void keepWatching();
   notifyListeners();
 }
 
-// The task being sent runs to its end. The ones still waiting are given back as not sent.
+// The answer being written runs to its end. An answer that was taken and not begun is left to the server,
+// which gives it to whoever asks next.
 export function stopAutoReply() {
   isRunning = false;
   runId++;
-  skipQueue({ status: 'failed', detail: 'skipped: stopped' });
-  pendingMessages = [];
+  messages = [];
+  isCatchingUp = false;
+  isSweepWanted = false;
+  forgetMissed();
   cooldownUntil = undefined;
-  clearInterval(sweepInterval);
-  sweepInterval = undefined;
-  lastSweepAt = undefined;
+  // A wait Telegram has asked for is the account's, and the next start may be for another one
+  holdUntil = undefined;
+  clearInterval(watchInterval);
+  watchInterval = undefined;
+  clearTimeout(wakeTimeout);
+  wakeTimeout = undefined;
+  lastWatchAt = undefined;
   // An answer of the server that is still on its way belongs to the run that has ended
-  isSweeping = false;
-  // The next start may be for another account
+  watchRequest = undefined;
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
   resetBuyerSearch();
   resetAnswerMarks();
+  stopMarks();
   notifyListeners();
 }
 
 export function getAutoReplyState(): AutoReplyState {
   return {
     isEnabled: getIsEnabled(),
-    queueLength: queue.length,
+    queueLength: messages.length,
     lastEmptyReason,
     // A pause that has run out is over, even while no claim has confirmed it yet
     pausedUntil: getIsPaused() ? pausedUntil : undefined,
+    missed,
   };
 }
 
@@ -156,184 +233,369 @@ export function handleAutoReplyMessage(message: ApiMessage) {
   // The cheapest checks go first: this runs for every message of every chat
   if (!isRunning || message.isOutgoing || !selectIsGbBot(getGlobal(), message.chatId)) return;
 
-  const isOnline = getIsOnline();
+  // A notification of a request that has its answer gets the mark of it, and there is nothing to ask about
+  if (handleMarkMessage(message)) return;
+
   // Without the connection the question is put off, and whether answers are on is looked at when it is asked
-  if (isOnline && !getCanClaim()) return;
+  if (getIsOnline() && !getCanClaim()) return;
 
   const { botMessageId, links, authorUserId } = parseBotMessage(message);
-  // Without links the server would hand out every waiting notification, which is the manual check
+  // Without links the server would hand out any request that waits
   if (!links.length) return;
 
-  const request: GbClaimRequest = { bot_message_id: botMessageId, links };
-  const hint: BuyerHint = { botChatId: message.chatId, botMessageId, authorUserId };
-
-  if (isOnline) {
-    void claim(request, hint);
-  } else {
-    rememberMessage({ request, hint, date: message.date });
-  }
-}
-
-// A task taken without the connection would only wait and get old, so the server is asked once it is back.
-// These are the messages Telegram sends right after a reconnect, before the account has caught up.
-function rememberMessage(pending: PendingMessage) {
-  const otherMessages = pendingMessages.filter(({ hint }) => (
-    hint.botMessageId !== pending.hint.botMessageId || hint.botChatId !== pending.hint.botChatId
+  const waiting: WaitingMessage = {
+    request: { bot_message_id: botMessageId, links },
+    hint: { botChatId: message.chatId, botMessageId, authorUserId },
+    date: message.date,
+  };
+  const otherMessages = messages.filter(({ hint }) => (
+    hint.botMessageId !== botMessageId || hint.botChatId !== message.chatId
   ));
+  messages = [...otherMessages, waiting].slice(-MESSAGE_LIMIT);
+  notifyListeners();
 
-  pendingMessages = [...otherMessages, pending].slice(-PENDING_MESSAGE_LIMIT);
+  void work();
 }
 
-// One question at a time, in the order the messages came: an answer of the server may put the rest off
-async function claimPendingMessages() {
-  if (isClaimingPending) return;
+// The seller's yes to the question about what came while nobody was answering
+export function answerMissed() {
+  if (!missed) return;
 
-  isClaimingPending = true;
-  try {
-    // A stop empties the list, which ends the loop as well
-    while (pendingMessages.length && getIsOnline()) {
-      const [{ request, hint, date }, ...restMessages] = pendingMessages;
-      pendingMessages = restMessages;
+  noteMissedAnswer('answer', missed);
+  agreedWatch = missed.watch;
+  missed = undefined;
+  notifyListeners();
 
-      // The buyer asked too long ago, and a message that comes while answers are off or paused is not asked about
-      if (getIsOutdated(date) || !getCanClaim()) continue;
-
-      await claim(request, hint);
-    }
-  } finally {
-    isClaimingPending = false;
-  }
+  void work();
 }
 
-// A claim without links: every fresh notification of the seller that nobody has taken
+// The seller's no. The requests are not offered again.
+export function declineMissed() {
+  if (!missed) return;
+
+  noteMissedAnswer('decline', missed);
+  declinedWatch = missed.watch;
+  missed = undefined;
+  notifyListeners();
+
+  void sayNo(declinedWatch);
+}
+
+// "Check now" of the journal: the server is asked at once what waits for this client
 export async function checkNow(): Promise<CheckResult> {
   if (!isRunning) return { taskCount: 0, error: 'NOT_RUNNING' };
   if (!getIsOnline()) return { taskCount: 0, error: 'OFFLINE' };
+  // Such a server hands out everything fresh to a claim that names no message, with nobody asked
+  if (!getKeepsWatch()) return { taskCount: 0, error: 'OLD_SERVER' };
+  if (!getIsEnabled()) return { taskCount: 0, reason: 'disabled' };
+  if (getIsPaused()) return { taskCount: 0, reason: 'paused' };
 
-  return claim({}, {});
+  return await keepWatching(true) || { taskCount: 0, error: 'NOT_RUNNING' };
 }
 
-// The same claim, made by the service itself. A request is answered when its notification comes to the tab
-// that answers, and some never do: the client was closed, another tab was taking the connection over,
-// Telegram did not deliver the message, or the server stored the notification later than it was asked.
-// The server gives each of them once and only while it is fresh, so asking again and again brings
-// what was missed and nothing twice. Asked when the service starts, when the connection or the settings
-// return, and every minute.
-async function sweep() {
-  if (!isRunning || isSweeping || !getIsOnline() || !getCanClaim()) return;
-  if (lastSweepAt !== undefined && performance.now() - lastSweepAt < SWEEP_MIN_GAP_MS) return;
+function handleMinute() {
+  void keepWatching();
+  retryMarks();
+}
 
-  isSweeping = true;
-  lastSweepAt = performance.now();
+// A tab the browser had put to sleep, or a phone taken out of the pocket: the seller is looking at the page
+// again, and what was missed is asked about now and not when the next minute comes
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') void keepWatching();
+}
+
+// The sign of life, and what the server answers to it: how many requests wait since the watch began, and
+// what came while nobody was answering. Sent when the service starts, when the connection or the settings
+// return, when the seller comes back to the page, and every minute. Nothing is sent while the client could
+// not answer, and the server ends the watch by that silence.
+function keepWatching(isForced = false): Promise<CheckResult | undefined> {
+  if (watchRequest) return watchRequest;
+  if (!isRunning || !getIsOnline() || !getKeepsWatch() || !getMayAnswer()) return Promise.resolve(undefined);
+  if (!isForced && lastWatchAt !== undefined && Date.now() - lastWatchAt < WATCH_MIN_GAP_MS) {
+    return Promise.resolve(undefined);
+  }
+
+  lastWatchAt = Date.now();
+  const request = askWatch().finally(() => {
+    if (watchRequest === request) watchRequest = undefined;
+  });
+  watchRequest = request;
+
+  return request;
+}
+
+async function askWatch(): Promise<CheckResult | undefined> {
+  const currentRunId = runId;
+
+  let response;
   try {
-    // Nothing found is the usual answer here and not a notification that is late, so it is not asked twice
-    await claim({}, {}, true);
-  } finally {
-    isSweeping = false;
+    response = await keepWatch();
+  } catch (err) {
+    logGb('Watch failed', err);
+    return { taskCount: 0, error: getErrorText(err) };
+  }
+  if (currentRunId !== runId) return undefined;
+
+  const { reason, live } = response;
+  noteReason(reason, response.paused_until);
+  if (reason) {
+    lastEmptyReason = reason;
+    isSweepWanted = false;
+    // The server has ended the watch
+    forgetMissed();
+    notifyListeners();
+
+    return { taskCount: 0, reason };
+  }
+
+  noteMissed(response.missed);
+  if (live > 0) isSweepWanted = true;
+  notifyListeners();
+  void work();
+
+  return { taskCount: live, reason: live ? undefined : 'none' };
+}
+
+function noteMissed(next?: GbMissedRequests) {
+  // The seller agreed in one watch. Another one has a gap of its own, which he was not asked about.
+  if (agreedWatch !== undefined && next?.watch !== agreedWatch) agreedWatch = undefined;
+
+  if (declinedWatch !== undefined) {
+    if (next?.watch === declinedWatch) {
+      // The server has not heard the seller's no. It is said again, and the seller is not asked twice.
+      void sayNo(declinedWatch);
+      next = undefined;
+    } else {
+      declinedWatch = undefined;
+    }
+  }
+
+  // While the seller's yes is being carried out, what is left of it is no new question
+  missed = agreedWatch === undefined ? next : undefined;
+}
+
+function forgetMissed() {
+  missed = undefined;
+  agreedWatch = undefined;
+  declinedWatch = undefined;
+}
+
+async function sayNo(watch: number) {
+  try {
+    await dismissMissed(watch);
+  } catch (err) {
+    // Kept: the next answer of the server that still asks makes the client say it again
+    logGb('Missed requests not dismissed', err);
   }
 }
 
-async function claim(request: GbClaimRequest, hint: BuyerHint, isRetry = false): Promise<CheckResult> {
+function noteMissedAnswer(status: 'answer' | 'decline', { recent }: GbMissedRequests) {
+  void addJournalEntry(getGlobal().currentUserId, {
+    date: Date.now(),
+    type: 'missed',
+    status,
+    detail: String(recent),
+  });
+}
+
+// Strictly one answer at a time, with the pause the server asks for between two of them. The server is
+// asked for an answer when its turn has come and not before.
+async function work() {
+  if (isWorking) return;
+
+  isWorking = true;
+  try {
+    // Without the connection whatever waits goes on waiting, and its return starts the work again
+    while (isRunning && getIsOnline()) {
+      const job = pickJob();
+      if (!job) break;
+
+      const waitMs = getWaitMs();
+      if (waitMs > 0) {
+        await pause(Math.min(waitMs, WAIT_STEP_MS));
+        continue;
+      }
+
+      await ask(job);
+    }
+  } finally {
+    isWorking = false;
+    planWake();
+    notifyListeners();
+  }
+}
+
+function pickJob(): Job | undefined {
+  if (!getCanClaim()) {
+    // What the server would refuse is not asked for, and a message that came meanwhile is not kept for later
+    const hadMessages = messages.length > 0;
+    messages = [];
+    isSweepWanted = false;
+    agreedWatch = undefined;
+    if (hadMessages) notifyListeners();
+
+    return undefined;
+  }
+
+  // The oldest go first: what the seller has agreed to gets too old for an answer sooner than anything else
+  if (agreedWatch !== undefined) return { missedWatch: agreedWatch };
+
+  // A buyer who asked too long ago is not answered
+  messages = messages.filter(({ date }) => !getIsOutdated(date));
+  if (!messages.length) isCatchingUp = false;
+
+  const now = performance.now();
+  const readyMessages = messages.filter(({ readyAt }) => readyAt === undefined || readyAt <= now);
+  const message = isCatchingUp
+    ? readyMessages.reduce<WaitingMessage | undefined>((newest, item) => (
+      newest && newest.date >= item.date ? newest : item
+    ), undefined)
+    : readyMessages[0];
+  // The messages tell more about their requests than the server does
+  if (message) return { message };
+
+  return isSweepWanted ? {} : undefined;
+}
+
+// A message that waits to be asked about again has nothing to start the work when its time comes
+function planWake() {
+  clearTimeout(wakeTimeout);
+  wakeTimeout = undefined;
+  if (!isRunning || !getIsOnline()) return;
+
+  const readyTimes = messages.map(({ readyAt }) => readyAt).filter((readyAt) => readyAt !== undefined);
+  if (!readyTimes.length) return;
+
+  wakeTimeout = window.setTimeout(work, Math.max(Math.min(...readyTimes) - performance.now(), 0));
+}
+
+function getWaitMs() {
+  const intervalMs = (getServerConfig()?.autoreply.min_interval_seconds || 0) * SECOND_MS;
+  const turnAt = lastTaskAt === undefined ? 0 : lastTaskAt + intervalMs;
+
+  return Math.max(turnAt, holdUntil ?? 0) - performance.now();
+}
+
+function hold(ms: number) {
+  holdUntil = Math.max(holdUntil ?? 0, performance.now() + ms);
+}
+
+async function ask({ message, missedWatch }: Job) {
   const currentRunId = runId;
+
+  let request: GbClaimRequest = {};
+  if (message) {
+    messages = messages.filter((item) => item !== message);
+    notifyListeners();
+    request = message.request;
+  } else if (missedWatch !== undefined) {
+    request = { missed_watch: missedWatch };
+  }
 
   let response;
   try {
     response = await claimAutoreply(request);
   } catch (err) {
     logGb('Claim failed', err);
-    return { taskCount: 0, error: getErrorText(err) };
+    if (currentRunId !== runId) return;
+
+    // The request of the message, if it waits, is among those the server counts at the next sign of life
+    isSweepWanted = false;
+    hold(FAILURE_HOLD_MS);
+    return;
   }
 
   const { tasks, reason } = response;
-  if (reason !== 'paused') pausedUntil = undefined;
+  if (currentRunId !== runId) {
+    tasks.forEach((task) => leaveTask(task, 'skipped: stopped'));
+    return;
+  }
+
+  noteReason(reason, response.paused_until);
 
   if (tasks.length) {
     lastEmptyReason = undefined;
-    // The tasks are this device's from now on, so even a stopped service has to account for them
-    enqueue(tasks.map((task) => ({ task, hint, claimedAt: Date.now() })), currentRunId);
-    return { taskCount: tasks.length };
+    const claimedAt = Date.now();
+    // A server that keeps a watch gives one answer. An older one gives all it has for the message.
+    for (let i = 0; i < tasks.length; i++) {
+      const isLimited = await answer({ task: tasks[i], hint: message?.hint || {}, claimedAt }, currentRunId);
+      if (isLimited) {
+        tasks.slice(i + 1).forEach((task) => leaveTask(task, 'skipped: spam_limited'));
+        break;
+      }
+    }
+    return;
   }
 
   lastEmptyReason = reason;
-  if (reason === 'disabled' || reason === 'server_disabled' || reason === 'schedule') {
-    cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
-  } else if (reason === 'paused') {
-    const until = response.paused_until ? Date.parse(response.paused_until) : NaN;
-    pausedUntil = Number.isNaN(until) ? undefined : until;
-    if (!pausedUntil) cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
-  }
-  notifyListeners();
-
-  if (reason === 'not_found' && !isRetry) {
-    await pause(NOT_FOUND_RETRY_DELAY_MS);
-    if (currentRunId === runId) return claim(request, hint, true);
-  }
-
-  return { taskCount: 0, reason };
-}
-
-function enqueue(items: QueueItem[], claimRunId: number) {
-  const freeSlots = claimRunId === runId ? Math.max(QUEUE_LIMIT - queue.length, 0) : 0;
-  queue.push(...items.slice(0, freeSlots));
-  items.slice(freeSlots).forEach(({ task }) => {
-    finishTask(task, { status: 'failed', detail: claimRunId === runId ? 'skipped: queue_full' : 'skipped: stopped' });
-  });
-
-  notifyListeners();
-  void processQueue();
-}
-
-// Strictly one task at a time, with the pause the server asks for between two answers
-async function processQueue() {
-  if (isProcessing) return;
-
-  isProcessing = true;
-  try {
-    // Without the connection the tasks wait, and its return starts the queue again.
-    // A stop empties the queue, which ends the loop as well.
-    while (queue.length && getIsOnline()) {
-      const intervalMs = (getServerConfig()?.autoreply.min_interval_seconds || 0) * SECOND_MS;
-      const waitMs = lastTaskAt === undefined ? 0 : lastTaskAt + intervalMs - performance.now();
-      if (waitMs > 0) {
-        await pause(waitMs);
-        continue;
-      }
-
-      const item = queue.shift()!;
-      notifyListeners();
-
-      if (getIsStale(item)) {
-        // The buyer asked too long ago for an answer to be of use
-        finishTask(item.task, { status: 'failed', detail: 'skipped: stale' });
-        continue;
-      }
-
-      await completeHint(item);
-      const outcome = await runTask(item);
-      lastTaskAt = performance.now();
-      finishTask(item.task, outcome);
-      // Only an answer that has gone whole is marked, and its mark holds neither the report nor the queue
-      if (outcome.status === 'sent') void markTask(item);
-
-      if (outcome.status === 'spam_limited') {
-        // Telegram has limited the account: every further message would only make it worse
-        skipQueue({ status: 'failed', detail: 'skipped: spam_limited' });
-      } else if (outcome.status === 'flood_wait' && outcome.waitSeconds !== undefined) {
-        // A limit on one way of the search comes without a time and holds nothing back
-        if (outcome.waitSeconds > MAX_FLOOD_WAIT_SECONDS) {
-          skipQueue({ status: 'flood_wait', detail: outcome.detail });
-        } else {
-          await pause(outcome.waitSeconds * SECOND_MS);
-        }
-      }
+  if (message) {
+    if (reason === 'not_found' && !message.isAskedAgain) {
+      // Asked once more, and meanwhile the others are not held
+      messages.push({ ...message, isAskedAgain: true, readyAt: performance.now() + NOT_FOUND_RETRY_DELAY_MS });
+    } else if (reason === 'missed') {
+      // The request came while nobody was answering, and so did those of every earlier message.
+      // The seller is asked about them all at once.
+      messages = messages.filter(({ date }) => date > message.date);
+      isCatchingUp = true;
+      void keepWatching();
     }
-  } finally {
-    isProcessing = false;
-    notifyListeners();
+  } else if (missedWatch !== undefined) {
+    // Nothing of what the seller has agreed to is left
+    if (agreedWatch === missedWatch) agreedWatch = undefined;
+    // Another watch has begun since. What its gap has added the seller was not asked about.
+    if (reason === 'missed') void keepWatching(true);
+  } else {
+    isSweepWanted = false;
   }
+  notifyListeners();
 }
 
-function getIsStale({ claimedAt }: QueueItem) {
+// `true` when Telegram has limited the account, and nothing more is to be written
+async function answer(item: TakenTask, claimRunId: number) {
+  const { task } = item;
+
+  // An answer that came with others waits for its turn as well
+  for (let waitMs = getWaitMs(); waitMs > 0 && claimRunId === runId; waitMs = getWaitMs()) {
+    await pause(Math.min(waitMs, WAIT_STEP_MS));
+  }
+
+  if (claimRunId !== runId) {
+    leaveTask(task, 'skipped: stopped');
+    return false;
+  }
+  if (getIsStale(item)) {
+    // The buyer asked too long ago for an answer to be of use
+    finishTask(task, { status: 'failed', detail: 'skipped: stale' });
+    return false;
+  }
+
+  await completeHint(item);
+  const outcome = await runTask(item, claimRunId);
+  if (!outcome) return false;
+
+  lastTaskAt = performance.now();
+  finishTask(task, outcome);
+  // Only an answer that has gone whole is marked, and its mark holds neither the report nor the next answer
+  if (outcome.status === 'sent') noteAnswered(task, item.hint, item.claimedAt);
+
+  if (outcome.status === 'spam_limited') {
+    // Telegram has limited the account: every further message would only make it worse. The server puts
+    // the answers on pause once it has the report, and nothing is asked for until it can have said so.
+    messages = [];
+    isSweepWanted = false;
+    agreedWatch = undefined;
+    hold(CLAIM_COOLDOWN_MS);
+    return true;
+  }
+  // A limit on one way of the search comes without a time and holds nothing back
+  if (outcome.status === 'flood_wait' && outcome.waitSeconds !== undefined) {
+    hold(outcome.waitSeconds * SECOND_MS);
+  }
+
+  return false;
+}
+
+function getIsStale({ claimedAt }: TakenTask) {
   return Date.now() - claimedAt > getMaxAgeSeconds() * SECOND_MS;
 }
 
@@ -348,7 +610,7 @@ function getMaxAgeSeconds() {
 
 // A task no message has claimed still has a notification of the bot, and that message names the author
 // in a way that saves a search by username. It is looked for among the messages of the bots.
-async function completeHint(item: QueueItem) {
+async function completeHint(item: TakenTask) {
   if (item.hint.botMessageId) return;
 
   try {
@@ -362,7 +624,10 @@ async function completeHint(item: QueueItem) {
   }
 }
 
-async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerId?: string }> {
+// Empty when the answer is not this client's to write any more, and nothing is to be reported
+async function runTask(
+  { task, hint }: TakenTask, claimRunId: number,
+): Promise<(TaskOutcome & { peerId?: string }) | undefined> {
   try {
     const search = await findBuyer(task, hint);
     if (!search) return { status: 'buyer_not_found' };
@@ -376,6 +641,8 @@ async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerI
 
     const parts = splitText(task.text);
     if (!parts.length) return { status: 'failed', detail: 'empty_text', peerId };
+
+    if (!await confirmStart(task, claimRunId)) return undefined;
 
     // The answer goes out behind the screen: the chat the seller has open stays open, and nothing of the
     // buyer's gets marked as read. Where it went shows in the chat list, the folder and the journal.
@@ -403,10 +670,62 @@ async function runTask({ task, hint }: QueueItem): Promise<TaskOutcome & { peerI
   }
 }
 
+// The last step before the buyer is written to. The server is told "I am writing this answer now": until
+// then it may give the answer to another device, as it does when this one took it and fell asleep, and
+// after that it gives it to nobody. `false` when the answer is not to be written here.
+async function confirmStart(task: GbAutoreplyTask, claimRunId: number) {
+  if (claimRunId !== runId) {
+    leaveTask(task, 'skipped: stopped');
+    return false;
+  }
+  if (!getIsOnline()) {
+    leaveTask(task, 'skipped: offline');
+    return false;
+  }
+  // A server that keeps no watch gave the answer for good
+  if (task.attempt === undefined) return true;
+
+  for (let i = 1; ; i++) {
+    try {
+      const isOurs = await startAutoreply(task.notification_id, task.attempt);
+      if (!isOurs) logGb('Task is not ours any more', task.notification_id);
+
+      return isOurs;
+    } catch (err) {
+      logGb('Start failed', task.notification_id, err);
+      if (i >= START_TRIES) {
+        // Whether the server has heard is not known, so the buyer is not written to. An answer the server
+        // has not marked as begun it gives again once the time it is held for runs out.
+        hold(FAILURE_HOLD_MS);
+        return false;
+      }
+
+      await pause(START_RETRY_DELAY_MS);
+    }
+  }
+}
+
+// An answer that was taken and will not be written here. A server that keeps a watch gives it to whoever
+// asks next once the time it is held for runs out, and a report would close it for good. An older server
+// gave it for good, and has to be told how it ended.
+function leaveTask(task: GbAutoreplyTask, detail: string) {
+  if (task.attempt !== undefined) {
+    logGb('Task left', task.notification_id, detail);
+    return;
+  }
+
+  finishTask(task, { status: 'failed', detail });
+}
+
 function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutcome & { peerId?: string }) {
   logGb('Task finished', task.notification_id, status, detail);
 
-  void reportResult({ notification_id: task.notification_id, status, detail });
+  void reportResult({
+    notification_id: task.notification_id,
+    status,
+    detail,
+    ...(task.attempt !== undefined && { attempt: task.attempt }),
+  });
   void addJournalEntry(getGlobal().currentUserId, {
     date: Date.now(),
     type: 'autoreply',
@@ -417,38 +736,42 @@ function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutco
   });
 }
 
-// The seller sees which notifications were answered in any Telegram client, not only in this one.
-// A mark that could not be put leaves a line in the journal: the answer itself is not in question.
-async function markTask({ task, hint, claimedAt }: QueueItem) {
-  const result = await markAnswered(task, hint, claimedAt);
-  logGb('Answer mark', task.notification_id, result.status);
-  if (result.status === 'set' || result.status === 'kept') return;
+// What an answer of the server says about the answers to come
+function noteReason(reason: GbClaimReason, pausedUntilText?: string) {
+  // The server has let the request through, so whatever it refused before is over
+  cooldownUntil = undefined;
+  if (reason !== 'paused') pausedUntil = undefined;
 
-  void addJournalEntry(getGlobal().currentUserId, {
-    date: Date.now(),
-    type: 'mark',
-    status: result.status,
-    notificationId: task.notification_id,
-    detail: result.status === 'failed' ? result.error : undefined,
-  });
-}
-
-function skipQueue(outcome: TaskOutcome) {
-  const skippedItems = queue;
-  queue = [];
-  skippedItems.forEach(({ task }) => finishTask(task, outcome));
+  if (reason === 'disabled' || reason === 'server_disabled' || reason === 'schedule') {
+    cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
+  } else if (reason === 'paused') {
+    const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;
+    pausedUntil = Number.isNaN(until) ? undefined : until;
+    if (!pausedUntil) cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
+  }
 }
 
 function getIsEnabled() {
   return Boolean(getServerConfig()?.autoreply.enabled && getServerSettings()?.autoreply_enabled);
 }
 
-function getCanClaim() {
-  const { currentUserId } = getGlobal();
-  if (!getIsEnabled() || !currentUserId || !getJwt(currentUserId)) return false;
-  if (cooldownUntil !== undefined && performance.now() < cooldownUntil) return false;
+// A server that keeps no watch cannot tell what came while nobody was answering, so it is asked only about
+// the messages of the bot that reach this tab
+function getKeepsWatch() {
+  return (getServerConfig()?.autoreply.protocol ?? 0) >= WATCH_PROTOCOL;
+}
 
-  return !getIsPaused();
+// Whether the client could write an answer now, as far as it knows
+function getMayAnswer() {
+  const { currentUserId } = getGlobal();
+
+  return getIsEnabled() && Boolean(currentUserId && getJwt(currentUserId)) && !getIsPaused();
+}
+
+function getCanClaim() {
+  if (!getMayAnswer()) return false;
+
+  return cooldownUntil === undefined || performance.now() >= cooldownUntil;
 }
 
 function getIsPaused() {

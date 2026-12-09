@@ -113,7 +113,7 @@ describe('Window of the journal', () => {
 
     button.click();
 
-    await vi.waitFor(() => expect(container.textContent).toContain('Взято 2 задания, ответы уходят по очереди.'));
+    await vi.waitFor(() => expect(container.textContent).toContain('Найдено 2 заявки, ответы уходят по очереди.'));
     expect(mocks.checkNow).toHaveBeenCalledTimes(1);
   });
 
