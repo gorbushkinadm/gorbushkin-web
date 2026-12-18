@@ -8,6 +8,8 @@ type Scene = {
   isConfigured?: boolean;
   isBound?: boolean;
   settings?: GbClientSettings;
+  // Whether the server lets this seller answer with one text of their own
+  isOneTextAllowed?: boolean;
 };
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
@@ -29,7 +31,7 @@ const SETTINGS: GbClientSettings = {
 async function render(scene: Scene = {}) {
   vi.resetModules();
 
-  const { isConfigured = true, isBound = true } = scene;
+  const { isConfigured = true, isBound = true, isOneTextAllowed = false } = scene;
   // "No settings yet" is a scene of its own
   const settings = 'settings' in scene ? scene.settings : SETTINGS;
 
@@ -37,7 +39,22 @@ async function render(scene: Scene = {}) {
   vi.doMock('./useServiceStatus', () => ({ default: () => 'active' }));
   vi.doMock('./useServerSettings', () => ({
     default: () => ({
-      settings, isBound, isSaving: false, save: vi.fn(), refreshServerSnapshot: vi.fn(),
+      config: {
+        autoreply: {
+          enabled: true,
+          min_interval_seconds: 3,
+          max_age_seconds: 900,
+          ...(isOneTextAllowed && { one_text_allowed: true }),
+        },
+        ingest: {
+          allowed: false, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
+        },
+      },
+      settings,
+      isBound,
+      isSaving: false,
+      save: vi.fn(),
+      refreshServerSnapshot: vi.fn(),
     }),
   }));
 
@@ -45,6 +62,7 @@ async function render(scene: Scene = {}) {
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
 
   // Without JSX: the test files are compiled without the JSX settings of the app
+  vi.doMock('./AnswerModeSection', () => ({ default: () => createElement('div', { className: 'answer-mode' }) }));
   vi.doMock('./BindingSection', () => ({ default: () => createElement('div', { className: 'binding' }) }));
   vi.doMock('./FolderSection', () => ({ default: () => createElement('div', { className: 'folder' }) }));
   vi.doMock('./GorbushkinNotice', () => ({ default: () => createElement('div', { className: 'notice' }) }));
@@ -103,6 +121,33 @@ describe('Settings of the module', () => {
 
     expect(container.querySelector('.folder')).toBeNull();
     expect(container.textContent).toContain('Пересылка чатов');
+  });
+
+  test('Let a seller the server lists choose what an answer is made of', async () => {
+    const settings = { ...SETTINGS, autoreply_mode: 'pricelist' as const, autoreply_text: '' };
+    const container = await render({ settings, isOneTextAllowed: true });
+
+    expect(container.querySelector('.answer-mode')).not.toBeNull();
+    expect(container.querySelector('.folder')).not.toBeNull();
+  });
+
+  test('Offer no such choice to anybody else, whatever their settings keep', async () => {
+    const settings = { ...SETTINGS, autoreply_mode: 'text' as const, autoreply_text: 'Всё в наличии' };
+    const container = await render({ settings });
+
+    expect(container.querySelector('.answer-mode')).toBeNull();
+  });
+
+  test('Offer no such choice with a server that knows none', async () => {
+    const container = await render({ isOneTextAllowed: true });
+
+    expect(container.querySelector('.answer-mode')).toBeNull();
+  });
+
+  test('Offer it to nobody who is not bound to the bot yet', async () => {
+    const container = await render({ isBound: false, settings: undefined, isOneTextAllowed: true });
+
+    expect(container.querySelector('.answer-mode')).toBeNull();
   });
 
   test('Say so when the build names no server', async () => {

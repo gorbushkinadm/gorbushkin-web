@@ -4,7 +4,7 @@ import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
 import type {
-  GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
+  GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
 } from '../types';
 
 const SECONDS_IN_MINUTE = 60;
@@ -56,6 +56,23 @@ export const MODULE_VIEW_TITLES: Record<ModuleView, string> = {
 };
 
 export const NO_SETTINGS_HINT = 'Настройки ещё не получены с сервера.';
+// A seller the server hands out no answer to. Nothing here turns the answers on, so the bar has no button.
+export const AUTOREPLY_DENIED_TEXT = 'Автоматические ответы для вашего аккаунта отключены';
+// What an answer is made of, for the sellers the server lets choose
+export const ANSWER_MODE_TITLE = 'Что отправлять';
+export const ANSWER_MODE_LABELS: Record<GbAutoreplyMode, string> = {
+  pricelist: 'Рассылать по прайс-листу',
+  text: 'Рассылать один текст всем',
+};
+export const ANSWER_MODE_HINTS: Record<GbAutoreplyMode, string> = {
+  pricelist: 'Ответ уходит покупателю, для заявки которого в вашем прайс-листе есть цена: '
+    + 'это черновик «Копи в ЛС» с вашими ценами.',
+  text: 'Этот текст уйдёт автору каждого сообщения, о котором вам сообщит бот, — в том числе когда '
+    + 'в вашем прайс-листе для него нет цены.',
+};
+export const ANSWER_TEXT_LABEL = 'Текст, который получит каждый';
+export const ANSWER_MODE_SAVE_LABEL = 'Сохранить';
+export const ANSWER_MODE_SAVED_LABEL = 'Сохранено';
 // The hours are kept on the server, which has to know whose they are
 export const SCHEDULE_NOT_BOUND_HINT = 'Расписание появится, когда бот будет подключён.';
 
@@ -174,6 +191,8 @@ export function getStatusBarStatus({
       : { tone: 'problem', text: 'Бот не подключён', action: 'connect' };
   }
   if (!config || !settings) return { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
+  // Before the server's own switch: the config of such a seller says "off" as well, and the reason is theirs
+  if (config.autoreply.denied) return { tone: 'paused', text: AUTOREPLY_DENIED_TEXT };
   if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
   if (!settings.autoreply_enabled) {
     return { tone: 'paused', text: 'Автоматические ответы на паузе', action: 'enable' };
@@ -239,6 +258,8 @@ export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
   switch (reason) {
     case 'server_disabled':
       return 'Автоответ выключен на сервере.';
+    case 'denied':
+      return 'Автоответ для вашего аккаунта отключён.';
     case 'disabled':
       return 'Автоответ выключен.';
     case 'schedule':

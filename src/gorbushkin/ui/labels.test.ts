@@ -318,6 +318,8 @@ describe('Bar over the page', () => {
   };
   const OFF_ON_SERVER = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false } };
   const PAUSED_BY_SELLER = { ...SETTINGS, autoreply_enabled: false };
+  // The server says "off" to such a seller as well, so that a client older than the list asks for nothing
+  const DENIED = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false, denied: true } };
 
   test.each([
     ['works', {}, 'working', 'Автоматические ответы работают', 'pause'],
@@ -327,6 +329,11 @@ describe('Bar over the page', () => {
       'paused', 'Автоматические ответы на паузе', 'enable'],
     ['is off on the server', { config: OFF_ON_SERVER }, 'paused',
       'Автоматические ответы выключены на сервере', undefined],
+    ['is denied to this account', { config: DENIED }, 'paused',
+      'Автоматические ответы для вашего аккаунта отключены', undefined],
+    ['is denied to this account, with nothing for the seller to turn on',
+      { config: DENIED, settings: PAUSED_BY_SELLER }, 'paused',
+      'Автоматические ответы для вашего аккаунта отключены', undefined],
     ['is starting', { serviceStatus: 'starting' }, 'waiting', 'Автоматические ответы подключаются', 'pause'],
     ['has lost Telegram', { serviceStatus: 'offline' }, 'problem', 'Нет связи с Telegram, ответы ждут', 'pause'],
     ['sits out a limit of Telegram', { pausedUntil: PAUSED_UNTIL }, 'paused',

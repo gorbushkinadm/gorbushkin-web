@@ -7,19 +7,20 @@ import {
 import useServerSettings from './useServerSettings';
 import useServiceStatus from './useServiceStatus';
 
+import AnswerModeSection from './AnswerModeSection';
 import BindingSection from './BindingSection';
 import FolderSection from './FolderSection';
 import GorbushkinNotice from './GorbushkinNotice';
 
 import styles from './GorbushkinModal.module.scss';
 
-// The settings: the folder of the answers, and what the seller is told about the forwarding. An account
-// that is not bound to the bot is bound here first. Mounted while the window is open, so nothing is
-// listened to behind a closed one.
+// The settings: the folder of the answers, what an answer is made of for the sellers who may choose, and
+// what the seller is told about the forwarding. An account that is not bound to the bot is bound here
+// first. Mounted while the window is open, so nothing is listened to behind a closed one.
 const GorbushkinPanel = () => {
   const serviceStatus = useServiceStatus();
   const {
-    settings, isBound, isSaving, save, refreshServerSnapshot,
+    config, settings, isBound, isSaving, save, refreshServerSnapshot,
   } = useServerSettings();
 
   if (!IS_GB_CONFIGURED) {
@@ -49,6 +50,10 @@ const GorbushkinPanel = () => {
           isSaving={isSaving}
           onSave={save}
         />
+      )}
+      {/* The server lists who may choose, and a server that knows no such choice keeps no mode */}
+      {isBound && settings && settings.autoreply_mode !== undefined && config?.autoreply.one_text_allowed && (
+        <AnswerModeSection settings={settings} isSaving={isSaving} onSave={save} />
       )}
       <div className={styles.section}>
         <h4 className={styles.title}>{INGEST_TITLE}</h4>

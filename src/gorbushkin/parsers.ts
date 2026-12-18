@@ -24,7 +24,7 @@ const AUTOREPLY_STATUSES = new Set<string>([
   'sent', 'buyer_not_found', 'buyer_refused', 'flood_wait', 'spam_limited', 'unknown', 'failed',
 ] satisfies GbAutoreplyStatus[]);
 const CLAIM_REASONS = new Set<string>([
-  'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
+  'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
 ] satisfies GbClaimReason[]);
 
 // Server answers and cached copies are checked before use: the server is developed separately,
@@ -44,6 +44,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
 
   const {
     enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds, protocol,
+    denied: isDenied, one_text_allowed: isOneTextAllowed,
   } = value.autoreply;
   const {
     allowed: isIngestAllowed, interval_seconds: intervalSeconds, max_batch: maxBatch, resync_seconds: resyncSeconds,
@@ -59,6 +60,9 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
   return {
     autoreply: {
       enabled: isAutoreplyEnabled,
+      // A server that keeps no such lists says nothing, which is "no" to both
+      ...(isDenied === true && { denied: true }),
+      ...(isOneTextAllowed === true && { one_text_allowed: true }),
       min_interval_seconds: minIntervalSeconds,
       max_age_seconds: maxAgeSeconds,
       ...(isPositiveInteger(protocol) && { protocol }),
@@ -77,6 +81,7 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
 
   const {
     autoreply_enabled: isAutoreplyEnabled, ingest_enabled: isIngestEnabled, folder_enabled: isFolderEnabled, timezone,
+    autoreply_mode: autoreplyMode, autoreply_text: autoreplyText,
   } = value;
   const schedule = parseSchedule(value.schedule);
   if (
@@ -88,6 +93,12 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
 
   return {
     autoreply_enabled: isAutoreplyEnabled,
+    // A server that knows no such choice sends neither key, and both stay absent here. A mode this client
+    // does not know is left out as well: saved back, it would be refused or would change what is kept.
+    ...((autoreplyMode === 'pricelist' || autoreplyMode === 'text') && {
+      autoreply_mode: autoreplyMode,
+      autoreply_text: typeof autoreplyText === 'string' ? autoreplyText : '',
+    }),
     ingest_enabled: isIngestEnabled,
     // A server that knows no folders sends no such key, and the key stays absent here. `null` is an answer
     // of a server that does, about a seller nobody has asked yet; a copy kept in the browser has it as a word.

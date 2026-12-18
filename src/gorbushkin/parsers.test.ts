@@ -95,6 +95,29 @@ describe('Client settings parsing', () => {
       .toBe(isFolderEnabled);
   });
 
+  test.each(['pricelist', 'text'] as const)('Keeps what an answer is made of: %s, with the text', (mode) => {
+    const settings = { ...SETTINGS, autoreply_mode: mode, autoreply_text: 'Всё в наличии' };
+
+    expect(parseClientSettings(settings)).toEqual(settings);
+  });
+
+  test('Has no such choice from a server that knows none', () => {
+    const parsed = parseClientSettings({ ...SETTINGS, autoreply_text: 'Всё в наличии' });
+
+    expect(parsed).toEqual(SETTINGS);
+    expect(parsed && 'autoreply_mode' in parsed).toBe(false);
+  });
+
+  test('Leaves out a mode it does not know, and its text: saved back, they would change what is kept', () => {
+    expect(parseClientSettings({ ...SETTINGS, autoreply_mode: 'everybody', autoreply_text: 'Всё в наличии' }))
+      .toEqual(SETTINGS);
+  });
+
+  test('Reads a text that is not a text as none', () => {
+    expect(parseClientSettings({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: 42 }))
+      .toEqual({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: '' });
+  });
+
   test('Tells a seller who has not been asked about the folder from a server that knows no folders', () => {
     const raw: unknown = JSON.parse(JSON.stringify(SETTINGS).replace('{', '{"folder_enabled":null,'));
     expect(parseClientSettings(raw)?.folder_enabled).toBe('unasked');
@@ -169,6 +192,18 @@ describe('Client config parsing', () => {
     expect(parseClientConfig(config)).toEqual(config);
   });
 
+  test('Keeps what the server says of this seller: denied the answers, or let to answer with one text', () => {
+    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, denied: true, one_text_allowed: true } };
+
+    expect(parseClientConfig(config)).toEqual(config);
+  });
+
+  test.each([false, undefined, 1, 'true'])('Reads %j as "no" to both, as a server with no lists says', (value) => {
+    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, denied: value, one_text_allowed: value } };
+
+    expect(parseClientConfig(config)).toEqual(CONFIG);
+  });
+
   test.each([0, -1, 1.5, '2'])('Reads a protocol of %j as none: such a server is asked the old way', (protocol) => {
     expect(parseClientConfig({ ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol } })).toEqual(CONFIG);
   });
@@ -217,7 +252,7 @@ describe('Claim response parsing', () => {
   });
 
   test.each([
-    'server_disabled', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
+    'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
   ])('Keeps the "%s" reason', (reason) => {
     expect(parseClaimResponse({ tasks: [], reason })?.reason).toBe(reason);
   });
@@ -278,6 +313,12 @@ describe('Watch response parsing', () => {
       reason: '', watch: 7, live: 3, missed: MISSED,
     })).toEqual({
       reason: '', live: 3, paused_until: undefined, missed: MISSED,
+    });
+  });
+
+  test('Accepts the refusal to a seller who is denied the answers', () => {
+    expect(parseWatchResponse({ reason: 'denied', live: 0 })).toEqual({
+      reason: 'denied', live: 0, paused_until: undefined, missed: undefined,
     });
   });
 

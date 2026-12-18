@@ -375,7 +375,7 @@ describe('Empty answers of the server', () => {
     expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2, 1]);
   });
 
-  test.each(['disabled', 'server_disabled', 'schedule'] as const)(
+  test.each(['disabled', 'server_disabled', 'denied', 'schedule'] as const)(
     'Stops asking for a minute after "%s"',
     async (reason) => {
       const { handleAutoReplyMessage, getAutoReplyState } = await start();
@@ -1147,7 +1147,7 @@ describe('The watch', () => {
     expect(mocks.findNotification).not.toHaveBeenCalled();
   });
 
-  test.each(['disabled', 'server_disabled', 'schedule'] as const)(
+  test.each(['disabled', 'server_disabled', 'denied', 'schedule'] as const)(
     'Asks for nothing for a minute when the server answers "%s" to the sign of life',
     async (reason) => {
       mocks.keepWatch.mockResolvedValueOnce({ reason, live: 0 });

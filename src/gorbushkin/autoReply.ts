@@ -742,7 +742,7 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string) {
   cooldownUntil = undefined;
   if (reason !== 'paused') pausedUntil = undefined;
 
-  if (reason === 'disabled' || reason === 'server_disabled' || reason === 'schedule') {
+  if (reason === 'disabled' || reason === 'server_disabled' || reason === 'denied' || reason === 'schedule') {
     cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
   } else if (reason === 'paused') {
     const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;

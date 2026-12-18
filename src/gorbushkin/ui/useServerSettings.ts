@@ -16,7 +16,9 @@ import useLastCallback from '../../hooks/useLastCallback';
 export default function useServerSettings() {
   const currentUserId = useSelector(selectCurrentUserId);
   const [isServiceActive] = useModuleValue(addServiceListener, getIsServiceActive);
-  const [{ settings, isBound }, refreshServerSnapshot] = useModuleValue(addServerStateListener, getServerSnapshot);
+  const [{ config, settings, isBound }, refreshServerSnapshot] = useModuleValue(
+    addServerStateListener, getServerSnapshot,
+  );
   const [isSaving, markSaving, unmarkSaving] = useFlag();
 
   // A window opens in any tab, and only the tab of the service keeps the settings fresh by itself.
@@ -36,6 +38,6 @@ export default function useServerSettings() {
   });
 
   return {
-    settings, isBound, isSaving, save, refreshServerSnapshot,
+    config, settings, isBound, isSaving, save, refreshServerSnapshot,
   };
 }

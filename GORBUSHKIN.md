@@ -70,7 +70,11 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   is not bound to the bot, or one the client is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
   empty, and the bar stays on the screen all day. The line that blames the hours has its word
-  "расписания" as a link to the window of the hours (`link` of the status).
+  "расписания" as a link to the window of the hours (`link` of the status). A seller the server hands
+  out no answers to (`autoreply.denied` of the config, the server's list of such sellers) reads
+  "Автоматические ответы для вашего аккаунта отключены" and has no button: nothing in the client turns
+  them on. The server answers `denied` to such a seller's sign of life and claims, and the client then
+  asks for nothing for a minute, as it does when the answers are off for everybody.
 - The bar is as tall whatever it says, three times a usual row, so the app under it does not move when
   the answers are paused, wait for their hours or lose the connection. The line and the dot are large.
   The line is as large as the width of the window lets it be in one row: the bar tells the stylesheet
@@ -127,7 +131,15 @@ which one is shown:
   the next round and tells how many requests it found; they are answered one by one.
 - "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For
   an account that is not bound it has the button that binds it (`ui/BindingSection.tsx`); a bound account
-  is shown nothing about the binding.
+  is shown nothing about the binding. A seller the server lists (`autoreply.one_text_allowed` of the
+  config) also picks there what an answer is made of (`ui/AnswerModeSection.tsx`, `ui/answerModeForm.ts`):
+  "Рассылать по прайс-листу", the draft with their prices, or "Рассылать один текст всем", one text of
+  their own that goes to the author of every message the bot tells them about. The text is asked for
+  when the second is picked, is no longer than a message of Telegram (4096) and is kept when the seller
+  goes back to the prices. The choice is saved by a button, which turns green and reads "Сохранено": a
+  switch that took effect at once would start writing to everybody with whatever text was there.
+  Nobody else is shown the choice, and a server that knows none sends no `autoreply_mode`, which the
+  client then neither shows nor saves.
 
 None of them shows the state of the service, of the server or of the bot: what holds the answers back is
 the line of the bar. The window opens in any tab; the strings of the module are in Russian and live in the

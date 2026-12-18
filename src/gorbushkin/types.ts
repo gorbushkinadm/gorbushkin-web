@@ -8,7 +8,12 @@ export type GbAuthResponse = {
 
 export type GbClientConfig = {
   autoreply: {
+    // Off when the server answers for nobody, and also for a seller it hands out no answer to
     enabled: boolean;
+    // The server hands out no answer to this seller: its list of such sellers names the account
+    denied?: boolean;
+    // Whether the seller may answer with one text of their own (`autoreply_mode` of the settings)
+    one_text_allowed?: boolean;
     min_interval_seconds: number;
     max_age_seconds: number;
     // The way of asking the server speaks. From 2 on it keeps a watch (`GbWatchResponse`). Absent from a
@@ -41,8 +46,17 @@ export type GbSchedule = {
   days: Record<GbWeekday, GbDaySchedule>;
 };
 
+// What an answer is made of: the draft with the seller's prices, or one text of the seller's own that goes
+// to everybody the bot tells them about
+export type GbAutoreplyMode = 'pricelist' | 'text';
+
 export type GbClientSettings = {
   autoreply_enabled: boolean;
+  // Absent when the server knows no such choice: then the client offers none, and a save leaves it out.
+  // The server puts it in force only for the sellers it lists (`one_text_allowed` of the config).
+  autoreply_mode?: GbAutoreplyMode;
+  // Kept in either mode, so that a seller who goes back to the prices does not type it again
+  autoreply_text?: string;
   ingest_enabled: boolean;
   // Whether the answered dialogs are gathered in a chat folder of Telegram. 'unasked' until the seller has
   // said yes or no, which is `null` on the wire. Absent when the server knows no folders: then the client
@@ -106,7 +120,7 @@ export type GbAutoreplyTask = {
 // can arrive before the server has stored the notification. `missed` is a request that came while nobody
 // was answering: the seller has to say first.
 export type GbClaimReason =
-  '' | 'server_disabled' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed';
+  '' | 'server_disabled' | 'denied' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed';
 
 export type GbClaimRequest = {
   bot_message_id?: number;

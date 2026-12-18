@@ -79,6 +79,31 @@ describe('Saving the settings', () => {
   });
 });
 
+describe('Saving what an answer is made of', () => {
+  test('Sends the mode and the text along with whatever else is saved', async () => {
+    const { saveClientSettings } = await import('./backend');
+    const settings = { ...SETTINGS, autoreply_mode: 'text' as const, autoreply_text: 'Всё в наличии' };
+    answerWith(JSON.stringify(settings));
+
+    const saved = await saveClientSettings(settings);
+
+    expect(getSent().body).toEqual(settings);
+    expect(saved).toEqual(settings);
+  });
+
+  // A body that names no mode keeps what the server has, as it does with the folder
+  test('Sends neither for settings that came from a server that knows no such choice', async () => {
+    const { saveClientSettings } = await import('./backend');
+    answerWith(JSON.stringify(SETTINGS));
+
+    await saveClientSettings(SETTINGS);
+
+    const { body } = getSent();
+    expect(body && 'autoreply_mode' in body).toBe(false);
+    expect(body && 'autoreply_text' in body).toBe(false);
+  });
+});
+
 describe('Folder of the answers on the server', () => {
   test('Is read as the server keeps it', async () => {
     const { fetchFolder } = await import('./backend');
