@@ -71,13 +71,17 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
   empty, and the bar stays on the screen all day. The line that blames the hours has its word
   "расписания" as a link to the window of the hours (`link` of the status).
-- While the answers go out, the bar is three times as tall (`gb-status-bar-big` on the page), and so are
-  the line and the dot. The line is as large as the width of the window lets it be in one row: three
-  times the usual from about 875 pixels, smaller below, and two rows on a phone, where the bar is as
-  tall as its parts need. Under the line is how many answers went out within the last hour and since
-  the start of the seller's day (`ui/StatusBarStats.tsx`). The line is the same in a tab that does not
-  send the answers, and the second line names that tab (`note` of the status). A change that failed is
-  told in the bar of the usual size.
+- The bar is as tall whatever it says, three times a usual row, so the app under it does not move when
+  the answers are paused, wait for their hours or lose the connection. The line and the dot are large.
+  The line is as large as the width of the window lets it be in one row: the bar tells the stylesheet
+  how long its line is (`--gb-status-chars`, never less than the 30 letters of "Автоматические ответы
+  работают"), and the letters are counted from that: three times the usual for 30 letters from about
+  875 pixels of width, smaller for a longer line or a narrower window, never under the usual size. On a
+  phone the line has two rows, and the bar is as tall as its three parts need. Under the line is how
+  many answers went out within the last hour and since the start of the seller's day
+  (`ui/StatusBarStats.tsx`), in every state of a bound account. The line is the same in a tab that
+  does not send the answers, and the second line names that tab (`note` of the status). A change that
+  failed is told in place of the line, in red.
 - On a phone or a tablet a red line stands over the bar: "Автоответы на телефоне работают только пока вы
   держите этот сайт открытым на телефоне" (`mobileNotice`; `gb-has-mobile-notice` on the page moves the
   app down by it). A phone stops a page it does not show, and a computer does not, so the line goes by
@@ -115,8 +119,8 @@ which one is shown:
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
-  They are asked for while something shows them, the journal that is open or the bar that is tall: at
-  once, after each answer of this tab and once a minute. A server that has no such route answers 404,
+  They are asked for while something shows them, the bar or the journal that is open: at once, after
+  each answer of this tab and once a minute. A server that has no such route answers 404,
   and neither place then shows numbers. "Проверить сейчас" sends the sign of life without waiting for
   the next round and tells how many requests it found; they are answered one by one.
 - "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For

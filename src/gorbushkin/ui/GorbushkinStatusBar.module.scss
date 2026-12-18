@@ -6,29 +6,18 @@
 // app shows over the whole window (menus, dialogs, the media viewer of `#portals`) stays over the whole
 // window, the bar included.
 
+// The bar is as tall whatever it says: the app under it does not move when the answers are paused, wait
+// for their hours or lose the connection. The height is the one its fullest state needs: the large
+// line, under it how many answers went out, and the links.
 :global(html.gb-has-status-bar) {
-  --gb-status-bar-height: 2.25rem;
+  --gb-status-bar-height: 6.75rem;
   // The room taken from the app: the bar, and on a phone the line over it
   --gb-top-height: calc(var(--gb-status-bar-height) + var(--gb-mobile-notice-height, 0rem));
 
-  // Two lines where one does not fit
-  @media (max-width: 600px) {
-    --gb-status-bar-height: 4rem;
-  }
-}
-
-// While the answers go out the bar is three times as tall, and so are its line and its dot. The line
-// is as large as the width of the window lets it be in one row with the dot and the button: three
-// times the usual from about 875 pixels of width, smaller in a narrower window.
-:global(html.gb-has-status-bar.gb-status-bar-big) {
-  --gb-status-bar-height: 6.75rem;
-  --gb-status-bar-big-font: clamp(1.25rem, calc((100vw - 9.5rem) / 17.2), 2.625rem);
-
   // On a phone the line takes two rows next to the button, and the bar is as tall as its three parts:
-  // the line, the numbers and the links
+  // the line at its largest, the numbers and the links
   @media (max-width: 600px) {
-    --gb-status-bar-height: calc(var(--gb-status-bar-big-font) * 2.3 + 4rem);
-    --gb-status-bar-big-font: clamp(1rem, 5.4vw, 2.625rem);
+    --gb-status-bar-height: calc(clamp(1rem, 5.4vw, 2.625rem) * 2.3 + 4rem);
   }
 }
 
@@ -64,6 +53,18 @@
   --gb-bar-button: #fff;
   --gb-bar-button-hover: #f1f8fe;
 
+  // The letters of the line of the state: as large as the width of the window lets them be in one row
+  // with the dot and the button, from the usual size of the bar to three times that. `--gb-status-chars`
+  // is how long the line is, set on the bar; 0.5733 of the size is the width of a letter. A line of 30
+  // letters, "Автоматические ответы работают", is at its largest from about 875 pixels of width, and a
+  // longer one from a wider window.
+  --gb-status-text-font:
+    clamp(
+      0.875rem,
+      calc((100vw - 9.5rem) / (var(--gb-status-chars, 30) * 0.5733)),
+      2.625rem
+    );
+
   position: fixed;
   // Over the app, under everything the app shows over itself
   z-index: 1;
@@ -71,12 +72,18 @@
   right: 0;
   left: 0;
 
-  display: flex;
-  gap: 0 1rem;
-  align-items: center;
+  // The line with its dot and its button, under it how many answers went out, and the links at the
+  // far end of that second row
+  display: grid;
+  grid-template-areas:
+    "state state"
+    "stats links";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 1rem;
+  align-content: center;
 
   height: var(--gb-status-bar-height);
-  padding: 0 0.75rem;
+  padding: 0 1rem;
   border-bottom: 1px solid var(--gb-bar-border);
 
   font-size: 0.875rem;
@@ -86,9 +93,17 @@
 
   background: var(--gb-bar-background);
 
+  // A row each on a phone. The line has two rows there, and the letters that fill them for 30 letters
+  // give way to a longer line in the same measure.
   @media (max-width: 600px) {
-    flex-wrap: wrap;
-    align-content: center;
+    --gb-status-text-font: clamp(0.75rem, calc(162vw / var(--gb-status-chars, 30)), 2.625rem);
+
+    grid-template-areas:
+      "state"
+      "stats"
+      "links";
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 0.75rem;
   }
 }
 
@@ -125,67 +140,6 @@
   z-index: calc(var(--z-modal, 1510) + 1);
 }
 
-// The tall bar of the answers that go out: the line with its dot and its button, under it how many
-// answers went out, and the links at the far end of that second row
-.big {
-  display: grid;
-  grid-template-areas:
-    "state state"
-    "stats links";
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem 1rem;
-  align-content: center;
-
-  padding: 0 1rem;
-
-  .state {
-    grid-area: state;
-    gap: 0.75rem;
-
-    @media (max-width: 600px) {
-      gap: 0.5rem;
-    }
-  }
-
-  .dot {
-    // A ring three times the large dot would reach the edge of the window and the line
-    --gb-status-pulse-scale: 2;
-
-    width: calc(var(--gb-status-bar-big-font) * 0.57);
-    height: calc(var(--gb-status-bar-big-font) * 0.57);
-  }
-
-  .text {
-    font-size: var(--gb-status-bar-big-font);
-    line-height: 1.15;
-
-    @media (max-width: 600px) {
-      white-space: normal;
-    }
-  }
-
-  // The button keeps up with the line it stands next to
-  .action {
-    padding: 0.25rem 1rem;
-    font-size: 0.9375rem;
-  }
-
-  .links {
-    grid-area: links;
-    margin-inline-start: 0;
-  }
-
-  // A row each on a phone
-  @media (max-width: 600px) {
-    grid-template-areas:
-      "state"
-      "stats"
-      "links";
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0 0.75rem;
-  }
-}
-
 // The same blue for the dark theme of the app
 :global(html.theme-dark) .root {
   --gb-bar-background: #1a2a3c;
@@ -207,24 +161,29 @@
 // has it whole
 .state {
   display: flex;
-  gap: 0.5rem;
+  grid-area: state;
+  gap: 0.75rem;
   align-items: center;
 
   min-width: 0;
   max-width: 100%;
 
   @media (max-width: 600px) {
-    flex: 0 0 100%;
+    gap: 0.5rem;
   }
 }
 
+// The dot keeps up with the letters it stands next to
 .dot {
+  // A ring three times the large dot would reach the edge of the window and the line
+  --gb-status-pulse-scale: 2;
+
   position: relative;
 
   flex-shrink: 0;
 
-  width: 0.5rem;
-  height: 0.5rem;
+  width: calc(var(--gb-status-text-font) * 0.57);
+  height: calc(var(--gb-status-text-font) * 0.57);
   border-radius: 50%;
 
   background: var(--gb-bar-text-secondary);
@@ -271,29 +230,41 @@
 
 .text {
   overflow: hidden;
+
   min-width: 0;
+
+  font-size: var(--gb-status-text-font);
   font-weight: var(--font-weight-medium);
+  line-height: 1.15;
   text-overflow: ellipsis;
+
+  // Two rows on a phone, and no third one: the bar has no room for it
+  @media (max-width: 600px) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
 }
 
 .failure {
   color: var(--gb-bar-error);
 }
 
-// How many answers went out: the second line of the tall bar, under the line of the state and past
-// its dot. Cut short where it does not fit; its title has it whole.
+// How many answers went out: the second line of the bar, under the line of the state and past its
+// dot. Cut short where it does not fit; its title has it whole.
 .stats {
   overflow: hidden;
   grid-area: stats;
 
   min-width: 0;
-  padding-inline-start: calc(var(--gb-status-bar-big-font) * 0.57 + 0.75rem);
+  padding-inline-start: calc(var(--gb-status-text-font) * 0.57 + 0.75rem);
 
   color: var(--gb-bar-text-secondary);
   text-overflow: ellipsis;
 
   @media (max-width: 600px) {
-    padding-inline-start: calc(var(--gb-status-bar-big-font) * 0.57 + 0.5rem);
+    padding-inline-start: calc(var(--gb-status-text-font) * 0.57 + 0.5rem);
   }
 }
 
@@ -315,11 +286,11 @@
 
   flex-shrink: 0;
 
-  padding: 0.0625rem 0.75rem;
+  padding: 0.25rem 1rem;
   border: 1px solid var(--gb-bar-border);
   border-radius: 1rem;
 
-  font-size: 0.8125rem;
+  font-size: 0.9375rem;
   line-height: 1.25rem;
   color: var(--color-text);
 
@@ -339,19 +310,13 @@
   }
 }
 
+// Against the far edge of the bar on the second row; on a phone they have a row to themselves, and
+// start where the line of the state does
 .links {
   display: flex;
-  flex-shrink: 0;
+  grid-area: links;
   gap: 1rem;
   align-items: center;
-
-  // Against the far edge of the bar, whatever the line of the state takes
-  margin-inline-start: auto;
-
-  // On a phone they have the second line to themselves, and start where the first one does
-  @media (max-width: 600px) {
-    margin-inline-start: 0;
-  }
 }
 
 .link {

@@ -11,8 +11,8 @@ type OwnProps = {
   note?: string;
 };
 
-// The second line of the tall bar: how many answers went out. Mounted only while the answers work, so
-// the numbers are asked for only then.
+// The second line of the bar: how many answers went out, whatever the answers are doing now. The numbers
+// are asked for while the bar is shown; an account that is not bound has none.
 const StatusBarStats = ({ note }: OwnProps) => {
   const [stats] = useModuleValue(addAutoReplyStatsListener, getAutoReplyStats);
 

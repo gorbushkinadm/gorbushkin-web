@@ -3,7 +3,6 @@ import { memo, useEffect, useState } from '../../lib/teact/teact';
 import type { GbClientSettings } from '../types';
 
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
-import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import { getServerTime } from '../../util/serverTime';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
@@ -44,9 +43,9 @@ import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
 
-// With this class on the page the stylesheet makes the bar three times as tall, and the room it takes
-// from the app with it
-export const STATUS_BAR_BIG_PAGE_CLASS = 'gb-status-bar-big';
+// The letters of the line are as large as a line of this length lets them be: "Автоматические ответы
+// работают". A longer line gets smaller letters and takes the same room; a shorter one is not made larger.
+const LINE_LENGTH = 30;
 
 const SECOND_MS = 1000;
 // The hours of the answers open and close on a minute
@@ -136,23 +135,9 @@ const StatusBarContent = () => {
     isScheduleOpen: settings ? getIsScheduleOpen(settings.schedule, settings.timezone, now) : true,
   });
 
-  // Answers that go out are told three times as large, with how many went out under the line. A change
-  // that failed is told in the bar of the usual size.
-  const isBig = tone === 'working' && !error;
-
-  useEffect(() => {
-    if (!isBig) return undefined;
-
-    requestMutation(() => {
-      document.documentElement.classList.add(STATUS_BAR_BIG_PAGE_CLASS);
-    });
-
-    return () => {
-      requestMutation(() => {
-        document.documentElement.classList.remove(STATUS_BAR_BIG_PAGE_CLASS);
-      });
-    };
-  }, [isBig]);
+  // The bar is as tall whatever it says, so the app under it never moves. Only the letters of the line
+  // give way: the stylesheet counts their size from how long the line is.
+  const lineLength = Math.max((error || text).length, LINE_LENGTH);
 
   const openView = useLastCallback((nextView: ModuleView) => {
     setView(nextView);
@@ -214,7 +199,8 @@ const StatusBarContent = () => {
 
   return (
     <div
-      className={buildClassName(styles.root, isBig && styles.big, isModalOpen && styles.raised)}
+      className={buildClassName(styles.root, isModalOpen && styles.raised)}
+      style={`--gb-status-chars: ${lineLength}`}
       role="region"
       aria-label={STATUS_BAR_LABEL}
     >
@@ -229,7 +215,7 @@ const StatusBarContent = () => {
           </button>
         )}
       </div>
-      {isBig && <StatusBarStats note={note} />}
+      <StatusBarStats note={note} />
       <div className={styles.links}>
         {renderViewLink('schedule', handleScheduleClick)}
         {renderViewLink('journal', handleJournalClick)}

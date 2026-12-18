@@ -64,7 +64,6 @@ const MOBILE_NOTICE = 'Автоответы на телефоне работаю
 const PHONE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile';
 const PAGE_CLASS = 'gb-has-status-bar';
 const MOBILE_PAGE_CLASS = 'gb-has-mobile-notice';
-const BIG_PAGE_CLASS = 'gb-status-bar-big';
 // Noon in Moscow, inside the hours of `SETTINGS`
 const NOON = Date.UTC(2026, 11, 7, 9) / 1000;
 
@@ -224,6 +223,21 @@ async function render(scene: Scene = {}) {
   return { container, changeGlobal, remove };
 }
 
+function getBar(container: HTMLElement) {
+  return container.querySelector<HTMLElement>('[role="region"]')!;
+}
+
+// How long the bar says its line is: the stylesheet counts the size of the letters from it
+function getLineLength(container: HTMLElement) {
+  return getBar(container).style.getPropertyValue('--gb-status-chars');
+}
+
+// The bar has settled once the page is told about it: a case that ends sooner leaves its effects to
+// the next one
+async function waitForPage() {
+  await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
+}
+
 function getButton(container: HTMLElement, label: string) {
   return Array.from(container.querySelectorAll('button')).find((button) => button.textContent === label);
 }
@@ -239,7 +253,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.innerHTML = '';
-  document.documentElement.classList.remove(PAGE_CLASS, BIG_PAGE_CLASS, MOBILE_PAGE_CLASS);
+  document.documentElement.classList.remove(PAGE_CLASS, MOBILE_PAGE_CLASS);
   vi.resetModules();
 });
 
@@ -279,46 +293,64 @@ describe('Bar over the page', () => {
     expect(container.textContent).toContain('Автоматические ответы работают');
   });
 
-  test('Is three times as tall while the answers go out, and asks for the numbers only then', async () => {
+  test('Asks for the numbers while it is shown, and stops with it', async () => {
     const { changeGlobal } = await render();
 
-    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
     expect(mocks.watchAutoReplyStats).toHaveBeenCalledTimes(1);
     expect(mocks.stopStatsWatch).not.toHaveBeenCalled();
 
     changeGlobal({ passcode: { isScreenLocked: true } });
 
-    // The room goes with the bar
-    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false));
+    await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(false));
     expect(mocks.stopStatsWatch).toHaveBeenCalledTimes(1);
   });
 
+  // The app under the bar must not move when the state changes: the bar has one look, and the page is
+  // told nothing but that the bar is there
   test.each([
-    ['are held back by the seller', { settings: { ...SETTINGS, autoreply_enabled: false } }],
+    ['go out', {}, 'Автоматические ответы работают'],
+    ['are held back by the seller', { settings: { ...SETTINGS, autoreply_enabled: false } },
+      'Автоматические ответы на паузе'],
     // Eleven in the evening in Moscow
-    ['are outside their hours', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 }],
-    ['wait for the service to start', { isServiceActive: false }],
-  ])('Keeps its usual size, and tells no numbers, while the answers %s', async (_, scene) => {
+    ['are outside their hours', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 },
+      'Сейчас время вне расписания ответов'],
+    ['wait for the service to start', { isServiceActive: false }, 'Автоматические ответы подключаются'],
+  ])('Is the same bar, with the numbers under the line, while the answers %s', async (_, scene, line) => {
     const { container } = await render(scene);
     await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
 
-    expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false);
-    expect(container.textContent).not.toContain('отвечено');
-    expect(mocks.watchAutoReplyStats).not.toHaveBeenCalled();
+    expect(getBar(container).textContent).toContain(line);
+    expect(getBar(container).textContent).toContain('За последний час отвечено на 32 запроса');
+    expect(Array.from(document.documentElement.classList)).toEqual([PAGE_CLASS]);
+    expect(mocks.watchAutoReplyStats).toHaveBeenCalled();
   });
 
-  test('Is as tall with a server that gives no numbers, and leaves the second line out', async () => {
-    const { container } = await render({ stats: undefined });
+  test.each([
+    // The line the size of the letters is picked for
+    ['Автоматические ответы работают', {}, 30],
+    ['a longer line', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 }, 35],
+    // A short line is not made larger than the others
+    ['a shorter line', { isBound: false }, 30],
+  ])('Tells the stylesheet how long its line is, for the size of the letters: %s', async (_, scene, length) => {
+    const { container } = await render(scene);
+    await waitForPage();
 
-    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
+    expect(getLineLength(container)).toBe(String(length));
+  });
+
+  test('Leaves the second line out with a server that gives no numbers', async () => {
+    const { container } = await render({ stats: undefined });
+    await waitForPage();
+
     expect(container.textContent).toContain('Автоматические ответы работают');
     expect(container.textContent).not.toContain('отвечено');
   });
 
   test('Says the same in a tab that does not send the answers, and names the tab under the line', async () => {
     const { container } = await render({ isMasterTab: false });
+    await waitForPage();
 
-    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(true));
     expect(container.textContent).toContain('Автоматические ответы работают');
     expect(container.textContent).toContain('Отвечает другая вкладка · За последний час отвечено на 32 запроса');
   });
@@ -406,8 +438,18 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
     expect(container.textContent).not.toContain('Автоматические ответы работают');
-    // What went wrong is told in the bar of the usual size
-    await vi.waitFor(() => expect(document.documentElement.classList.contains(BIG_PAGE_CLASS)).toBe(false));
+  });
+
+  test('Counts the letters of what went wrong, when that is what the line says', async () => {
+    const reason = 'the server could not be reached for a while';
+    mocks.saveClientSettings.mockRejectedValue(new Error(reason));
+    const { container } = await render();
+
+    getButton(container, 'Пауза')!.click();
+
+    const line = `Не удалось сохранить: ${reason}`;
+    await vi.waitFor(() => expect(container.textContent).toContain(line));
+    await vi.waitFor(() => expect(getLineLength(container)).toBe(String(line.length)));
   });
 
   test.each([
