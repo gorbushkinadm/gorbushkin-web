@@ -78,8 +78,8 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   tab that holds the connection, and only once it is up. The end of a pause comes from the server too
   and is waited for by the same clock. The line that blames the hours has its word
   "расписания" as a link to the window of the hours (`link` of the status), and under it the bar says
-  what time it is where the hours are kept, "Сейчас 23:57 по времени Europe/Moscow": the time first and
-  in few words, a phone has room for some forty letters there. A seller the server hands
+  what time it is in Moscow, where the hours are read, "Сейчас 23:57 по Москве": in few words, a phone
+  has room for some forty letters there. A seller the server hands
   out no answers to (`autoreply.denied` of the config, the server's list of such sellers) reads
   "Автоматические ответы для вашего аккаунта отключены" and has no button: nothing in the client turns
   them on. The server answers `denied` to such a seller's sign of life and claims, and the client then
@@ -139,12 +139,16 @@ which one is shown:
   kept in 24. Every option says itself whether it is the chosen one: the renderer of the app gives a list
   its value before the list has its options. Once the server has kept the hours, the button that saved
   them turns green and reads "Расписание сохранено" until the hours are touched again
-  (`ui/ScheduleSection.tsx`): a button that only went grey told the seller nothing. Next to the zone
-  the window says what time it is there by the clock of the server ("Europe/Moscow, сейчас 13:57"), in
-  the zone of the form, so the seller sees it change with the zone before it is saved. A device whose
-  clock is more than two minutes away from the server's is told so, "Часы этого устройства спешат на
-  10 ч. …" (`getDeviceClockWarning` in `ui/labels.ts`): the hours open and close by the real time, at
-  other moments than such a device shows.
+  (`ui/ScheduleSection.tsx`): a button that only went grey told the seller nothing. The hours of every
+  seller are read by the clock of Moscow (`SCHEDULE_TIMEZONE` in `schedule.ts`, and the same on the
+  server), and the window says so and what time it is there by the clock of the server: "Расписание
+  считается по московскому времени. Сейчас в Москве 13:57." The seller picks no zone. He once could,
+  and only the one of his device: a laptop set to a zone it is not in put his hours ten hours away from
+  what he meant. `timezone` of the settings is not read, and a save names the zone of Moscow, also to a
+  server that still reads the hours in the zone it is told. A device whose clock is more than two
+  minutes away from the server's is told so, "Часы этого устройства спешат на 10 ч. …"
+  (`getDeviceClockWarning` in `ui/labels.ts`): the hours open and close by the real time, at other
+  moments than such a device shows.
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.

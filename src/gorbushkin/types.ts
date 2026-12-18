@@ -65,6 +65,8 @@ export type GbClientSettings = {
   // said yes or no, which is `null` on the wire. Absent when the server knows no folders: then the client
   // offers none.
   folder_enabled?: boolean | 'unasked';
+  // Always the zone of Moscow (`SCHEDULE_TIMEZONE`): the server reads the hours in it whatever it is told.
+  // The client does not read the field and names that zone when it saves.
   timezone: string;
   schedule: GbSchedule;
 };
@@ -181,7 +183,7 @@ export type GbAutoreplyResult = {
 // How many answers of the seller went out, as the server has counted them from every browser of his
 export type GbAutoreplyStats = {
   sent_last_hour: number;
-  // Since the midnight of the seller's timezone
+  // Since midnight in Moscow, the clock the hours are read by
   sent_today: number;
 };
 

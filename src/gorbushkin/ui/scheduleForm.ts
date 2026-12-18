@@ -2,6 +2,8 @@ import {
   GB_WEEKDAYS, type GbClientSettings, type GbSchedule, type GbTimeRange, type GbWeekday,
 } from '../types';
 
+import { SCHEDULE_TIMEZONE } from '../schedule';
+
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_LENGTH = 5;
 const HOUR_COUNT = 24;
@@ -29,7 +31,6 @@ export type DayFields = TimeRangeFields & {
 // The hours as the form holds them: whatever the inputs give, a time or not yet
 export type ScheduleForm = {
   mode: GbSchedule['mode'];
-  timezone: string;
   week: TimeRangeFields;
   days: Record<GbWeekday, DayFields>;
 };
@@ -44,7 +45,7 @@ export const WEEKDAY_LABELS: Record<GbWeekday, string> = {
   sun: 'Воскресенье',
 };
 
-export function buildScheduleForm({ timezone, schedule }: GbClientSettings): ScheduleForm {
+export function buildScheduleForm({ schedule }: GbClientSettings): ScheduleForm {
   const { mode, week, days } = schedule;
   const buildDay = (weekday: GbWeekday): DayFields => ({
     isEnabled: days[weekday].enabled,
@@ -54,7 +55,6 @@ export function buildScheduleForm({ timezone, schedule }: GbClientSettings): Sch
 
   return {
     mode,
-    timezone,
     week: { from: week.from, to: week.to },
     days: {
       mon: buildDay('mon'),
@@ -68,7 +68,9 @@ export function buildScheduleForm({ timezone, schedule }: GbClientSettings): Sch
   };
 }
 
-// The switches stay as the server has them: the form edits the hours only.
+// The switches stay as the server has them: the form edits the hours only. The zone is not the seller's
+// to pick: the hours of everybody are read by the clock of Moscow, and the settings say so to a server
+// that still reads them in the zone it is told.
 // The server keeps both the hours of the week and the hours of the days whatever the mode is, so the part
 // the form does not show, or a day that is off, goes back as it was when the form holds no time for it.
 export function applyScheduleForm(settings: GbClientSettings, form: ScheduleForm): GbClientSettings {
@@ -80,7 +82,7 @@ export function applyScheduleForm(settings: GbClientSettings, form: ScheduleForm
 
   return {
     ...settings,
-    timezone: form.timezone,
+    timezone: SCHEDULE_TIMEZONE,
     schedule: {
       mode: form.mode,
       week: pickTimeRange(form.week, week),
@@ -100,8 +102,6 @@ export function applyScheduleForm(settings: GbClientSettings, form: ScheduleForm
 // What stops the form from being saved, in the seller's words. Only what the seller sees and has turned on
 // is checked: the rest is saved as it was.
 export function getScheduleFormError(form: ScheduleForm) {
-  if (!form.timezone) return 'Укажите часовой пояс.';
-
   if (form.mode === 'week') {
     return isValidTimeRange(form.week) ? undefined : 'Укажите время «с» и «по».';
   }
@@ -124,7 +124,6 @@ export function getIsScheduleFormChanged(settings: GbClientSettings, form: Sched
   const saved = buildScheduleForm(settings);
 
   return form.mode !== saved.mode
-    || form.timezone !== saved.timezone
     || !isSameTimeRange(form.week, saved.week)
     || GB_WEEKDAYS.some((weekday) => (
       form.days[weekday].isEnabled !== saved.days[weekday].isEnabled

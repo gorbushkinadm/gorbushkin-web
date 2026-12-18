@@ -48,7 +48,8 @@ describe('Settings and the form', () => {
     const form = buildScheduleForm(SETTINGS);
 
     expect(form.mode).toBe('week');
-    expect(form.timezone).toBe('Europe/Moscow');
+    // The zone is not the seller's to pick, and the form holds none
+    expect(form).not.toHaveProperty('timezone');
     expect(form.week).toEqual({ from: '10:00', to: '21:00' });
     expect(form.days.fri).toEqual({ isEnabled: true, from: '22:00', to: '02:00' });
     expect(form.days.sat).toEqual({ isEnabled: false, from: '11:00', to: '18:00' });
@@ -61,7 +62,6 @@ describe('Settings and the form', () => {
   test('Puts the edited hours into the settings and leaves the switches alone', () => {
     const form = buildForm((draft) => {
       draft.mode = 'days';
-      draft.timezone = 'Asia/Tashkent';
       draft.week = { from: '08:30', to: '23:15' };
       draft.days.sat = { isEnabled: true, from: '12:00', to: '16:00' };
       draft.days.mon.isEnabled = false;
@@ -71,12 +71,19 @@ describe('Settings and the form', () => {
 
     expect(settings.autoreply_enabled).toBe(true);
     expect(settings.ingest_enabled).toBe(false);
-    expect(settings.timezone).toBe('Asia/Tashkent');
+    expect(settings.timezone).toBe('Europe/Moscow');
     expect(settings.schedule.mode).toBe('days');
     expect(settings.schedule.week).toEqual({ from: '08:30', to: '23:15' });
     expect(settings.schedule.days.sat).toEqual({ enabled: true, from: '12:00', to: '16:00' });
     expect(settings.schedule.days.mon).toEqual({ enabled: false, from: '09:00', to: '22:00' });
     expect(settings.schedule.days.fri).toEqual(SETTINGS.schedule.days.fri);
+  });
+
+  test('Names the zone of Moscow whatever zone the settings were kept under', () => {
+    // A server that still reads the hours in the zone it is told, and a seller who once picked his own
+    const kept = { ...SETTINGS, timezone: 'America/New_York' };
+
+    expect(applyScheduleForm(kept, buildScheduleForm(kept)).timezone).toBe('Europe/Moscow');
   });
 
   test('Sends the saved hours for what the form holds no time for', () => {
@@ -96,7 +103,6 @@ describe('Settings and the form', () => {
 
     const changes: ((form: ScheduleForm) => void)[] = [
       (form) => { form.mode = 'days'; },
-      (form) => { form.timezone = 'Asia/Tashkent'; },
       (form) => { form.week.to = '21:01'; },
       (form) => { form.days.sun.isEnabled = true; },
       (form) => { form.days.wed.from = ''; },
@@ -134,10 +140,6 @@ describe('Form check', () => {
     });
 
     expect(getScheduleFormError(form)).toBe('Четверг: укажите время «с» и «по».');
-  });
-
-  test('Asks for a time zone', () => {
-    expect(getScheduleFormError({ ...buildForm(), timezone: '' })).toBe('Укажите часовой пояс.');
   });
 
   test('Warns about days that are all off', () => {

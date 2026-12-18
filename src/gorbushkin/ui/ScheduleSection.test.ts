@@ -20,7 +20,7 @@ const DAY = { enabled: true, from: '09:00', to: '22:00' };
 const SETTINGS: GbClientSettings = {
   autoreply_enabled: true,
   ingest_enabled: false,
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  timezone: 'Europe/Moscow',
   schedule: {
     mode: 'week',
     week: { from: '09:00', to: '22:00' },
@@ -95,8 +95,7 @@ async function render(shownSettings = SETTINGS) {
 
   draw(shownSettings);
 
-  // The button that saves is the last one: the one that takes the zone of the device stands before it
-  const getButton = () => Array.from(container.querySelectorAll('button')).pop()!;
+  const getButton = () => container.querySelector('button')!;
   const getLists = () => Array.from(container.querySelectorAll('select'));
   await vi.waitFor(() => expect(getLists().length).toBe(4));
 
@@ -216,23 +215,34 @@ describe('Saving the hours of the answers', () => {
 });
 
 describe('Clock the hours of the answers are read by', () => {
-  test('Is shown in the zone of the hours, by the time of the server', async () => {
-    const { container } = await render({ ...SETTINGS, timezone: 'Europe/Moscow' });
+  test('Is the clock of Moscow, and the window says so and what time it is there', async () => {
+    const { container } = await render();
 
-    expect(container.textContent).toContain('Europe/Moscow, сейчас 13:45');
+    expect(container.textContent).toContain('Расписание считается по московскому времени. Сейчас в Москве 13:45.');
   });
 
-  test('Follows the zone the seller picks, before it is saved', async () => {
+  test('Is not the seller\'s to pick: the window names no zone and offers none', async () => {
+    // Settings kept by a server that still let the seller pick a zone
     const { container } = await render({ ...SETTINGS, timezone: 'Asia/Vladivostok' });
-    const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const deviceClock = new Intl.DateTimeFormat('ru-RU', {
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: deviceZone,
-    }).format(SERVER_NOW);
-    expect(container.textContent).toContain('Asia/Vladivostok, сейчас 20:45');
 
-    Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes(deviceZone))!.click();
+    expect(container.textContent).toContain('Сейчас в Москве 13:45.');
+    expect(container.textContent).not.toContain('Часовой пояс');
+    expect(container.textContent).not.toContain('Vladivostok');
+    expect(container.textContent).not.toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // The one button of the window saves the hours
+    expect(container.querySelectorAll('button').length).toBe(1);
+  });
 
-    await vi.waitFor(() => expect(container.textContent).toContain(`${deviceZone}, сейчас ${deviceClock}`));
+  test('Saves the hours under the zone of Moscow', async () => {
+    const { getButton, getLists } = await render({ ...SETTINGS, timezone: 'Asia/Vladivostok' });
+
+    choose(getLists()[0], '10');
+    await vi.waitFor(() => expect(getButton().disabled).toBe(false));
+    getButton().click();
+
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].timezone).toBe('Europe/Moscow');
+    expect(onSave.mock.calls[0][0].schedule.week.from).toBe('10:00');
   });
 
   test('Is told apart from the clock of a device that is hours off', async () => {

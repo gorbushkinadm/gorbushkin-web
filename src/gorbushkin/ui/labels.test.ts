@@ -20,6 +20,7 @@ import {
   getMissedLabels,
   getPeerName,
   getSaveErrorLabel,
+  getScheduleClockLabel,
   getServiceStatus,
   getSiteLabel,
   getStatsLabel,
@@ -319,6 +320,14 @@ describe('Clock of the device against the real time', () => {
     expect(getDeviceClockWarning(lead)).toBeUndefined();
   });
 
+  test('Says in the window of the hours that they are read in Moscow, and what time it is there', () => {
+    expect(getScheduleClockLabel(Date.UTC(2026, 11, 18, 10, 57)))
+      .toBe('Расписание считается по московскому времени. Сейчас в Москве 13:57.');
+    // Past midnight there, while it is still the evening before by the clock of the server
+    expect(getScheduleClockLabel(Date.UTC(2026, 11, 18, 21, 5)))
+      .toBe('Расписание считается по московскому времени. Сейчас в Москве 00:05.');
+  });
+
   test('Reads hours and minutes in a zone, or nothing in one the browser does not know', () => {
     const now = Date.UTC(2026, 11, 18, 10, 57);
 
@@ -410,24 +419,19 @@ describe('Bar over the page', () => {
     expect(status.text).toContain(status.link!.words);
   });
 
-  test('Tells what time it is where the hours are kept, when the auto-reply is outside them', () => {
-    // Half past nine in the evening in Moscow, and half past eleven in Tashkent
+  test('Tells what time it is in Moscow, where the hours are read, when the auto-reply is outside them', () => {
+    // Half past nine in the evening in Moscow
     const now = Date.UTC(2026, 10, 27, 18, 30);
 
-    expect(getStatusBarStatus({ ...KNOWN, isScheduleOpen: false, now }).note)
-      .toBe('Сейчас 21:30 по времени Europe/Moscow');
+    expect(getStatusBarStatus({ ...KNOWN, isScheduleOpen: false, now }).note).toBe('Сейчас 21:30 по Москве');
+    // Settings kept by a server that still let the seller pick a zone name another one
     expect(getStatusBarStatus({
       ...KNOWN, settings: { ...SETTINGS, timezone: 'Asia/Tashkent' }, isScheduleOpen: false, now,
-    }).note).toBe('Сейчас 23:30 по времени Asia/Tashkent');
+    }).note).toBe('Сейчас 21:30 по Москве');
   });
 
-  test('Says nothing of the time in a zone the browser does not know, or while the hours are open', () => {
-    const now = Date.UTC(2026, 10, 27, 18, 30);
-
-    expect(getStatusBarStatus({
-      ...KNOWN, settings: { ...SETTINGS, timezone: 'Mars/Olympus' }, isScheduleOpen: false, now,
-    }).note).toBeUndefined();
-    expect(getStatusBarStatus({ ...KNOWN, now }).note).toBeUndefined();
+  test('Says nothing of the time while the hours are open', () => {
+    expect(getStatusBarStatus({ ...KNOWN, now: Date.UTC(2026, 10, 27, 18, 30) }).note).toBeUndefined();
   });
 
   test.each([

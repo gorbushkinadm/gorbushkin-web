@@ -1,13 +1,12 @@
 import {
-  memo, useEffect, useMemo, useRef, useState,
+  memo, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
 
 import { GB_WEEKDAYS, type GbClientSettings, type GbWeekday } from '../types';
 
-import buildClassName from '../../util/buildClassName';
 import { getDeviceClockLead, getServerNow } from '../clock';
 import { getServerSettings } from '../serverState';
-import { formatClock, getDeviceClockWarning } from './labels';
+import { getDeviceClockWarning, getScheduleClockLabel } from './labels';
 import {
   applyScheduleForm,
   buildScheduleForm,
@@ -37,7 +36,7 @@ type OwnProps = {
   onSave: (settings: GbClientSettings) => Promise<string | undefined>;
 };
 
-// The window shows what time it is where the hours are kept
+// The window shows what time it is in Moscow, where the hours are read
 const CLOCK_INTERVAL_MS = 10000;
 
 const SAVE_LABEL = 'Сохранить расписание';
@@ -71,8 +70,6 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
     }
   }, [settings, form]);
 
-  const browserTimezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
-
   // Every edit starts from the form as it is by then: two edits can come before the form is drawn again.
   // What the server said about the previous attempt is not about the edited form.
   const updateForm = useLastCallback((change: (current: ScheduleForm) => ScheduleForm) => {
@@ -96,10 +93,6 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
     }));
   });
 
-  const handleTimezoneClick = useLastCallback(() => {
-    updateForm((current) => ({ ...current, timezone: browserTimezone }));
-  });
-
   const handleSave = useLastCallback(async () => {
     setSaveError(undefined);
     unmarkSaved();
@@ -118,7 +111,6 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
 
   const formError = getScheduleFormError(form);
   const warning = getScheduleFormWarning(form);
-  const zoneClock = form.timezone ? formatClock(getServerNow(), form.timezone) : undefined;
   const clockWarning = getDeviceClockWarning(getDeviceClockLead());
   const isChanged = getIsScheduleFormChanged(settings, form);
   // The button that says so cannot be pressed, so it never says so over hours that differ from the kept
@@ -145,21 +137,8 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
         Одинаковое время «с» и «по» — круглые сутки. Если «по» раньше «с», время переходит через полночь
         и относится к дню, в который началось.
       </p>
-      <div className={styles.row}>
-        <span className={styles.label}>Часовой пояс</span>
-        {/* The hours are read at this time, whatever the clock of the device shows */}
-        <span>{zoneClock ? `${form.timezone}, сейчас ${zoneClock}` : form.timezone}</span>
-      </div>
-      {form.timezone !== browserTimezone && (
-        <Button
-          className={buildClassName(styles.button, styles.tallButton)}
-          color="translucent-primary"
-          size="smaller"
-          onClick={handleTimezoneClick}
-        >
-          {`Подставить пояс этого устройства: ${browserTimezone}`}
-        </Button>
-      )}
+      {/* The hours are read at this time, wherever the seller is and whatever his device shows */}
+      <p className={styles.hint}>{getScheduleClockLabel(getServerNow())}</p>
       {Boolean(clockWarning) && <p className={styles.warning}>{clockWarning}</p>}
       {Boolean(warning) && <p className={styles.warning}>{warning}</p>}
       {Boolean(formError || saveError) && <p className={styles.error}>{formError || saveError}</p>}

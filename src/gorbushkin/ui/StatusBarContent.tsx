@@ -13,7 +13,7 @@ import { getServerNow } from '../clock';
 import {
   addOnlineListener, addServiceListener, getIsOnline, getIsServiceActive,
 } from '../lifecycle';
-import { getIsScheduleOpen } from '../schedule';
+import { getIsScheduleOpen, SCHEDULE_TIMEZONE } from '../schedule';
 import { addServerStateListener, refreshServerState, watchServerState } from '../serverState';
 import {
   getServiceStatus,
@@ -151,7 +151,7 @@ const StatusBarContent = () => {
     serviceStatus,
     pausedUntil,
     isScheduleOpen: shownSettings
-      ? getIsScheduleOpen(shownSettings.schedule, shownSettings.timezone, now) : true,
+      ? getIsScheduleOpen(shownSettings.schedule, SCHEDULE_TIMEZONE, now) : true,
     now,
   });
 

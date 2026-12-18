@@ -7,6 +7,10 @@ import type {
   GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
 } from '../types';
 
+import { SCHEDULE_TIMEZONE } from '../schedule';
+
+export const SCHEDULE_CLOCK_TEXT = 'Расписание считается по московскому времени.';
+
 const SECONDS_IN_MINUTE = 60;
 const MINUTES_IN_HOUR = 60;
 const MINUTE_MS = 60000;
@@ -215,15 +219,15 @@ export function getStatusBarStatus({
     return { tone: 'paused', text, action };
   }
   if (!isScheduleOpen) {
-    // The hours are kept in a zone of their own, and neither that zone nor the real time has to be what
-    // the clock of the device shows. The time the hours are read at tells why they are closed. It comes
-    // first and in few words: a phone has room for some forty letters under the line.
-    const clock = now === undefined ? undefined : formatClock(now, settings.timezone);
+    // The hours are read by the clock of Moscow, which does not have to be what the device shows: the
+    // seller may be in another zone, or the clock of the device may be wrong. The time the hours are read
+    // at tells why they are closed, in few words: a phone has room for some forty letters under the line.
+    const clock = now === undefined ? undefined : formatClock(now, SCHEDULE_TIMEZONE);
 
     return {
       tone: 'waiting',
       text: 'Сейчас время вне расписания ответов',
-      ...(clock && { note: `Сейчас ${clock} по времени ${settings.timezone}` }),
+      ...(clock && { note: `Сейчас ${clock} по Москве` }),
       // The hours are one click away from the line that blames them
       link: { words: 'расписания', view: 'schedule' },
       action,
@@ -377,6 +381,14 @@ export function formatClock(date: number, timeZone: string) {
   } catch {
     return undefined;
   }
+}
+
+// What the window of the hours says about the clock they are read by. `now` is the moment by the clock
+// of the server, in milliseconds.
+export function getScheduleClockLabel(now: number) {
+  const clock = formatClock(now, SCHEDULE_TIMEZONE);
+
+  return clock ? `${SCHEDULE_CLOCK_TEXT} Сейчас в Москве ${clock}.` : SCHEDULE_CLOCK_TEXT;
 }
 
 // What the seller is told when the clock of the device is not the real time. `lead` is how far it is

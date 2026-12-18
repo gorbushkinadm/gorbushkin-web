@@ -5,6 +5,11 @@ import { GB_WEEKDAYS, type GbSchedule, type GbTimeRange } from './types';
 // or closed. What stays on the screen all day counts the hours itself, by the rules of `scheduleAllows`
 // in `notification_api/client_logic.go`.
 
+// The hours of every seller are read by the clock of Moscow, on the server and here. A seller could once
+// pick a zone, and only the one of his device: a laptop set to a zone it is not in put the hours ten
+// hours away from what he meant, and nothing on the page said so.
+export const SCHEDULE_TIMEZONE = 'Europe/Moscow';
+
 const MINUTES_IN_HOUR = 60;
 // `Intl` names the days in English, the settings by their first three letters
 const WEEKDAY_LENGTH = 3;

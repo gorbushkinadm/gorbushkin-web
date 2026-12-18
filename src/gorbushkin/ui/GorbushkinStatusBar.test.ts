@@ -564,13 +564,20 @@ describe('Bar over the page', () => {
     // Eleven in the evening in Moscow, whatever the clock of the device shows
     const { container } = await render({ serverTime: Date.UTC(2026, 11, 7, 20) / 1000 });
 
-    expect(getBar(container).textContent).toContain('Сейчас 23:00 по времени Europe/Moscow');
+    expect(getBar(container).textContent).toContain('Сейчас 23:00 по Москве');
+  });
+
+  test('Reads the hours in Moscow whatever zone the settings were kept under', async () => {
+    // Noon in Moscow and four in the morning in New York, the zone a seller once took from his laptop
+    const { container } = await render({ settings: { ...SETTINGS, timezone: 'America/New_York' } });
+
+    expect(getBar(container).textContent).toContain('Автоматические ответы работают');
   });
 
   test('Says nothing of the time while the hours are open', async () => {
     const { container } = await render();
 
-    expect(getBar(container).textContent).not.toContain('по времени Europe/Moscow');
+    expect(getBar(container).textContent).not.toContain('по Москве');
   });
 
   test('Leads to the hours from the line that says the answers are outside them', async () => {
