@@ -17,6 +17,7 @@ import {
   type TimeRangeFields,
 } from './scheduleForm';
 
+import useFlag from '../../hooks/useFlag';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import Button from '../../components/ui/Button';
@@ -32,6 +33,9 @@ type OwnProps = {
   onSave: (settings: GbClientSettings) => Promise<string | undefined>;
 };
 
+const SAVE_LABEL = 'Сохранить расписание';
+const SAVED_LABEL = 'Расписание сохранено';
+
 const MODE_OPTIONS: IRadioOption[] = [
   { label: 'Одно время на всю неделю', value: 'week' },
   { label: 'По дням', value: 'days' },
@@ -40,6 +44,10 @@ const MODE_OPTIONS: IRadioOption[] = [
 const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
   const [form, setForm] = useState(() => buildScheduleForm(settings));
   const [saveError, setSaveError] = useState<string | undefined>();
+  // The button that has done its work would only go grey, as it is before anything is changed: the
+  // seller could not tell a saved schedule from a press that did nothing. So it says that it saved,
+  // until the hours are touched again.
+  const [isSaved, markSaved, unmarkSaved] = useFlag();
   const prevSettingsRef = useRef(settings);
 
   // The settings are read from the server again every few minutes and after every save.
@@ -60,6 +68,7 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
   const updateForm = useLastCallback((change: (current: ScheduleForm) => ScheduleForm) => {
     setForm(change);
     setSaveError(undefined);
+    unmarkSaved();
   });
 
   const handleModeChange = useLastCallback((mode: string) => {
@@ -83,6 +92,7 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
 
   const handleSave = useLastCallback(async () => {
     setSaveError(undefined);
+    unmarkSaved();
 
     const error = await onSave(applyScheduleForm(settings, form));
     if (error) {
@@ -93,11 +103,15 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
     // The server answers with the hours as it has kept them
     const savedSettings = getServerSettings();
     if (savedSettings) setForm(buildScheduleForm(savedSettings));
+    markSaved();
   });
 
   const formError = getScheduleFormError(form);
   const warning = getScheduleFormWarning(form);
   const isChanged = getIsScheduleFormChanged(settings, form);
+  // The button that says so cannot be pressed, so it never says so over hours that differ from the kept
+  // ones: whatever led there, the seller has to be able to save them
+  const isSavedShown = isSaved && !isChanged;
 
   return (
     <div className={styles.section}>
@@ -137,11 +151,15 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
       {Boolean(formError || saveError) && <p className={styles.error}>{formError || saveError}</p>}
       <Button
         className={styles.button}
+        color={isSavedShown ? 'green' : 'primary'}
+        iconName={isSavedShown ? 'check' : undefined}
         isLoading={isSaving}
-        disabled={!isChanged || Boolean(formError) || isSaving}
+        disabled={!isSavedShown && (!isChanged || Boolean(formError) || isSaving)}
+        // Not a greyed button: it is the message, and has to be read
+        nonInteractive={isSavedShown}
         onClick={handleSave}
       >
-        Сохранить расписание
+        {isSavedShown ? SAVED_LABEL : SAVE_LABEL}
       </Button>
     </div>
   );

@@ -115,7 +115,9 @@ which one is shown:
   lists, hours 00–23 and minutes 00–59 (`ui/TimeRangeInputs.tsx`): the time input of a browser shows the
   hours the way the device is set up, in many of them as twelve hours with AM and PM, and the schedule is
   kept in 24. Every option says itself whether it is the chosen one: the renderer of the app gives a list
-  its value before the list has its options.
+  its value before the list has its options. Once the server has kept the hours, the button that saved
+  them turns green and reads "Расписание сохранено" until the hours are touched again
+  (`ui/ScheduleSection.tsx`): a button that only went grey told the seller nothing.
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
