@@ -77,6 +77,8 @@ vi.mock('./serverState', () => ({
   getServerSettings: mocks.getServerSettings,
 }));
 vi.mock('./storage', () => ({ getJwt: mocks.getJwt }));
+// The clock of the server is the clock of the test
+vi.mock('./clock', () => ({ getServerNow: () => Date.now() }));
 vi.mock('./telegram', () => ({ sendText: mocks.sendText }));
 
 const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
@@ -1167,7 +1169,8 @@ describe('The watch', () => {
   );
 
   test('Takes the end of a pause from the answer to the sign of life', async () => {
-    const pausedUntil = Date.now() + 5 * MINUTE_MS;
+    // Between two signs of life, so that none of them falls on the very end of the pause
+    const pausedUntil = Date.now() + 5.5 * MINUTE_MS;
     mocks.keepWatch.mockResolvedValueOnce({
       reason: 'paused', live: 0, paused_until: new Date(pausedUntil).toISOString(),
     });
@@ -1175,10 +1178,10 @@ describe('The watch', () => {
 
     expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
 
-    await advance(4 * MINUTE_MS);
+    await advance(5 * MINUTE_MS);
     expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
 
-    await advance(2 * MINUTE_MS);
+    await advance(MINUTE_MS);
     expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
   });
 

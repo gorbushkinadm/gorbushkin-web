@@ -8,6 +8,11 @@ import type {
 } from '../types';
 
 const SECONDS_IN_MINUTE = 60;
+const MINUTES_IN_HOUR = 60;
+const MINUTE_MS = 60000;
+// A device clock that is this close to the server's is right: an answer of the server takes its time to
+// arrive, and no hours open or close by so little
+const CLOCK_LEAD_NOTICE_MS = 2 * MINUTE_MS;
 const STATUS_NO_ANSWER = 0;
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
@@ -170,7 +175,7 @@ export function getServiceStatus({
 // by the client here: the bar stays on the screen all day, and the last answer of the server may be
 // hours old.
 export function getStatusBarStatus({
-  isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone,
+  isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone, now,
 }: {
   isConfigured: boolean;
   isBound: boolean;
@@ -182,6 +187,8 @@ export function getStatusBarStatus({
   pausedUntil?: number;
   isScheduleOpen: boolean;
   timeZone?: string;
+  // The moment the hours were counted at, by the clock of the server and in milliseconds
+  now?: number;
 }): StatusBarStatus {
   if (!isConfigured) return { tone: 'problem', text: 'Автоматические ответы не настроены' };
   if (!isBound) {
@@ -208,9 +215,15 @@ export function getStatusBarStatus({
     return { tone: 'paused', text, action };
   }
   if (!isScheduleOpen) {
+    // The hours are kept in a zone of their own, and neither that zone nor the real time has to be what
+    // the clock of the device shows. The time the hours are read at tells why they are closed. It comes
+    // first and in few words: a phone has room for some forty letters under the line.
+    const clock = now === undefined ? undefined : formatClock(now, settings.timezone);
+
     return {
       tone: 'waiting',
       text: 'Сейчас время вне расписания ответов',
+      ...(clock && { note: `Сейчас ${clock} по времени ${settings.timezone}` }),
       // The hours are one click away from the line that blames them
       link: { words: 'расписания', view: 'schedule' },
       action,
@@ -350,6 +363,35 @@ export function getPeerName(user?: Pick<ApiUser, 'firstName' | 'lastName' | 'use
   if (username) return `@${username}`;
 
   return peerId ? `id ${peerId}` : '';
+}
+
+// Hours and minutes in `timeZone`, or nothing for a zone the browser does not know
+export function formatClock(date: number, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat('ru-RU', {
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
+    }).formatToParts(date);
+    const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
+
+    return `${get('hour')}:${get('minute')}`;
+  } catch {
+    return undefined;
+  }
+}
+
+// What the seller is told when the clock of the device is not the real time. `lead` is how far it is
+// ahead, in milliseconds. The hours are counted by the clock of the server either way: this explains why
+// they open and close at other moments than the device shows.
+export function getDeviceClockWarning(lead: number) {
+  if (Math.abs(lead) < CLOCK_LEAD_NOTICE_MS) return undefined;
+
+  const minutes = Math.round(Math.abs(lead) / MINUTE_MS);
+  const hours = Math.floor(minutes / MINUTES_IN_HOUR);
+  const rest = minutes % MINUTES_IN_HOUR;
+  const amount = [hours ? `${hours} ч` : '', rest ? `${rest} мин` : ''].filter(Boolean).join(' ');
+
+  return `Часы этого устройства ${lead > 0 ? 'спешат' : 'отстают'} на ${amount}. Расписание считается по точному `
+    + 'времени, а не по ним: проверьте дату, время и часовой пояс в настройках устройства.';
 }
 
 // Day, month and time of the device, or of `timeZone`

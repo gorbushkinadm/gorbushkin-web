@@ -1,11 +1,13 @@
-import type { GbAutoreplyResult, GbClientSettings } from './types';
+import type { GbAutoreplyResult, GbClientConfig, GbClientSettings } from './types';
 
-import { parseAutoreplyResults, parseClientSettings } from './parsers';
+import { parseAutoreplyResults, parseClientConfig, parseClientSettings } from './parsers';
 
 const KEY_PREFIX = 'gb:';
 const JWT_KEY = `${KEY_PREFIX}jwt`;
 const DEVICE_ID_KEY = `${KEY_PREFIX}device_id`;
 const SETTINGS_KEY = `${KEY_PREFIX}settings`;
+const CONFIG_KEY = `${KEY_PREFIX}config`;
+const CLOCK_KEY = `${KEY_PREFIX}clock`;
 const REPORTS_KEY = `${KEY_PREFIX}reports`;
 const FOLDER_KEY = `${KEY_PREFIX}folder`;
 const ANSWERED_KEY = `${KEY_PREFIX}answered`;
@@ -32,6 +34,15 @@ type StoredJwt = {
 type StoredSettings = {
   userId: string;
   settings: GbClientSettings;
+};
+
+type StoredConfig = {
+  userId: string;
+  config: GbClientConfig;
+};
+
+type StoredClock = {
+  offsetMs: number;
 };
 
 type StoredReports = {
@@ -110,6 +121,42 @@ export function setCachedSettings(userId: string, settings: GbClientSettings) {
   writeJson(SETTINGS_KEY, { userId, settings } satisfies StoredSettings);
   // The seller's switch of the folder is a part of the settings
   notifyFolderViewListeners();
+}
+
+// What the server allowed this account when it was asked last. Kept for the line of the bar alone, which
+// says it while the answer of the server is on its way after a reload; nothing acts on it.
+export function getCachedConfig(currentUserId: string) {
+  const stored = readJson<Partial<StoredConfig>>(CONFIG_KEY);
+  if (!stored) return undefined;
+
+  const config = stored.userId === currentUserId ? parseClientConfig(stored.config) : undefined;
+  if (!config) {
+    localStorage.removeItem(CONFIG_KEY);
+  }
+
+  return config;
+}
+
+// The clock of the server is of the moment it answered, so it is left out of what is kept
+export function setCachedConfig(userId: string, { server_time: serverTime, ...config }: GbClientConfig) {
+  writeJson(CONFIG_KEY, { userId, config } satisfies StoredConfig);
+}
+
+// How far the clock of the server is ahead of the clock of this device, in milliseconds. It is of the
+// device and not of an account.
+export function getCachedClockOffset() {
+  const offsetMs = readJson<Partial<StoredClock>>(CLOCK_KEY)?.offsetMs;
+
+  return typeof offsetMs === 'number' && Number.isFinite(offsetMs) ? offsetMs : undefined;
+}
+
+export function setCachedClockOffset(offsetMs: number | undefined) {
+  if (offsetMs === undefined) {
+    localStorage.removeItem(CLOCK_KEY);
+    return;
+  }
+
+  writeJson(CLOCK_KEY, { offsetMs } satisfies StoredClock);
 }
 
 // Reports the server has not confirmed yet. They outlive a reload: the server answers a repeated one the same.

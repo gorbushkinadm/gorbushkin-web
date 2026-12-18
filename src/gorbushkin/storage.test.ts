@@ -2,19 +2,23 @@ import {
   beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbClientSettings } from './types';
+import type { GbClientConfig, GbClientSettings } from './types';
 
 import {
   addFolderViewStorageListener,
   addSharedStorageListener,
   clearJwt,
   getAnsweredRequests,
+  getCachedClockOffset,
+  getCachedConfig,
   getCachedFolderView,
   getCachedSettings,
   getDeviceId,
   getJwt,
   getPendingReports,
   setAnsweredRequests,
+  setCachedClockOffset,
+  setCachedConfig,
   setCachedFolderView,
   setCachedSettings,
   setJwt,
@@ -205,6 +209,70 @@ describe('Settings cache', () => {
 
     expect(getCachedSettings(USER_ID)).toBeUndefined();
     expect(localStorage.getItem('gb:settings')).toBeNull();
+  });
+});
+
+describe('Config cache', () => {
+  const CONFIG: GbClientConfig = {
+    autoreply: {
+      enabled: true, min_interval_seconds: 3, max_age_seconds: 900, protocol: 2,
+    },
+    ingest: {
+      allowed: false, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
+    },
+  };
+
+  test('Returns the config to its account, without the clock of the moment it was read at', () => {
+    setCachedConfig(USER_ID, { ...CONFIG, server_time: 1797591427 });
+
+    expect(getCachedConfig(USER_ID)).toEqual(CONFIG);
+    expect(localStorage.getItem('gb:config')).not.toContain('server_time');
+  });
+
+  test('Is written the same whenever the server says the same, so that no other tab is woken', () => {
+    setCachedConfig(USER_ID, { ...CONFIG, server_time: 1797591427 });
+    const stored = localStorage.getItem('gb:config');
+
+    setCachedConfig(USER_ID, { ...CONFIG, server_time: 1797591727 });
+
+    expect(localStorage.getItem('gb:config')).toBe(stored);
+  });
+
+  test('Drops the config of another account', () => {
+    setCachedConfig(USER_ID, CONFIG);
+
+    expect(getCachedConfig(OTHER_USER_ID)).toBeUndefined();
+    expect(localStorage.getItem('gb:config')).toBeNull();
+  });
+
+  test('Drops a cache of an outdated format', () => {
+    localStorage.setItem('gb:config', JSON.stringify({ userId: USER_ID, config: { autoreply: {} } }));
+
+    expect(getCachedConfig(USER_ID)).toBeUndefined();
+    expect(localStorage.getItem('gb:config')).toBeNull();
+  });
+});
+
+describe('How far the device is from the clock of the server', () => {
+  test('Is kept whatever the account', () => {
+    setCachedClockOffset(-36000000);
+
+    expect(getCachedClockOffset()).toBe(-36000000);
+    expect(localStorage.getItem('gb:clock')).toBe('{"offsetMs":-36000000}');
+  });
+
+  test('Is forgotten when there is none to keep', () => {
+    setCachedClockOffset(1500);
+    setCachedClockOffset(undefined);
+
+    expect(getCachedClockOffset()).toBeUndefined();
+    expect(localStorage.getItem('gb:clock')).toBeNull();
+  });
+
+  test.each(['{"offsetMs":"1500"}', '{"offsetMs":null}', '{}', 'null', 'x'])('Is not read from %s', (stored) => {
+    localStorage.setItem('gb:clock', stored);
+
+    expect(getCachedClockOffset()).toBeUndefined();
   });
 });
 

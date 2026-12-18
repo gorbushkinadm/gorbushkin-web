@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   fetchClientSettings: vi.fn(),
   getJwt: vi.fn(),
   setCachedSettings: vi.fn(),
+  setCachedConfig: vi.fn(),
+  noteServerTime: vi.fn(),
   storageListeners: [] as (() => void)[],
 }));
 
@@ -15,6 +17,7 @@ vi.mock('./backend', () => ({
   fetchClientConfig: mocks.fetchClientConfig,
   fetchClientSettings: mocks.fetchClientSettings,
 }));
+vi.mock('./clock', () => ({ noteServerTime: mocks.noteServerTime }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./storage', () => ({
   addSharedStorageListener: (listener: () => void) => {
@@ -22,9 +25,12 @@ vi.mock('./storage', () => ({
   },
   getJwt: mocks.getJwt,
   setCachedSettings: mocks.setCachedSettings,
+  setCachedConfig: mocks.setCachedConfig,
 }));
 
 const CONFIG = { autoreply: { enabled: true }, ingest: { allowed: true } };
+// How long the first answer is waited for before the page says that it has none
+const AWAIT_MS = 5000;
 const SETTINGS = { autoreply_enabled: true, ingest_enabled: false };
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -66,10 +72,115 @@ describe('Server state', () => {
     expect(getServerConfig()).toEqual(CONFIG);
     expect(getServerSettings()).toEqual(SETTINGS);
     expect(mocks.setCachedSettings).toHaveBeenCalledWith('1000', SETTINGS);
+    expect(mocks.setCachedConfig).toHaveBeenCalledWith('1000', CONFIG);
     expect(listener).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+
+  test('Tells the clock of the server on with every config, a server that tells none included', async () => {
+    const { refreshServerState } = await load();
+    mocks.fetchClientConfig.mockResolvedValue({ ...CONFIG, server_time: 1797591427 });
+
+    await refreshServerState();
+    expect(mocks.noteServerTime).toHaveBeenLastCalledWith(1797591427);
+
+    mocks.fetchClientConfig.mockResolvedValue(CONFIG);
+    await refreshServerState();
+    expect(mocks.noteServerTime).toHaveBeenLastCalledWith(undefined);
+  });
+
+  test('Waits for the first answer, and no longer once it has come', async () => {
+    const { startServerState, getIsServerStateAwaited } = await load();
+    expect(getIsServerStateAwaited()).toBe(true);
+
+    startServerState();
+    expect(getIsServerStateAwaited()).toBe(true);
+
+    await flush();
+    expect(getIsServerStateAwaited()).toBe(false);
+  });
+
+  test('Waits no longer for a server that has refused to answer', async () => {
+    const { refreshServerState, getIsServerStateAwaited, getServerConfig } = await load();
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+
+    await refreshServerState();
+
+    expect(getServerConfig()).toBeUndefined();
+    expect(getIsServerStateAwaited()).toBe(false);
+  });
+
+  test('Gives up the wait for a server that is silent, and tells whoever shows the settings', async () => {
+    const { startServerState, getIsServerStateAwaited, listener } = await load();
+    mocks.fetchClientConfig.mockReturnValue(new Promise(() => {}));
+    startServerState();
+    listener.mockClear();
+
+    await vi.advanceTimersByTimeAsync(AWAIT_MS - 1);
+    expect(getIsServerStateAwaited()).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2);
+    expect(getIsServerStateAwaited()).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  test('Gives up the same wait when a window has asked before the service started', async () => {
+    const { refreshServerState, getIsServerStateAwaited, listener } = await load();
+    mocks.fetchClientConfig.mockReturnValue(new Promise(() => {}));
+    void refreshServerState();
+
+    await vi.advanceTimersByTimeAsync(AWAIT_MS + 1);
+
+    expect(getIsServerStateAwaited()).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['was silent', () => new Promise(() => {})],
+    ['refused to answer', () => Promise.reject(new Error('Network error'))],
+  ])('Does not wait anew at the start of the service for a server that %s a moment ago', async (_, answer) => {
+    const { refreshServerState, startServerState, getIsServerStateAwaited } = await load();
+    mocks.fetchClientConfig.mockImplementation(answer);
+    // The bar asks by itself before the service starts
+    void refreshServerState();
+    await vi.advanceTimersByTimeAsync(AWAIT_MS + 1);
+    expect(getIsServerStateAwaited()).toBe(false);
+
+    startServerState();
+
+    expect(getIsServerStateAwaited()).toBe(false);
+  });
+
+  test('Waits on from the start of the service while the answer the bar asked for is still on its way', async () => {
+    const { refreshServerState, startServerState, getIsServerStateAwaited } = await load();
+    mocks.fetchClientConfig.mockReturnValue(new Promise(() => {}));
+    void refreshServerState();
+    await vi.advanceTimersByTimeAsync(AWAIT_MS - 1000);
+
+    startServerState();
+    await vi.advanceTimersByTimeAsync(AWAIT_MS - 1);
+    expect(getIsServerStateAwaited()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2);
+    expect(getIsServerStateAwaited()).toBe(false);
+  });
+
+  test('Waits again when the service starts or stops, which forgets what was known', async () => {
+    const { startServerState, stopServerState, getIsServerStateAwaited } = await load();
+    startServerState();
+    await flush();
+    expect(getIsServerStateAwaited()).toBe(false);
+
+    stopServerState();
+    expect(getIsServerStateAwaited()).toBe(true);
+
+    startServerState();
+    expect(getIsServerStateAwaited()).toBe(true);
+    await flush();
+    expect(getIsServerStateAwaited()).toBe(false);
   });
 
   test('Starts from nothing, whatever the window has read before the start', async () => {

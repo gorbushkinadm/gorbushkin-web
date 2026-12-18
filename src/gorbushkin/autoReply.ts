@@ -13,6 +13,7 @@ import {
 } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
+import { getServerNow } from './clock';
 import { getErrorText } from './errors';
 import { noteAnsweredChat } from './folder';
 import { addJournalEntry } from './journal';
@@ -774,8 +775,9 @@ function getCanClaim() {
   return cooldownUntil === undefined || performance.now() >= cooldownUntil;
 }
 
+// The end of a pause is told by the server, so it is waited for by the clock of the server
 function getIsPaused() {
-  return pausedUntil !== undefined && getServerTime() * SECOND_MS < pausedUntil;
+  return pausedUntil !== undefined && getServerNow() < pausedUntil;
 }
 
 function notifyListeners() {

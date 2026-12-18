@@ -58,6 +58,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
   }
 
   return {
+    ...(isPositiveInteger(value.server_time) && { server_time: value.server_time }),
     autoreply: {
       enabled: isAutoreplyEnabled,
       // A server that keeps no such lists says nothing, which is "no" to both

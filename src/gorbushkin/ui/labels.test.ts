@@ -8,8 +8,10 @@ import {
   FOLDER_CONSENT_HINT,
   FOLDER_HINT,
   FOLDER_TITLE,
+  formatClock,
   formatDateTime,
   getCheckResultLabel,
+  getDeviceClockWarning,
   getFolderStatusLabel,
   getIsFolderFailure,
   getIsJournalFailure,
@@ -297,6 +299,36 @@ describe('Journal', () => {
   });
 });
 
+describe('Clock of the device against the real time', () => {
+  const MINUTE = 60000;
+  const HOUR = 60 * MINUTE;
+
+  test.each([
+    ['ahead by ten hours', 10 * HOUR, 'Часы этого устройства спешат на 10 ч.'],
+    ['ahead by nine and a half hours', 9.5 * HOUR + 20000, 'Часы этого устройства спешат на 9 ч 30 мин.'],
+    ['behind by five minutes', -5 * MINUTE, 'Часы этого устройства отстают на 5 мин.'],
+    ['behind by an hour and a minute', -61 * MINUTE, 'Часы этого устройства отстают на 1 ч 1 мин.'],
+  ])('Is told to a seller whose device is %s', (_, lead, start) => {
+    const warning = getDeviceClockWarning(lead);
+
+    expect(warning?.startsWith(start)).toBe(true);
+    expect(warning).toContain('Расписание считается по точному времени');
+  });
+
+  test.each([0, 1500, -1500, 2 * MINUTE - 1, -(2 * MINUTE - 1)])('Is right when it is off by %i ms', (lead) => {
+    expect(getDeviceClockWarning(lead)).toBeUndefined();
+  });
+
+  test('Reads hours and minutes in a zone, or nothing in one the browser does not know', () => {
+    const now = Date.UTC(2026, 11, 18, 10, 57);
+
+    expect(formatClock(now, 'Europe/Moscow')).toBe('13:57');
+    expect(formatClock(now, 'America/New_York')).toBe('05:57');
+    expect(formatClock(Date.UTC(2026, 11, 18, 21, 5), 'Europe/Moscow')).toBe('00:05');
+    expect(formatClock(now, 'Mars/Olympus')).toBeUndefined();
+  });
+});
+
 describe('Russian plurals', () => {
   test.each([
     [1, 'задание'], [2, 'задания'], [4, 'задания'], [5, 'заданий'], [11, 'заданий'], [14, 'заданий'],
@@ -376,6 +408,26 @@ describe('Bar over the page', () => {
     });
     // The link is made of words the line has
     expect(status.text).toContain(status.link!.words);
+  });
+
+  test('Tells what time it is where the hours are kept, when the auto-reply is outside them', () => {
+    // Half past nine in the evening in Moscow, and half past eleven in Tashkent
+    const now = Date.UTC(2026, 10, 27, 18, 30);
+
+    expect(getStatusBarStatus({ ...KNOWN, isScheduleOpen: false, now }).note)
+      .toBe('Сейчас 21:30 по времени Europe/Moscow');
+    expect(getStatusBarStatus({
+      ...KNOWN, settings: { ...SETTINGS, timezone: 'Asia/Tashkent' }, isScheduleOpen: false, now,
+    }).note).toBe('Сейчас 23:30 по времени Asia/Tashkent');
+  });
+
+  test('Says nothing of the time in a zone the browser does not know, or while the hours are open', () => {
+    const now = Date.UTC(2026, 10, 27, 18, 30);
+
+    expect(getStatusBarStatus({
+      ...KNOWN, settings: { ...SETTINGS, timezone: 'Mars/Olympus' }, isScheduleOpen: false, now,
+    }).note).toBeUndefined();
+    expect(getStatusBarStatus({ ...KNOWN, now }).note).toBeUndefined();
   });
 
   test.each([

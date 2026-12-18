@@ -4,12 +4,12 @@ import type { GbClientSettings } from '../types';
 
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
 import buildClassName from '../../util/buildClassName';
-import { getServerTime } from '../../util/serverTime';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
 import {
   addAutoReplyListener, answerMissed, declineMissed, getAutoReplyState,
 } from '../autoReply';
 import { CAN_BIND_SILENTLY } from '../binding';
+import { getServerNow } from '../clock';
 import {
   addOnlineListener, addServiceListener, getIsOnline, getIsServiceActive,
 } from '../lifecycle';
@@ -34,6 +34,7 @@ import useRefreshAt from './useRefreshAt';
 import useSelector from '../../hooks/data/useSelector';
 import useInterval from '../../hooks/schedulers/useInterval';
 import useFlag from '../../hooks/useFlag';
+import useForceUpdate from '../../hooks/useForceUpdate';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AutoReplyConsent from './AutoReplyConsent';
@@ -47,13 +48,8 @@ import styles from './GorbushkinStatusBar.module.scss';
 // работают". A longer line gets smaller letters and takes the same room; a shorter one is not made larger.
 const LINE_LENGTH = 30;
 
-const SECOND_MS = 1000;
 // The hours of the answers open and close on a minute
-const CLOCK_INTERVAL_MS = 30000;
-
-function getNow() {
-  return getServerTime() * SECOND_MS;
-}
+const CLOCK_INTERVAL_MS = 10000;
 
 const SITE_LABEL = GB_SITE_URL ? getSiteLabel(GB_SITE_URL) : '';
 
@@ -81,10 +77,16 @@ const StatusBarContent = () => {
   const [isServiceActive] = useModuleValue(addServiceListener, getIsServiceActive);
   const [isOnline] = useModuleValue(addOnlineListener, getIsOnline);
   const [{
-    config, settings, isBound, isAutoBindingAhead,
+    config, settings, keptConfig, keptSettings, isBound, isAutoBindingAhead,
   }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
   const [{ pausedUntil, missed }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
-  const [now, setNow] = useState(getNow);
+  // The clock is read whenever the bar is drawn, and the bar is drawn again as time passes. The clock of
+  // the server comes with its config, and what is drawn then already goes by it.
+  const forceUpdate = useForceUpdate();
+  const now = getServerNow();
+  // What the seller pressed while the line said what the server said last. It is done when the server
+  // has answered, with the settings as they are and not as they were kept.
+  const [wantedSwitch, setWantedSwitch] = useState<boolean | undefined>();
   // The window that was opened last. It is kept after the window is closed, which takes a moment to go.
   // While the window is open the bar stays over it (`raised` in the stylesheet), so a link of the bar
   // changes what the window shows without closing it.
@@ -100,9 +102,7 @@ const StatusBarContent = () => {
     if (!isServiceActive) void refreshServerState();
   }, [currentUserId, isServiceActive]);
 
-  useInterval(() => {
-    setNow(getNow());
-  }, CLOCK_INTERVAL_MS, true);
+  useInterval(forceUpdate, CLOCK_INTERVAL_MS, true);
 
   useRefreshAt(pausedUntil, refreshAutoReplyState);
 
@@ -119,6 +119,24 @@ const StatusBarContent = () => {
     error, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
   } = useAutoReplySwitch(settings, handleSave);
 
+  // Until the server has answered, the line says what it said last: after a reload the settings would
+  // otherwise be "not received yet" for a moment, every time. The two are taken together or not at all.
+  const isKept = (!config || !settings) && Boolean(keptConfig && keptSettings);
+  const shownConfig = isKept ? keptConfig : config;
+  const shownSettings = isKept ? keptSettings : settings;
+
+  useEffect(() => {
+    if (wantedSwitch === undefined) return;
+
+    if (settings) {
+      setWantedSwitch(undefined);
+      switchAutoReply(wantedSwitch);
+    } else if (!isKept) {
+      // The server has not answered: there is nothing to change, and the line says so
+      setWantedSwitch(undefined);
+    }
+  }, [wantedSwitch, settings, isKept, switchAutoReply]);
+
   const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
   const {
     tone, text, note, link, action,
@@ -128,11 +146,13 @@ const StatusBarContent = () => {
     // The service binds the account as soon as it starts, so a tab that is starting it has the attempt
     // ahead as well
     isBindingAhead: isAutoBindingAhead || (CAN_BIND_SILENTLY && serviceStatus === 'starting'),
-    config,
-    settings,
+    config: shownConfig,
+    settings: shownSettings,
     serviceStatus,
     pausedUntil,
-    isScheduleOpen: settings ? getIsScheduleOpen(settings.schedule, settings.timezone, now) : true,
+    isScheduleOpen: shownSettings
+      ? getIsScheduleOpen(shownSettings.schedule, shownSettings.timezone, now) : true,
+    now,
   });
 
   // The bar is as tall whatever it says, so the app under it never moves. Only the letters of the line
@@ -156,6 +176,8 @@ const StatusBarContent = () => {
     if (action === 'connect') {
       // The bot is connected in the settings, which tell what that takes on the way
       openView('settings');
+    } else if (!settings) {
+      setWantedSwitch(action === 'enable');
     } else {
       switchAutoReply(action === 'enable');
     }
@@ -210,7 +232,12 @@ const StatusBarContent = () => {
           {renderText()}
         </span>
         {action && (
-          <button type="button" className={styles.action} disabled={isSaving} onClick={handleAction}>
+          <button
+            type="button"
+            className={styles.action}
+            disabled={isSaving || wantedSwitch !== undefined}
+            onClick={handleAction}
+          >
             {STATUS_BAR_ACTION_LABELS[action]}
           </button>
         )}

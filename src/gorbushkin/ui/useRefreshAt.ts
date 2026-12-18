@@ -1,16 +1,16 @@
 import { useEffect } from '../../lib/teact/teact';
 
-import { getServerTime } from '../../util/serverTime';
+import { getServerNow } from '../clock';
 
 const SECOND_MS = 1000;
 
 // The module tells nobody when a pause runs out, so what shows the pause looks again at that very moment.
-// `date` is server time in milliseconds.
+// `date` is the time of the server in milliseconds.
 export default function useRefreshAt(date: number | undefined, refresh: NoneToVoidFunction) {
   useEffect(() => {
     if (!date) return undefined;
 
-    const delay = Math.max(date - getServerTime() * SECOND_MS, 0) + SECOND_MS;
+    const delay = Math.max(date - getServerNow(), 0) + SECOND_MS;
     const timeout = window.setTimeout(refresh, delay);
 
     return () => {

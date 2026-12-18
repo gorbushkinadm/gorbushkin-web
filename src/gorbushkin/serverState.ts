@@ -3,10 +3,17 @@ import { getGlobal } from '../global';
 import type { GbClientConfig, GbClientSettings } from './types';
 
 import { fetchClientConfig, fetchClientSettings } from './backend';
+import { noteServerTime } from './clock';
 import { logGb } from './log';
-import { addSharedStorageListener, getJwt, setCachedSettings } from './storage';
+import {
+  addSharedStorageListener, getJwt, setCachedConfig, setCachedSettings,
+} from './storage';
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+// How long the first answer of the server is waited for before the page says that it has none. Until
+// then the bar says what the server said last (`getServerSnapshot`), so a reload does not flash "no
+// settings" in between; a server that does not answer is not covered up for longer than this.
+const AWAIT_MS = 5000;
 
 const listeners = new Set<NoneToVoidFunction>();
 
@@ -14,6 +21,9 @@ let config: GbClientConfig | undefined;
 let settings: GbClientSettings | undefined;
 let refreshInterval: number | undefined;
 let refreshId = 0;
+// `performance.now()` since which nothing is known and an answer is waited for
+let awaitedSince: number | undefined = performance.now();
+let giveUpTimeout: number | undefined;
 // What shows the settings in a tab, whether or not the service runs there
 let watcherCount = 0;
 
@@ -33,6 +43,11 @@ export function getServerConfig() {
 
 export function getServerSettings() {
   return settings;
+}
+
+// Whether the first answer of the server may still be on its way: nothing is known yet, and not for long
+export function getIsServerStateAwaited() {
+  return awaitedSince !== undefined && performance.now() - awaitedSince < AWAIT_MS;
 }
 
 export function addServerStateListener(listener: NoneToVoidFunction) {
@@ -75,6 +90,9 @@ export async function refreshServerState() {
     return;
   }
 
+  // Whoever shows what was said last is told when the wait for this answer has been long enough
+  planGiveUp();
+
   try {
     const [newConfig, newSettings] = await Promise.all([fetchClientConfig(), fetchClientSettings()]);
     // A stop or a newer refresh has replaced this one
@@ -82,7 +100,9 @@ export async function refreshServerState() {
 
     config = newConfig;
     settings = newSettings;
+    noteServerTime(newConfig.server_time);
     setCachedSettings(currentUserId, newSettings);
+    setCachedConfig(currentUserId, newConfig);
   } catch (err) {
     if (currentRefreshId !== refreshId) return;
 
@@ -94,14 +114,31 @@ export async function refreshServerState() {
     }
   }
 
+  // Answered or not, the wait is over
+  awaitedSince = undefined;
+  clearTimeout(giveUpTimeout);
   notifyListeners();
 }
 
 function resetServerState() {
   refreshId++;
+  // A server that was just waited for in vain is not waited for anew. The service starts a moment after
+  // the bar has asked by itself, and the bar would say what the server said last, then that it has
+  // nothing, and then the old again.
+  const isWorthWaiting = Boolean(config && settings) || getIsServerStateAwaited();
   config = undefined;
   settings = undefined;
+  awaitedSince = isWorthWaiting ? performance.now() : undefined;
+  planGiveUp();
   notifyListeners();
+}
+
+function planGiveUp() {
+  clearTimeout(giveUpTimeout);
+  if (awaitedSince === undefined) return;
+
+  // A moment past the end of the wait, so that whoever is told finds it over
+  giveUpTimeout = window.setTimeout(notifyListeners, Math.max(awaitedSince + AWAIT_MS - performance.now(), 0) + 1);
 }
 
 function notifyListeners() {

@@ -30,20 +30,27 @@ const SETTINGS: GbClientSettings = {
   },
 };
 
+// A quarter to two in the afternoon in Moscow, by the clock of the server
+const SERVER_NOW = Date.UTC(2026, 11, 18, 10, 45);
+const HOUR_MS = 60 * 60 * 1000;
+
 // What the server keeps, as the form reads it back after a save
 let keptSettings: GbClientSettings | undefined;
+// How far the clock of the device is ahead of the server's
+let clockLead = 0;
 // How the save ends: with nothing, or with what went wrong in the seller's words
 let saveOutcome: Promise<string | undefined>;
 
 const onSave = vi.fn<(settings: GbClientSettings) => Promise<string | undefined>>();
 
 // The form is drawn by the copy of the renderer it was built with, so every case loads all anew
-async function render() {
+async function render(shownSettings = SETTINGS) {
   vi.resetModules();
-  keptSettings = SETTINGS;
+  keptSettings = shownSettings;
   saveOutcome = Promise.resolve(undefined);
 
   vi.doMock('../serverState', () => ({ getServerSettings: () => keptSettings }));
+  vi.doMock('../clock', () => ({ getServerNow: () => SERVER_NOW, getDeviceClockLead: () => clockLead }));
 
   const { createElement } = await import('../../lib/teact/teact');
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
@@ -86,9 +93,10 @@ async function render() {
     return error;
   });
 
-  draw(SETTINGS);
+  draw(shownSettings);
 
-  const getButton = () => container.querySelector('button')!;
+  // The button that saves is the last one: the one that takes the zone of the device stands before it
+  const getButton = () => Array.from(container.querySelectorAll('button')).pop()!;
   const getLists = () => Array.from(container.querySelectorAll('select'));
   await vi.waitFor(() => expect(getLists().length).toBe(4));
 
@@ -103,6 +111,7 @@ function choose(list: HTMLSelectElement, value: string) {
 afterEach(() => {
   document.body.innerHTML = '';
   onSave.mockReset();
+  clockLead = 0;
   vi.resetModules();
 });
 
@@ -203,5 +212,41 @@ describe('Saving the hours of the answers', () => {
     expect(getButton().textContent).toBe(SAVE_LABEL);
     expect(getButton().dataset.message).toBe('no');
     expect(getButton().disabled).toBe(false);
+  });
+});
+
+describe('Clock the hours of the answers are read by', () => {
+  test('Is shown in the zone of the hours, by the time of the server', async () => {
+    const { container } = await render({ ...SETTINGS, timezone: 'Europe/Moscow' });
+
+    expect(container.textContent).toContain('Europe/Moscow, сейчас 13:45');
+  });
+
+  test('Follows the zone the seller picks, before it is saved', async () => {
+    const { container } = await render({ ...SETTINGS, timezone: 'Asia/Vladivostok' });
+    const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const deviceClock = new Intl.DateTimeFormat('ru-RU', {
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: deviceZone,
+    }).format(SERVER_NOW);
+    expect(container.textContent).toContain('Asia/Vladivostok, сейчас 20:45');
+
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes(deviceZone))!.click();
+
+    await vi.waitFor(() => expect(container.textContent).toContain(`${deviceZone}, сейчас ${deviceClock}`));
+  });
+
+  test('Is told apart from the clock of a device that is hours off', async () => {
+    clockLead = 10 * HOUR_MS;
+    const { container } = await render();
+
+    expect(container.textContent).toContain('Часы этого устройства спешат на 10 ч.');
+    expect(container.textContent).toContain('Расписание считается по точному времени');
+  });
+
+  test('Is not spoken of while the device shows the same time', async () => {
+    clockLead = 900;
+    const { container } = await render();
+
+    expect(container.textContent).not.toContain('Часы этого устройства');
   });
 });

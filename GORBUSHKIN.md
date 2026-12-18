@@ -69,12 +69,30 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   answers back: the seller's own pause, the hours, a limit of Telegram, a lost connection, an account that
   is not bound to the bot, or one the client is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The hours are counted in the browser
   by the rules of the server (`schedule.ts`): the server tells about them only when a claim comes back
-  empty, and the bar stays on the screen all day. The line that blames the hours has its word
-  "расписания" as a link to the window of the hours (`link` of the status). A seller the server hands
+  empty, and the bar stays on the screen all day. They are counted by the clock of the server and not
+  of the device (`clock.ts`): the config tells it (`server_time`), the client notes at every read of the
+  config how far the device is from it, and keeps that in the browser (`gb:clock`), so that the first
+  drawing after a reload goes by it as well. A laptop whose zone was picked by hand, with the time typed
+  in to match the wall, is hours off, and by its clock the bar said "вне расписания" while the answers
+  went out. A server that tells no clock leaves the one Telegram gives the app, which reaches only the
+  tab that holds the connection, and only once it is up. The end of a pause comes from the server too
+  and is waited for by the same clock. The line that blames the hours has its word
+  "расписания" as a link to the window of the hours (`link` of the status), and under it the bar says
+  what time it is where the hours are kept, "Сейчас 23:57 по времени Europe/Moscow": the time first and
+  in few words, a phone has room for some forty letters there. A seller the server hands
   out no answers to (`autoreply.denied` of the config, the server's list of such sellers) reads
   "Автоматические ответы для вашего аккаунта отключены" and has no button: nothing in the client turns
   them on. The server answers `denied` to such a seller's sign of life and claims, and the client then
   asks for nothing for a minute, as it does when the answers are off for everybody.
+- After a reload the bar says what the server said last until its answer comes. The config and the
+  settings are kept in the browser for the account (`gb:config`, `gb:settings`), and
+  `getServerSnapshot` (`ui/moduleState.ts`) gives them as `keptConfig` and `keptSettings` only while the
+  first answer is waited for, five seconds at most (`getIsServerStateAwaited` in `serverState.ts`).
+  Without them the line read "Настройки ещё не получены с сервера" for a moment at every reload. Nothing
+  acts on what is kept: the switch waits for the settings of the server, a press made meanwhile is done
+  when they come and dropped when they do not, and the windows show only what the server has said. A
+  server that was just waited for in vain is not waited for anew when the service starts, or the line
+  would go back to the old words after it has said that it has none.
 - The bar is as tall whatever it says, three times a usual row, so the app under it does not move when
   the answers are paused, wait for their hours or lose the connection. The line and the dot are large.
   The line is as large as the width of the window lets it be in one row: the bar tells the stylesheet
@@ -121,7 +139,12 @@ which one is shown:
   kept in 24. Every option says itself whether it is the chosen one: the renderer of the app gives a list
   its value before the list has its options. Once the server has kept the hours, the button that saved
   them turns green and reads "Расписание сохранено" until the hours are touched again
-  (`ui/ScheduleSection.tsx`): a button that only went grey told the seller nothing.
+  (`ui/ScheduleSection.tsx`): a button that only went grey told the seller nothing. Next to the zone
+  the window says what time it is there by the clock of the server ("Europe/Moscow, сейчас 13:57"), in
+  the zone of the form, so the seller sees it change with the zone before it is saved. A device whose
+  clock is more than two minutes away from the server's is told so, "Часы этого устройства спешат на
+  10 ч. …" (`getDeviceClockWarning` in `ui/labels.ts`): the hours open and close by the real time, at
+  other moments than such a device shows.
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.

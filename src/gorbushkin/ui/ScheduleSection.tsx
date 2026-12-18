@@ -5,7 +5,9 @@ import {
 import { GB_WEEKDAYS, type GbClientSettings, type GbWeekday } from '../types';
 
 import buildClassName from '../../util/buildClassName';
+import { getDeviceClockLead, getServerNow } from '../clock';
 import { getServerSettings } from '../serverState';
+import { formatClock, getDeviceClockWarning } from './labels';
 import {
   applyScheduleForm,
   buildScheduleForm,
@@ -17,7 +19,9 @@ import {
   type TimeRangeFields,
 } from './scheduleForm';
 
+import useInterval from '../../hooks/schedulers/useInterval';
 import useFlag from '../../hooks/useFlag';
+import useForceUpdate from '../../hooks/useForceUpdate';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import Button from '../../components/ui/Button';
@@ -32,6 +36,9 @@ type OwnProps = {
   isSaving: boolean;
   onSave: (settings: GbClientSettings) => Promise<string | undefined>;
 };
+
+// The window shows what time it is where the hours are kept
+const CLOCK_INTERVAL_MS = 10000;
 
 const SAVE_LABEL = 'Сохранить расписание';
 const SAVED_LABEL = 'Расписание сохранено';
@@ -49,6 +56,9 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
   // until the hours are touched again.
   const [isSaved, markSaved, unmarkSaved] = useFlag();
   const prevSettingsRef = useRef(settings);
+  const forceUpdate = useForceUpdate();
+
+  useInterval(forceUpdate, CLOCK_INTERVAL_MS, true);
 
   // The settings are read from the server again every few minutes and after every save.
   // A form the seller has not touched follows them, and unsaved edits stay as they are.
@@ -108,6 +118,8 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
 
   const formError = getScheduleFormError(form);
   const warning = getScheduleFormWarning(form);
+  const zoneClock = form.timezone ? formatClock(getServerNow(), form.timezone) : undefined;
+  const clockWarning = getDeviceClockWarning(getDeviceClockLead());
   const isChanged = getIsScheduleFormChanged(settings, form);
   // The button that says so cannot be pressed, so it never says so over hours that differ from the kept
   // ones: whatever led there, the seller has to be able to save them
@@ -135,7 +147,8 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
       </p>
       <div className={styles.row}>
         <span className={styles.label}>Часовой пояс</span>
-        <span>{form.timezone}</span>
+        {/* The hours are read at this time, whatever the clock of the device shows */}
+        <span>{zoneClock ? `${form.timezone}, сейчас ${zoneClock}` : form.timezone}</span>
       </div>
       {form.timezone !== browserTimezone && (
         <Button
@@ -147,6 +160,7 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
           {`Подставить пояс этого устройства: ${browserTimezone}`}
         </Button>
       )}
+      {Boolean(clockWarning) && <p className={styles.warning}>{clockWarning}</p>}
       {Boolean(warning) && <p className={styles.warning}>{warning}</p>}
       {Boolean(formError || saveError) && <p className={styles.error}>{formError || saveError}</p>}
       <Button

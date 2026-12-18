@@ -92,6 +92,11 @@ type Scene = {
   serverTime?: number;
   isMobile?: boolean;
   missed?: GbMissedRequests;
+  // The server has not answered yet: its first answer after a reload is on the way
+  isAwaited?: boolean;
+  // What the browser keeps of its last answer
+  keptConfig?: GbClientConfig;
+  keptSettings?: GbClientSettings;
 };
 
 // The bar is drawn by the copy of the renderer it was built with, so every case loads all anew
@@ -108,8 +113,11 @@ async function render(scene: Scene = {}) {
   const {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
     isAutoBindingAhead = false, canBindSilently = false, isMasterTab = true,
-    siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON, isMobile = false, missed,
+    siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON, isMobile = false, missed, keptConfig, keptSettings,
   } = scene;
+  // How the wait for the server stands: its answer is on the way, has come, or never came
+  let answerState: 'awaited' | 'answered' | 'none' = scene.isAwaited ? 'awaited' : 'answered';
+  const serverListeners = new Set<() => void>();
   // "No numbers" is a scene of its own
   const stats = 'stats' in scene ? scene.stats : STATS;
   const globalListeners = new Set<() => void>();
@@ -138,7 +146,13 @@ async function render(scene: Scene = {}) {
     getIsServiceActive: () => isServiceActive,
   }));
   vi.doMock('../serverState', () => ({
-    addServerStateListener: () => () => {},
+    addServerStateListener: (listener: () => void) => {
+      serverListeners.add(listener);
+
+      return () => {
+        serverListeners.delete(listener);
+      };
+    },
     refreshServerState: mocks.refreshServerState,
     watchServerState: mocks.watchServerState,
   }));
@@ -154,9 +168,14 @@ async function render(scene: Scene = {}) {
   vi.doMock('./moduleState', () => ({
     selectCurrentUserId: () => global.currentUserId,
     selectIsMasterTab: () => isMasterTab,
-    getServerSnapshot: () => (isBound ? { config, settings, isBound } : { isBound }),
+    getServerSnapshot: () => {
+      if (!isBound) return { isBound };
+      if (answerState === 'answered') return { config, settings, isBound };
+
+      return answerState === 'awaited' ? { isBound, keptConfig, keptSettings } : { isBound };
+    },
   }));
-  vi.doMock('../../util/serverTime', () => ({ getServerTime: () => serverTime }));
+  vi.doMock('../clock', () => ({ getServerNow: () => serverTime * 1000 }));
   // The app keeps its state in a store that half of the app comes with; the bar only reads it
   const useSelector = <T>(selector: (state: TestGlobal) => T) => {
     const [version, setVersion] = useState(0);
@@ -219,8 +238,15 @@ async function render(scene: Scene = {}) {
   const remove = () => {
     TeactDOM.render(undefined, container);
   };
+  // The answer of the server comes, or the wait for it is given up
+  const endWait = (isAnswered: boolean) => {
+    answerState = isAnswered ? 'answered' : 'none';
+    serverListeners.forEach((listener) => listener());
+  };
 
-  return { container, changeGlobal, remove };
+  return {
+    container, changeGlobal, remove, endWait,
+  };
 }
 
 function getBar(container: HTMLElement) {
@@ -534,6 +560,19 @@ describe('Bar over the page', () => {
     expect(getButton(container, 'Пауза')).toBeDefined();
   });
 
+  test('Counts the hours by the clock of the server, and tells what time it is where they are kept', async () => {
+    // Eleven in the evening in Moscow, whatever the clock of the device shows
+    const { container } = await render({ serverTime: Date.UTC(2026, 11, 7, 20) / 1000 });
+
+    expect(getBar(container).textContent).toContain('Сейчас 23:00 по времени Europe/Moscow');
+  });
+
+  test('Says nothing of the time while the hours are open', async () => {
+    const { container } = await render();
+
+    expect(getBar(container).textContent).not.toContain('по времени Europe/Moscow');
+  });
+
   test('Leads to the hours from the line that says the answers are outside them', async () => {
     // Eleven in the evening in Moscow
     const { container } = await render({ serverTime: Date.UTC(2026, 11, 7, 20) / 1000 });
@@ -542,6 +581,77 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(container.querySelector('.module-window')).not.toBeNull());
     expect(container.querySelector('.module-window')!.classList.contains('schedule')).toBe(true);
+  });
+
+  test('Says what the server said last while its answer is on the way after a reload', async () => {
+    const { container, endWait } = await render({
+      isAwaited: true, keptConfig: CONFIG, keptSettings: { ...SETTINGS, autoreply_enabled: false },
+    });
+
+    // Not "the settings have not come yet", which the seller would see flash by at every reload
+    expect(container.textContent).not.toContain('Настройки ещё не получены');
+    expect(container.textContent).toContain('Автоматические ответы на паузе');
+    expect(getButton(container, 'Включить')).toBeDefined();
+
+    endWait(true);
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    expect(getButton(container, 'Пауза')).toBeDefined();
+  });
+
+  test.each([
+    ['nothing', {}],
+    ['only what the server allowed', { keptConfig: CONFIG }],
+    ['only the seller\'s settings', { keptSettings: SETTINGS }],
+  ])('Says that the settings have not come while the browser keeps %s of the last answer', async (_, kept) => {
+    const { container } = await render({ isAwaited: true, ...kept });
+
+    expect(container.textContent).toContain('Настройки ещё не получены с сервера');
+  });
+
+  test('Says that the settings have not come once the wait for the server is given up', async () => {
+    const { container, endWait } = await render({ isAwaited: true, keptConfig: CONFIG, keptSettings: SETTINGS });
+    expect(container.textContent).toContain('Автоматические ответы работают');
+
+    endWait(false);
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Настройки ещё не получены с сервера'));
+  });
+
+  test('Does what was pressed meanwhile once the server has answered, with the settings it has', async () => {
+    // The browser keeps the settings of the last visit; the seller has turned the folder on elsewhere since
+    const { container, endWait } = await render({
+      isAwaited: true, keptConfig: CONFIG, keptSettings: SETTINGS, settings: { ...SETTINGS, folder_enabled: true },
+    });
+
+    getButton(container, 'Пауза')!.click();
+    await vi.waitFor(() => expect(getButton(container, 'Пауза')!.disabled).toBe(true));
+    expect(mocks.saveClientSettings).not.toHaveBeenCalled();
+
+    endWait(true);
+
+    await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
+    expect(mocks.saveClientSettings).toHaveBeenCalledWith({
+      ...SETTINGS, folder_enabled: true, autoreply_enabled: false,
+    });
+  });
+
+  test('Saves nothing of what was pressed meanwhile when the server has not answered', async () => {
+    const { container, endWait } = await render({ isAwaited: true, keptConfig: CONFIG, keptSettings: SETTINGS });
+
+    getButton(container, 'Пауза')!.click();
+    await vi.waitFor(() => expect(getButton(container, 'Пауза')!.disabled).toBe(true));
+    endWait(false);
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Настройки ещё не получены с сервера'));
+    expect(mocks.saveClientSettings).not.toHaveBeenCalled();
+
+    // Nor minutes later, when the server answers at last: by then the press is long forgotten by the seller
+    endWait(true);
+    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    await waitForPage();
+    expect(mocks.saveClientSettings).not.toHaveBeenCalled();
+    expect(getButton(container, 'Пауза')!.disabled).toBe(false);
   });
 
   test('Shows no link to the site in a build that names none', async () => {

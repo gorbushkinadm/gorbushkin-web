@@ -7,6 +7,9 @@ export type GbAuthResponse = {
 };
 
 export type GbClientConfig = {
+  // The clock of the server in seconds, as the answer left it. The hours of the answers are checked by
+  // it, so the page counts them by it too (`clock.ts`). Absent from a server that tells none.
+  server_time?: number;
   autoreply: {
     // Off when the server answers for nobody, and also for a seller it hands out no answer to
     enabled: boolean;

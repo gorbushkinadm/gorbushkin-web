@@ -192,6 +192,16 @@ describe('Client config parsing', () => {
     expect(parseClientConfig(config)).toEqual(config);
   });
 
+  test('Keeps the clock of the server', () => {
+    const config = { ...CONFIG, server_time: 1797591427 };
+
+    expect(parseClientConfig(config)).toEqual(config);
+  });
+
+  test.each([0, -5, 1.5, '1797591427', undefined])('Reads a clock of %j as none', (serverTime) => {
+    expect(parseClientConfig({ ...CONFIG, server_time: serverTime })).toEqual(CONFIG);
+  });
+
   test('Keeps what the server says of this seller: denied the answers, or let to answer with one text', () => {
     const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, denied: true, one_text_allowed: true } };
 
