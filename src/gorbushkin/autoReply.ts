@@ -53,7 +53,7 @@ const MESSAGE_LIMIT = 50;
 const NOT_FOUND_RETRY_DELAY_MS = 2000;
 // After an answer that will not change soon, messages of the bot are not worth a request each
 const CLAIM_COOLDOWN_MS = 60000;
-// After a request the server did not answer
+// After a request the server did not answer, or an answer of whose end the server has to hear first
 const FAILURE_HOLD_MS = 15000;
 // A wait is made of steps this long, so that a stop or a new reason to wait is noticed while it lasts
 const WAIT_STEP_MS = 1000;
@@ -521,6 +521,7 @@ async function ask({ message, missedWatch }: Job) {
     for (let i = 0; i < tasks.length; i++) {
       const isLimited = await answer({ task: tasks[i], hint: message?.hint || {}, claimedAt }, currentRunId);
       if (isLimited) {
+        // Only a server that pauses the answers at the first refusal gives several at once
         tasks.slice(i + 1).forEach((task) => leaveTask(task, 'skipped: spam_limited'));
         break;
       }
@@ -580,12 +581,10 @@ async function answer(item: TakenTask, claimRunId: number) {
   if (outcome.status === 'sent') noteAnswered(task, item.hint, item.claimedAt);
 
   if (outcome.status === 'spam_limited') {
-    // Telegram has limited the account: every further message would only make it worse. The server puts
-    // the answers on pause once it has the report, and nothing is asked for until it can have said so.
-    messages = [];
-    isSweepWanted = false;
-    agreedWatch = undefined;
-    hold(CLAIM_COOLDOWN_MS);
+    // Telegram would not let this buyer be written to, which says little about the next one: what waits
+    // goes on waiting. It is the server that counts such refusals in a row and puts the answers on pause,
+    // so it is asked for nothing until it can have heard of this one.
+    hold(FAILURE_HOLD_MS);
     return true;
   }
   // A limit on one way of the search comes without a time and holds nothing back

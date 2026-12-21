@@ -84,6 +84,8 @@ vi.mock('./telegram', () => ({ sendText: mocks.sendText }));
 const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
 const MIN_INTERVAL_SECONDS = 3;
 const INTERVAL_MS = MIN_INTERVAL_SECONDS * 1000;
+// How long nothing is asked for after a request or an answer has failed
+const FAILURE_HOLD_MS = 15000;
 const MINUTE_MS = 60000;
 const BUYER = {
   user: { id: '777', isMin: false, type: 'userTypeRegular', phoneNumber: '' },
@@ -524,24 +526,52 @@ describe('One answer at a time', () => {
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 
-  test('After the spam limit forgets what waited and asks for nothing for a minute', async () => {
+  test('After an answer Telegram refused goes on with what waited, once the server can have heard', async () => {
     const { handleAutoReplyMessage } = await start();
     mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
     claimWith(buildTask(1));
+    claimWith(buildTask(2));
 
     handleAutoReplyMessage(buildBotMessage(1));
     handleAutoReplyMessage(buildBotMessage(2));
     await drain();
     expect(getReports()).toEqual([expect.objectContaining({ notification_id: 1, status: 'spam_limited' })]);
 
-    await advance(30000);
-    handleAutoReplyMessage(buildBotMessage(3));
-    await advance(29999);
-    // The second message is forgotten, and the third waits for the server to have put the answers on pause
+    await advance(FAILURE_HOLD_MS - 1);
+    // The server counts the refusals in a row, so the next buyer is not asked for before it has this one
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
 
     await advance(1);
-    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 3]);
+    // One buyer Telegram refused costs the others nothing: the second message was not forgotten
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2]);
+    expect(getReports()).toEqual([
+      expect.objectContaining({ notification_id: 1, status: 'spam_limited' }),
+      expect.objectContaining({ notification_id: 2, status: 'sent' }),
+    ]);
+  });
+
+  test('After a refused answer stops only when the server says the answers are paused', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const pausedUntil = Date.now() + 60 * MINUTE_MS;
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
+    claimWith(buildTask(1));
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: new Date(pausedUntil).toISOString(),
+    });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    handleAutoReplyMessage(buildBotMessage(3));
+    await advance(FAILURE_HOLD_MS);
+
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2]);
+    expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+
+    await advance(5 * MINUTE_MS);
+    // What waited when the pause began is not kept for its end
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+    expect(getAutoReplyState().queueLength).toBe(0);
   });
 
   test('On a stop finishes the answer that is being written', async () => {
@@ -1278,6 +1308,21 @@ describe('What came while nobody was answering', () => {
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(getAutoReplyState().missed).toEqual(MISSED);
+  });
+
+  test('An answer Telegram refused does not end the answers the seller has agreed to', async () => {
+    const { answerMissed } = await startWithQuestion();
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    answerMissed();
+    await drain();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+
+    await advance(FAILURE_HOLD_MS);
+    expect(getClaims()).toEqual([{ missed_watch: 7 }, { missed_watch: 7 }]);
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
   });
 
   test('On a yes asks for them one at a time, naming the watch the seller agreed in', async () => {

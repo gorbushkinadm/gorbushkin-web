@@ -245,7 +245,7 @@ describe('Journal', () => {
     ['buyer_not_found', 'Покупатель не найден'],
     ['buyer_refused', 'Покупатель закрыл личку'],
     ['flood_wait', 'Telegram попросил подождать'],
-    ['spam_limited', 'Telegram ограничил аккаунт'],
+    ['spam_limited', 'Telegram не дал написать (антиспам)'],
     ['unknown', 'Итог неизвестен'],
     ['failed', 'Ошибка'],
   ])('Calls the outcome "%s" in Russian', (status, label) => {
