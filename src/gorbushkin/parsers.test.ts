@@ -13,6 +13,7 @@ import {
   parseFolder,
   parseIngestResponse,
   parseRecipientCount,
+  parseSpamCheckResponse,
   parseWatchResponse,
 } from './parsers';
 
@@ -300,7 +301,7 @@ describe('Claim response parsing', () => {
   });
 
   test.each([
-    'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
+    'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed', 'spam_check',
   ])('Keeps the "%s" reason', (reason) => {
     expect(parseClaimResponse({ tasks: [], reason })?.reason).toBe(reason);
   });
@@ -373,6 +374,12 @@ describe('Watch response parsing', () => {
   test('Accepts a refusal with the end of a pause', () => {
     expect(parseWatchResponse({ reason: 'paused', live: 0, paused_until: '2026-12-09T18:00:00Z' })).toEqual({
       reason: 'paused', live: 0, paused_until: '2026-12-09T18:00:00Z', missed: undefined,
+    });
+  });
+
+  test('Accepts being sent to @SpamBot', () => {
+    expect(parseWatchResponse({ reason: 'spam_check', live: 0 })).toEqual({
+      reason: 'spam_check', live: 0, paused_until: undefined, missed: undefined,
     });
   });
 
@@ -462,5 +469,34 @@ describe('Ingest responses parsing', () => {
     [undefined],
   ])('Rejects a count of the answers that is not one: %j', (value) => {
     expect(parseAutoreplyStats(value)).toBeUndefined();
+  });
+});
+
+describe('What the server decides after the word of @SpamBot', () => {
+  test('Accepts a pause until the time the bot has named', () => {
+    expect(parseSpamCheckResponse({
+      tasks: [], reason: 'paused', paused_until: '2026-12-22T21:16:00Z', retry: 0,
+    })).toEqual({ reason: 'paused', paused_until: '2026-12-22T21:16:00Z', retry: 0 });
+  });
+
+  test('Accepts the answers that go again', () => {
+    expect(parseSpamCheckResponse({ tasks: [], reason: '', retry: 3 })).toEqual({
+      reason: '', paused_until: undefined, retry: 3,
+    });
+  });
+
+  test.each([
+    ['no count', undefined], ['a negative count', -1], ['a count that is not a number', '3'],
+  ])('Reads %s as nothing to try again', (_, retry) => {
+    expect(parseSpamCheckResponse({ reason: '', retry })?.retry).toBe(0);
+  });
+
+  test.each([
+    ['a string', 'ok'],
+    ['nothing', undefined],
+    ['no reason', { retry: 1 }],
+    ['a reason it does not know', { reason: 'something_new', retry: 1 }],
+  ])('Rejects %s', (_, value) => {
+    expect(parseSpamCheckResponse(value)).toBeUndefined();
   });
 });

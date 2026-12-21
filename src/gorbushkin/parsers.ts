@@ -15,6 +15,7 @@ import {
   type GbIngestResponse,
   type GbMissedRequests,
   type GbSchedule,
+  type GbSpamCheckResponse,
   type GbTimeRange,
   type GbWatchResponse,
 } from './types';
@@ -24,7 +25,7 @@ const AUTOREPLY_STATUSES = new Set<string>([
   'sent', 'buyer_not_found', 'buyer_refused', 'flood_wait', 'spam_limited', 'unknown', 'failed',
 ] satisfies GbAutoreplyStatus[]);
 const CLAIM_REASONS = new Set<string>([
-  'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed',
+  'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed', 'spam_check',
 ] satisfies GbClaimReason[]);
 
 // Server answers and cached copies are checked before use: the server is developed separately,
@@ -145,6 +146,19 @@ export function parseClaimResponse(value: unknown): GbClaimResponse | undefined 
     tasks: (tasks || []).map(parseAutoreplyTask).filter((task) => task !== undefined),
     reason: typeof reason === 'string' && CLAIM_REASONS.has(reason) ? reason as GbClaimReason : '',
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+  };
+}
+
+export function parseSpamCheckResponse(value: unknown): GbSpamCheckResponse | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { reason, paused_until: pausedUntil, retry } = value;
+  if (typeof reason !== 'string' || (reason && !CLAIM_REASONS.has(reason))) return undefined;
+
+  return {
+    reason: reason as GbClaimReason,
+    paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+    retry: isNonNegativeNumber(retry) ? retry : 0,
   };
 }
 

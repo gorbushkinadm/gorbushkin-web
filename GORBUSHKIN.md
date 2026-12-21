@@ -62,6 +62,30 @@ A server built before the watch says so in its config (no `autoreply.protocol`).
 no sign of life and looks for nothing by itself: it answers the messages of the bot it sees, as the first
 versions did, and "Проверить сейчас" says that the check comes with an update of the server.
 
+An answer Telegram refuses with `PEER_FLOOD` (`spam_limited`) stops nothing by itself: the client waits a
+few seconds for the server to hear of it and goes on with the next buyer. The server counts such refusals
+in a row, and after as many as it is set to (three) it sends the client to `@SpamBot`, Telegram's own bot
+that tells whether an account is limited and until when: a claim or a sign of life comes back with the
+reason `spam_check`, which only a client that names `protocol` 3 is ever given. The client then does what
+the seller would (`spamBot.ts`): writes `/start` to the bot from the seller's account, behind the screen
+like every answer, and reads the reply out of the chat. The chat with the bot stays in the seller's list.
+The reply comes in the language of the seller's Telegram, so no word of it is read: the end of a limit is
+found as a day, a month, a year and a time followed by "UTC" (`spamBotAnswer.ts`); the month is told by
+its name in a dozen languages, and in any other by the nearest such day that is not over. The client
+tells the server what it found, the text of the bot and whether the account has Telegram Premium
+(`reportSpamCheck`), and the server decides: a pause until the time the bot named; a pause by its own
+steps when the bot named none or did not answer; or, for an account with Premium, the refused answers
+once more. For such an account a `/start` to the bot lifts the limit a few times a day whatever the bot
+says (the seller's observation, which Telegram documents nowhere), so the server gives the last refused
+answers back, the client takes them before anything new like any request that waits, and only when they
+are all refused again does the pause begin. Every `/start` counts, so the client is careful with them:
+an answer of the bot not older than two minutes is read instead of writing again (the page was reloaded
+between the message and the report), but not the one the server has been told of, since the next asking
+has to be a new `/start`; and what the bot said is kept for ten minutes for a server that could not be
+told. The journal has a line for each asking, "Проверка в @SpamBot", with the end of the limit by the
+clock of Moscow and the text of the bot under it, and a line for the answers that go again. None of this
+was tried against the live Telegram: the texts of the bot were not seen when it was written.
+
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
 

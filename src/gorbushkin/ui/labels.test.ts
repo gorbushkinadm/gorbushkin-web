@@ -152,6 +152,7 @@ describe('Answer to a manual check', () => {
     ['server_disabled', 'Автоответ выключен на сервере.'],
     ['schedule', 'Сейчас время вне расписания.'],
     ['paused', 'Действует пауза после ограничения Telegram.'],
+    ['spam_check', 'Telegram отклонил несколько ответов подряд. Спрашиваем у @SpamBot, ограничен ли аккаунт.'],
   ] as const)('Explains the reason "%s"', (reason, label) => {
     expect(getCheckResultLabel({ taskCount: 0, reason })).toBe(label);
   });
@@ -251,6 +252,30 @@ describe('Journal', () => {
   ])('Calls the outcome "%s" in Russian', (status, label) => {
     expect(getJournalOutcomeLabel({ type: 'autoreply', status })).toBe(label);
     expect(getJournalEventLabel({ type: 'autoreply' })).toBe('Автоответ');
+  });
+
+  test('Tells what @SpamBot said, with the end of the limit by the clock of Moscow', () => {
+    const until = Date.UTC(2026, 11, 22, 21, 16);
+
+    expect(getJournalEventLabel({ type: 'spamCheck' })).toBe('Проверка в @SpamBot');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'limited', until }))
+      .toBe('Telegram ограничил аккаунт до 00:16 23.12 мск');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'limited' })).toBe('Telegram ограничил аккаунт');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'open', until })).toBe('Срок ограничения бот не назвал');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'failed' })).toBe('Бот не ответил');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'retry' }))
+      .toBe('У аккаунта Telegram Premium: отклонённые ответы отправляются ещё раз, ответов:');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'something_new' })).toBe('something_new');
+  });
+
+  test.each([
+    ['limited', true, false],
+    ['failed', true, false],
+    ['open', false, true],
+    ['retry', false, true],
+  ])('Shows the word of @SpamBot "%s" as a failure: %j, as a note: %j', (status, isFailure, isSkip) => {
+    expect(getIsJournalFailure({ type: 'spamCheck', status })).toBe(isFailure);
+    expect(getIsJournalSkip({ type: 'spamCheck', status })).toBe(isSkip);
   });
 
   test('Names a binding and how it ended', () => {

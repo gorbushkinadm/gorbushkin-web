@@ -21,6 +21,7 @@ export type GbClientConfig = {
     max_age_seconds: number;
     // The way of asking the server speaks. From 2 on it keeps a watch (`GbWatchResponse`). Absent from a
     // server older than that, which hands out everything fresh to whoever asks without naming a message.
+    // From 3 on it sends the client to @SpamBot when Telegram refuses the answers (`spam_check`).
     protocol?: number;
   };
   ingest: {
@@ -128,8 +129,11 @@ export type GbAutoreplyTask = {
 // Why a claim brought no tasks. Only `not_found` is worth asking again, once: the message of the bot
 // can arrive before the server has stored the notification. `missed` is a request that came while nobody
 // was answering: the seller has to say first.
+// `spam_check` is no refusal: Telegram has refused several answers in a row, and the server waits to be
+// told what @SpamBot says about the account (`GbSpamCheckReport`)
 export type GbClaimReason =
-  '' | 'server_disabled' | 'denied' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed';
+  '' | 'server_disabled' | 'denied' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed'
+  | 'spam_check';
 
 export type GbClaimRequest = {
   bot_message_id?: number;
@@ -171,6 +175,28 @@ export type GbClaimResponse = {
   reason: GbClaimReason;
   // RFC 3339, sent with the `paused` reason
   paused_until?: string;
+};
+
+// What @SpamBot said, as the client tells it to the server
+export type GbSpamCheckReport = {
+  // `limited`: the bot named the end of the limit. `open`: it answered and named none. `failed`: no
+  // answer could be had.
+  status: 'limited' | 'open' | 'failed';
+  // RFC 3339, with `limited`
+  limited_until?: string;
+  // The account has Telegram Premium. Its refused answers are then given back to be tried again.
+  premium: boolean;
+  // What the bot said, or why it could not be asked
+  detail?: string;
+};
+
+export type GbSpamCheckResponse = {
+  // Why answers do not go out now, as in a claim; empty when they do
+  reason: GbClaimReason;
+  // RFC 3339, sent with the `paused` reason
+  paused_until?: string;
+  // How many refused answers wait to be tried again. They are given like any request that waits.
+  retry: number;
 };
 
 export type GbAutoreplyStatus =

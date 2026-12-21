@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'vitest';
+
+import { parseSpamBotAnswer } from './spamBotAnswer';
+
+const NOW = Date.UTC(2026, 11, 21, 16, 0);
+const HOUR_MS = 3600000;
+
+function limitedUntil(text: string, now = NOW) {
+  const verdict = parseSpamBotAnswer(text, now);
+
+  return verdict.status === 'limited' ? new Date(verdict.limitedUntil).toISOString() : verdict.status;
+}
+
+describe('gorbushkin/spamBotAnswer', () => {
+  test('Reads the end of the limit out of an answer in English', () => {
+    const text = 'I’m afraid some Telegram users found your messages annoying and forwarded them to our team of '
+      + 'moderators for inspection. The moderators have confirmed the report and your account is now limited '
+      + 'until 22 Dec 2026, 21:16 UTC.\n\nWhile the account is limited, you will not be able to do certain '
+      + 'things on Telegram.\n\nYour account will be automatically released on 22 Dec 2026, 21:16 UTC. Please '
+      + 'note that if you repeat what got you limited, the limitations will last longer next time.';
+
+    expect(limitedUntil(text)).toBe('2026-12-22T21:16:00.000Z');
+  });
+
+  test('An answer that names no moment names no end', () => {
+    expect(limitedUntil('Good news, no limits are currently applied to your account. You’re free as a bird!'))
+      .toBe('open');
+    expect(limitedUntil('Ваш аккаунт ограничен. Мы не можем снять ограничение.')).toBe('open');
+    expect(limitedUntil('')).toBe('open');
+  });
+
+  test.each([
+    ['Russian, short month', 'Ваш аккаунт ограничен до 22 дек. 2026 г., 21:16 UTC.', '2026-12-22T21:16:00.000Z'],
+    ['Russian, full month', 'Ограничения будут сняты 3 января 2027 г. в 08:05 UTC.', '2027-01-03T08:05:00.000Z'],
+    ['Ukrainian', 'Обмеження діють до 22 груд. 2026 р., 21:16 UTC.', '2026-12-22T21:16:00.000Z'],
+    ['Spanish', 'Tu cuenta está limitada hasta el 5 ene 2027, 09:30 UTC.', '2027-01-05T09:30:00.000Z'],
+    ['German', 'Dein Konto ist bis zum 22. Dez. 2026, 21:16 UTC eingeschränkt.', '2026-12-22T21:16:00.000Z'],
+    ['French', 'Votre compte est limité jusqu’au 14 juil. 2027, 07:00 UTC.', '2027-07-14T07:00:00.000Z'],
+    ['Turkish', 'Hesabınız 22 Ara 2026, 21:16 UTC tarihine kadar kısıtlandı.', '2026-12-22T21:16:00.000Z'],
+    ['the month before the day', 'Your account is limited until Dec 22, 2026, 21:16 UTC.', '2026-12-22T21:16:00.000Z'],
+    ['figures with dots', 'Ограничение до 22.12.2026 21:16 UTC.', '2026-12-22T21:16:00.000Z'],
+    ['figures with dashes', 'Limited until 2026-12-22 21:16 UTC.', '2026-12-22T21:16:00.000Z'],
+    ['the year first', 'アカウントは 2026年12月22日 21:16 UTC まで制限されています。', '2026-12-22T21:16:00.000Z'],
+    ['words around the month', 'Limitada hasta el 5 de enero de 2027, 09:30 UTC.', '2027-01-05T09:30:00.000Z'],
+    ['GMT for UTC', 'Limited until 22 Dec 2026, 21:16 GMT.', '2026-12-22T21:16:00.000Z'],
+    ['seconds in the time', 'Limited until 22 Dec 2026, 21:16:40 UTC.', '2026-12-22T21:16:00.000Z'],
+  ])('Reads the end in another shape: %s', (_name, text, expected) => {
+    expect(limitedUntil(text)).toBe(expected);
+  });
+
+  test('Tells a month it has no name for by the nearest day that is not over', () => {
+    // No list has the word, and the 22nd of December is the first such day ahead
+    expect(limitedUntil('Hesap 22 Xyz 2026, 21:16 UTC kadar')).toBe('2026-12-22T21:16:00.000Z');
+    // The 5th of this month has passed, so it is the 5th of the next one, which is next year's
+    expect(limitedUntil('Hesap 5 Xyz 2027, 09:30 UTC kadar')).toBe('2027-01-05T09:30:00.000Z');
+    // There is no 31st in a month that would be nearer
+    expect(limitedUntil('Hesap 31 Xyz 2027, 09:30 UTC kadar')).toBe('2027-01-31T09:30:00.000Z');
+    // A year that has ended has no day ahead
+    expect(limitedUntil('Hesap 5 Xyz 2025, 09:30 UTC kadar')).toBe('open');
+    // A time earlier today has passed: it is not taken for the same day of the next month
+    expect(limitedUntil('Hesap 21 Xyz 2026, 15:00 UTC kadar', Date.UTC(2026, 10, 21, 16, 0))).toBe('open');
+    expect(limitedUntil('Hesap 21 Xyz 2026, 17:00 UTC kadar', Date.UTC(2026, 10, 21, 16, 0)))
+      .toBe('2026-11-21T17:00:00.000Z');
+  });
+
+  test('Takes for the month only the word that stands where a month does', () => {
+    // "may" and "set" are words of the sentence here, and the month is one no list has
+    expect(limitedUntil('You may be limited until 22 Xyz 2026, 21:16 UTC.')).toBe('2026-12-22T21:16:00.000Z');
+    expect(limitedUntil('Limits are set until 22 Xyz 2026, 21:16 UTC.')).toBe('2026-12-22T21:16:00.000Z');
+    expect(limitedUntil('In March it ends: 22 Dec 2026, 21:16 UTC.')).toBe('2026-12-22T21:16:00.000Z');
+    // The same with the month before the day: only the word next to the day is tried
+    expect(limitedUntil('You may be limited until Xyz 22, 2026, 21:16 UTC.')).toBe('2026-12-22T21:16:00.000Z');
+    expect(limitedUntil('In March it ends: Dec 22, 2026, 21:16 UTC.')).toBe('2026-12-22T21:16:00.000Z');
+  });
+
+  test('A moment that has passed is no limit', () => {
+    expect(limitedUntil('Your account was limited until 20 Dec 2026, 21:16 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 21 Dec 2026, 16:00 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 21 Dec 2026, 16:01 UTC.')).toBe('2026-12-21T16:01:00.000Z');
+  });
+
+  test('Of two moments ahead takes the later one, and of a past and a coming one the coming', () => {
+    expect(limitedUntil('Limited since 20 Dec 2026, 10:00 UTC until 23 Dec 2026, 10:00 UTC.'))
+      .toBe('2026-12-23T10:00:00.000Z');
+    expect(limitedUntil('Until 22 Dec 2026, 21:16 UTC. Then until 25 Dec 2026, 08:00 UTC.'))
+      .toBe('2026-12-25T08:00:00.000Z');
+  });
+
+  test('Takes nothing that is not a date with a time by UTC for one', () => {
+    expect(limitedUntil('Wait 30 minutes. 3 users of 2026 reported you at 21:16.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec 2026.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec, 21:16 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 32 Dec 2026, 21:16 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 31 Nov 2027, 21:16 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec 2026, 25:16 UTC.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec 2026, 21:76 UTC.')).toBe('open');
+  });
+
+  test('Is read by the clock it is given', () => {
+    const text = 'Limited until 22 Dec 2026, 21:16 UTC.';
+
+    expect(limitedUntil(text, Date.UTC(2026, 11, 22, 21, 15))).toBe('2026-12-22T21:16:00.000Z');
+    expect(limitedUntil(text, Date.UTC(2026, 11, 22, 21, 16) + HOUR_MS)).toBe('open');
+  });
+});

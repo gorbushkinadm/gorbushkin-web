@@ -185,6 +185,17 @@ const MARK_JOURNAL_LABELS: Record<string, string> = {
   failed: 'Не поставлена',
 };
 
+// What @SpamBot of Telegram said when the client asked it after several answers Telegram had refused.
+// With `retry` the number of the answers follows in the line.
+const SPAM_CHECK_JOURNAL_TYPE = 'spamCheck';
+const SPAM_CHECK_JOURNAL_LABELS: Record<string, string> = {
+  limited: 'Telegram ограничил аккаунт',
+  open: 'Срок ограничения бот не назвал',
+  failed: 'Бот не ответил',
+  retry: 'У аккаунта Telegram Premium: отклонённые ответы отправляются ещё раз, ответов:',
+};
+const SPAM_CHECK_FAILURES = new Set<string>(['limited', 'failed']);
+
 const FOLDER_FAILURES = new Set<string>(['noRoom', 'noBot', 'failed', 'notSaved']);
 const FOLDER_JOURNAL_LABELS: Record<string, string> = {
   created: 'Создана',
@@ -316,6 +327,8 @@ export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
       return 'Сейчас время вне расписания.';
     case 'paused':
       return 'Действует пауза после ограничения Telegram.';
+    case 'spam_check':
+      return 'Telegram отклонил несколько ответов подряд. Спрашиваем у @SpamBot, ограничен ли аккаунт.';
     default:
       return 'Новых заявок, на которые у вас есть цены, нет.';
   }
@@ -366,12 +379,18 @@ export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
   if (type === 'missed') return MISSED_TITLE;
   if (type === 'bound' || type === 'bindingFailed') return 'Подключение к боту';
   if (type === 'folder') return 'Папка диалогов';
+  if (type === SPAM_CHECK_JOURNAL_TYPE) return 'Проверка в @SpamBot';
 
   return type;
 }
 
 // How it ended
-export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+export function getJournalOutcomeLabel({ type, status, until }: Pick<GbJournalEntry, 'type' | 'status' | 'until'>) {
+  if (type === SPAM_CHECK_JOURNAL_TYPE) {
+    const label = (status && SPAM_CHECK_JOURNAL_LABELS[status]) || status || '';
+
+    return status === 'limited' && until ? `${label} до ${formatMoscowTime(until)} мск` : label;
+  }
   if (type === 'bound') return 'Подключено';
   if (type === 'bindingFailed') return 'Ошибка';
   if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
@@ -382,8 +401,11 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
 }
 
-// What was not done because the seller's own settings say so: neither a success nor a failure
+// What was not done because the seller's own settings say so, or what is only told: neither a success
+// nor a failure
 export function getIsJournalSkip({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+  if (type === SPAM_CHECK_JOURNAL_TYPE) return !status || !SPAM_CHECK_FAILURES.has(status);
+
   return type === 'autoreply' && status === REPEAT_JOURNAL_STATUS;
 }
 
@@ -394,6 +416,7 @@ export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type
   if (type === 'missed') return false;
 
   if (getIsJournalSkip({ type, status })) return false;
+  if (type === SPAM_CHECK_JOURNAL_TYPE) return true;
 
   // Only the marks that could not be put get into the journal
   return type === 'bindingFailed' || type === 'mark' || (type === 'autoreply' && status !== 'sent');
@@ -417,10 +440,14 @@ export function getRecipientsLabel(count: number) {
 
 // A moment of the journal by the clock of Moscow. A browser that does not know the zone shows its own.
 export function formatJournalTime(moment: number) {
+  return formatMoscowTime(moment, true);
+}
+
+function formatMoscowTime(moment: number, withSeconds = false) {
   try {
-    return formatDateTime(moment, SCHEDULE_TIMEZONE, true);
+    return formatDateTime(moment, SCHEDULE_TIMEZONE, withSeconds);
   } catch {
-    return formatDateTime(moment, undefined, true);
+    return formatDateTime(moment, undefined, withSeconds);
   }
 }
 

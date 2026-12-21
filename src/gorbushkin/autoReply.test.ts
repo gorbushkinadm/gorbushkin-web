@@ -4,17 +4,19 @@ import {
 
 import type { ApiMessage } from '../api/types';
 import type {
-  GbAutoreplyTask, GbClaimResponse, GbMissedRequests, GbWatchResponse,
+  GbAutoreplyTask, GbClaimResponse, GbMissedRequests, GbSpamCheckResponse, GbWatchResponse,
 } from './types';
 
 const mocks = vi.hoisted(() => ({
   BOT_ID: '555',
   addJournalEntry: vi.fn(),
+  askSpamBot: vi.fn(),
   claimAutoreply: vi.fn(),
   dismissMissed: vi.fn(),
   findBuyer: vi.fn(),
   findNotification: vi.fn(),
   flushPendingReports: vi.fn(),
+  getHasPremium: vi.fn(),
   getIsOnline: vi.fn(),
   getJwt: vi.fn(),
   getServerConfig: vi.fn(),
@@ -26,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   onlineListeners: [] as (() => void)[],
   openChat: vi.fn(),
   reportResult: vi.fn(),
+  reportSpamCheck: vi.fn(),
   resetAnswerMarks: vi.fn(),
   resetBuyerSearch: vi.fn(),
   retryMarks: vi.fn(),
@@ -48,6 +51,7 @@ vi.mock('./backend', () => ({
   claimAutoreply: mocks.claimAutoreply,
   dismissMissed: mocks.dismissMissed,
   keepWatch: mocks.keepWatch,
+  reportSpamCheck: mocks.reportSpamCheck,
   startAutoreply: mocks.startAutoreply,
 }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, userId: string) => userId === mocks.BOT_ID }));
@@ -76,6 +80,7 @@ vi.mock('./serverState', () => ({
   getServerConfig: mocks.getServerConfig,
   getServerSettings: mocks.getServerSettings,
 }));
+vi.mock('./spamBot', () => ({ askSpamBot: mocks.askSpamBot, getHasPremium: mocks.getHasPremium }));
 vi.mock('./storage', () => ({ getJwt: mocks.getJwt }));
 // The clock of the server is the clock of the test
 vi.mock('./clock', () => ({ getServerNow: () => Date.now() }));
@@ -92,6 +97,13 @@ const BUYER = {
   chat: { id: '777', type: 'chatTypePrivate', title: 'Иван', accessHash: '1' },
 };
 const EMPTY: GbClaimResponse = { tasks: [], reason: 'none' };
+// The server waits to hear what @SpamBot says, and what the bot may say
+const SPAM_CHECK: GbClaimResponse = { tasks: [], reason: 'spam_check' };
+const GO_ON: GbSpamCheckResponse = { reason: '', retry: 0 };
+const BOT_LIMITED_TEXT = 'Your account is now limited until 22 Dec 2026, 21:16 UTC.';
+const BOT_FREE_TEXT = 'Good news, no limits are currently applied to your account.';
+// How long the word of the bot is kept for a server that could not be told it
+const SPAM_REPORT_KEEP_MS = 10 * 60000;
 const QUIET: GbWatchResponse = { reason: '', live: 0 };
 // A server that keeps a watch, and one from before it
 const CONFIG = {
@@ -235,6 +247,9 @@ beforeEach(() => {
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
   mocks.findNotification.mockResolvedValue(undefined);
   mocks.sendText.mockResolvedValue({ status: 'sent', message: {} });
+  mocks.askSpamBot.mockResolvedValue({ status: 'open', text: BOT_FREE_TEXT, replyId: 31 });
+  mocks.getHasPremium.mockReturnValue(false);
+  mocks.reportSpamCheck.mockResolvedValue(GO_ON);
   mocks.getIsOnline.mockReturnValue(true);
   mocks.getJwt.mockReturnValue('jwt');
   mocks.getServerConfig.mockReturnValue(CONFIG);
@@ -1641,5 +1656,312 @@ describe('A server that keeps no watch', () => {
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(getReports()[1]).toEqual({ notification_id: 2, status: 'failed', detail: 'skipped: stale' });
+  });
+});
+
+describe('Word of @SpamBot', () => {
+  function getSpamReports() {
+    return mocks.reportSpamCheck.mock.calls.map(([report]) => report);
+  }
+
+  function pauseUntil(until: number): GbSpamCheckResponse {
+    return { reason: 'paused', paused_until: new Date(until).toISOString(), retry: 0 };
+  }
+
+  test('Asks the bot when the server says so, tells the server its word, and waits as long as told', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const limitedUntil = Date.now() + 29 * 60 * MINUTE_MS;
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockResolvedValueOnce({
+      status: 'limited', limitedUntil, text: BOT_LIMITED_TEXT, replyId: 31,
+    });
+    mocks.reportSpamCheck.mockResolvedValueOnce(pauseUntil(limitedUntil));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(5 * MINUTE_MS);
+
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+    expect(getSpamReports()).toEqual([{
+      status: 'limited', limited_until: new Date(limitedUntil).toISOString(), premium: false, detail: BOT_LIMITED_TEXT,
+    }]);
+    expect(getAutoReplyState().pausedUntil).toBe(limitedUntil);
+    // The seller reads in the journal that the bot was written to, and what it said
+    expect(getJournal('spamCheck')).toEqual([{
+      date: expect.any(Number), type: 'spamCheck', status: 'limited', until: limitedUntil, detail: BOT_LIMITED_TEXT,
+    }]);
+    // Nothing is asked for while the pause lasts, and no buyer was written to
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1]);
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ status: 'open', text: BOT_FREE_TEXT, replyId: 31 }, { status: 'open', premium: false, detail: BOT_FREE_TEXT }],
+    [{ status: 'failed', detail: 'NO_ANSWER' }, { status: 'failed', premium: false, detail: 'NO_ANSWER' }],
+  ])('Tells the server of an answer that names no end, and of no answer: %j', async (answer, report) => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockResolvedValueOnce(answer);
+    mocks.reportSpamCheck.mockResolvedValueOnce(pauseUntil(Date.now() + 60 * MINUTE_MS));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+
+    expect(getSpamReports()).toEqual([report]);
+    expect(getJournal('spamCheck')).toEqual([
+      expect.objectContaining({ status: report.status, until: undefined, detail: report.detail }),
+    ]);
+  });
+
+  test('The request that was asked about when the server sent to the bot is answered after it', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(MINUTE_MS);
+
+    // The message is not asked about again: its request waits on the server with the others of the watch
+    expect(getClaims()).toEqual([{ bot_message_id: 1, links: [MESSAGE_LINK] }, {}, {}]);
+    expect(getReports()).toEqual([expect.objectContaining({ notification_id: 1, status: 'sent' })]);
+    expect(getJournal('spamCheck').map(({ status }) => status)).toEqual(['open']);
+  });
+
+  test('With Telegram Premium the answers Telegram refused go again, before anything new', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const limitedUntil = Date.now() + 29 * 60 * MINUTE_MS;
+    mocks.getHasPremium.mockReturnValue(true);
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockResolvedValueOnce({
+      status: 'limited', limitedUntil, text: BOT_LIMITED_TEXT, replyId: 31,
+    });
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: '', retry: 2 });
+    // What the server gives back is taken like any request that waits, as the next attempt at it
+    claimWith(buildTask(11, undefined, 2));
+    claimWith(buildTask(12, undefined, 2));
+    mocks.claimAutoreply.mockResolvedValueOnce(EMPTY);
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(MINUTE_MS);
+
+    expect(getSpamReports()).toEqual([expect.objectContaining({ status: 'limited', premium: true })]);
+    expect(getClaims()).toEqual([
+      { bot_message_id: 1, links: [MESSAGE_LINK] }, {}, {}, {}, { bot_message_id: 2, links: [MESSAGE_LINK] },
+    ]);
+    expect(getReports().map((report) => [report.notification_id, report.status, report.attempt])).toEqual([
+      [11, 'sent', 2], [12, 'sent', 2], [2, 'sent', 1],
+    ]);
+    // Whatever the bot said, there is no pause while the server names none
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
+    expect(getJournal('spamCheck')).toEqual([
+      expect.objectContaining({ status: 'limited', until: limitedUntil }),
+      expect.objectContaining({ status: 'retry', detail: '2' }),
+    ]);
+  });
+
+  test('With Telegram Premium stops when the answers are refused again and the server names the pause', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const limitedUntil = Date.now() + 29 * 60 * MINUTE_MS;
+    mocks.getHasPremium.mockReturnValue(true);
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockResolvedValueOnce({
+      status: 'limited', limitedUntil, text: BOT_LIMITED_TEXT, replyId: 31,
+    });
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: '', retry: 1 });
+    claimWith(buildTask(11, undefined, 2));
+    mocks.sendText.mockResolvedValueOnce({ status: 'failed', error: 'PEER_FLOOD' });
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: new Date(limitedUntil).toISOString(),
+    });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(MINUTE_MS);
+
+    expect(getReports()).toEqual([
+      expect.objectContaining({ notification_id: 11, status: 'spam_limited', attempt: 2 }),
+    ]);
+    expect(getClaims()).toEqual([{ bot_message_id: 1, links: [MESSAGE_LINK] }, {}, {}]);
+    expect(getAutoReplyState().pausedUntil).toBe(limitedUntil);
+    // The bot is not asked a second time: the server has its word already
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+  });
+
+  test('Asks the bot when a sign of life is answered with it, and keeps the question about the missed', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+    const { getAutoReplyState } = await start({ isFirstKept: true });
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+
+    mocks.keepWatch.mockResolvedValueOnce({ reason: 'spam_check', live: 0 });
+    await advance(MINUTE_MS);
+
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+    expect(getSpamReports()).toHaveLength(1);
+    // The server has not ended the watch, so the seller's question stands
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+    // What came while the bot was asked is taken as soon as the server lets
+    expect(getClaims()).toEqual([{}]);
+  });
+
+  test('Does not write to the bot again for a server that could not be told', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.reportSpamCheck.mockRejectedValue(new Error('502'));
+    mocks.keepWatch.mockResolvedValue({ reason: 'spam_check', live: 0 });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+    expect(getSpamReports()).toHaveLength(1);
+
+    // The server says at every sign of life that it still waits, and is told the same word again
+    await advance(SPAM_REPORT_KEEP_MS - MINUTE_MS);
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+    expect(getSpamReports().length).toBeGreaterThan(3);
+    expect(new Set(getSpamReports().map((report) => JSON.stringify(report))).size).toBe(1);
+    expect(getJournal('spamCheck')).toHaveLength(1);
+
+    // A word that old may not be true any more
+    await advance(2 * MINUTE_MS);
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(2);
+    expect(getJournal('spamCheck')).toHaveLength(2);
+  });
+
+  test('Asks for nothing right after a word the server could not be told', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK).mockResolvedValueOnce(SPAM_CHECK);
+    mocks.reportSpamCheck.mockRejectedValueOnce(new Error('502'));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(FAILURE_HOLD_MS - 1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    // The next request finds the server still waiting, and the word the bot gave is passed on. Then
+    // comes what waited meanwhile.
+    expect(getClaims().map((request) => request.bot_message_id)).toEqual([1, 2, undefined]);
+    expect(getSpamReports()).toHaveLength(2);
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+  });
+
+  test('A server that waits for no word any more is asked what it has decided, and the word is forgotten', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK).mockResolvedValueOnce(SPAM_CHECK);
+    // Another device has told the server already
+    mocks.reportSpamCheck.mockResolvedValueOnce(undefined);
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    expect(getSpamReports()).toHaveLength(1);
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+
+    handleAutoReplyMessage(buildBotMessage(2));
+    await advance(FAILURE_HOLD_MS);
+    // Sent to the bot anew, the client asks it anew: the word it had was for another asking
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(2);
+    expect(getSpamReports()).toHaveLength(2);
+  });
+
+  test('Every asking is a new message to the bot: the answer the server was told is not read again', async () => {
+    const { handleAutoReplyMessage } = await start();
+    // The server sends to the bot, hears its word, and has nothing more to give
+    const sendToBot = async (botMessageId: number) => {
+      mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK).mockResolvedValueOnce(EMPTY);
+      handleAutoReplyMessage(buildBotMessage(botMessageId));
+      await drain();
+    };
+    mocks.askSpamBot
+      .mockResolvedValueOnce({ status: 'open', text: BOT_FREE_TEXT, replyId: 31 })
+      .mockResolvedValueOnce({ status: 'failed', detail: 'NO_ANSWER' })
+      .mockResolvedValueOnce({ status: 'open', text: BOT_FREE_TEXT, replyId: 35 });
+
+    await sendToBot(1);
+    // Nothing of the bot has been told to the server yet
+    expect(mocks.askSpamBot.mock.calls).toEqual([[undefined]]);
+
+    await sendToBot(2);
+    await sendToBot(3);
+    // An asking the bot did not answer leaves the answer that was told as it was
+    expect(mocks.askSpamBot.mock.calls).toEqual([[undefined], [31], [31]]);
+
+    await sendToBot(4);
+    expect(mocks.askSpamBot.mock.calls[3]).toEqual([35]);
+  });
+
+  test('The answer the server was told is remembered while the answers are stopped', async () => {
+    const { handleAutoReplyMessage, stopAutoReply, startAutoReply } = await start();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK).mockResolvedValueOnce(EMPTY);
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+
+    // The tab gives the service away and takes it back
+    stopAutoReply();
+    startAutoReply();
+    await drain();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK).mockResolvedValueOnce(EMPTY);
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    expect(mocks.askSpamBot.mock.calls).toEqual([[undefined], [31]]);
+  });
+
+  test('A sign of life that comes while the bot is asked starts no second asking', async () => {
+    const { handleAutoReplyMessage } = await start();
+    const answer = defer<{ status: 'open'; text: string; replyId: number }>();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockReturnValueOnce(answer.promise);
+    mocks.keepWatch.mockResolvedValueOnce({ reason: 'spam_check', live: 0 });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    answer.resolve({ status: 'open', text: BOT_FREE_TEXT, replyId: 31 });
+    await drain();
+
+    expect(mocks.askSpamBot).toHaveBeenCalledTimes(1);
+    expect(getSpamReports()).toHaveLength(1);
+  });
+
+  test('Tells the server nothing when the answers were stopped while the bot was asked', async () => {
+    const { handleAutoReplyMessage, stopAutoReply, startAutoReply } = await start();
+    const answer = defer<{ status: 'open'; text: string; replyId: number }>();
+    mocks.claimAutoreply.mockResolvedValueOnce(SPAM_CHECK);
+    mocks.askSpamBot.mockReturnValueOnce(answer.promise);
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    stopAutoReply();
+    startAutoReply();
+    answer.resolve({ status: 'open', text: BOT_FREE_TEXT, replyId: 31 });
+    await drain();
+
+    // The run that asked has ended, and with it the account it asked for may have changed
+    expect(mocks.reportSpamCheck).not.toHaveBeenCalled();
+    expect(getJournal('spamCheck')).toEqual([]);
+  });
+
+  test('Forgets that the server waits when the answers are turned off meanwhile', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.claimAutoreply.mockImplementationOnce(() => {
+      // The seller turns the answers off while the server is being asked
+      mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+      return Promise.resolve(SPAM_CHECK);
+    });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await advance(MINUTE_MS);
+    expect(mocks.askSpamBot).not.toHaveBeenCalled();
+
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+    notifyServerState();
+    await drain();
+    // Turned on again, the client asks the server first and the bot only if it is sent there
+    expect(mocks.askSpamBot).not.toHaveBeenCalled();
   });
 });

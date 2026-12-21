@@ -2,14 +2,14 @@ import { getGlobal } from '../global';
 
 import type { ApiMessage } from '../api/types';
 import type {
-  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbStartOutcome,
+  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbSpamCheckReport, GbStartOutcome,
 } from './types';
 
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
 import { findNotification, resetAnswerMarks } from './answerMark';
 import {
-  claimAutoreply, dismissMissed, keepWatch, startAutoreply,
+  claimAutoreply, dismissMissed, keepWatch, reportSpamCheck, startAutoreply,
 } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
@@ -26,6 +26,7 @@ import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
 import { addServerStateListener, getServerConfig, getServerSettings } from './serverState';
+import { askSpamBot, getHasPremium } from './spamBot';
 import { getJwt } from './storage';
 import { sendText } from './telegram';
 import { splitText } from './text';
@@ -65,6 +66,9 @@ const WATCH_INTERVAL_MS = 60000;
 const WATCH_MIN_GAP_MS = 30000;
 // The first way of asking in which the server keeps a watch
 const WATCH_PROTOCOL = 2;
+// How long the word of @SpamBot is kept for a server that could not be told it. Every `/start` counts
+// with Telegram, so the bot is not asked again while its answer waits to be passed on.
+const SPAM_REPORT_KEEP_MS = 10 * 60 * 1000;
 const START_TRIES = 2;
 const START_RETRY_DELAY_MS = 2000;
 
@@ -81,10 +85,21 @@ type WaitingMessage = {
 };
 
 // What the server is asked for: the answer to a message of the bot, one of the requests the seller has
-// agreed to, or, with neither, any request that waits since the watch began
+// agreed to, or, with neither, any request that waits since the watch began. Or what the server has
+// asked for itself: the word of @SpamBot about the account.
 type Job = {
   message?: WaitingMessage;
   missedWatch?: number;
+  isSpamCheck?: true;
+};
+
+// What @SpamBot said, as the server is told it
+type SpamReport = {
+  report: GbSpamCheckReport;
+  // The message of the bot that said it, when it said anything
+  replyId?: number;
+  // Device clock in milliseconds: when the bot was asked
+  askedAt: number;
 };
 
 type TakenTask = {
@@ -130,6 +145,17 @@ let agreedWatch: number | undefined;
 // The seller's no, until the server is seen to have it
 let declinedWatch: number | undefined;
 let missed: GbMissedRequests | undefined;
+// The server waits to be told what @SpamBot says about the account
+let isSpamCheckWanted = false;
+let isCheckingSpam = false;
+// What the bot said, until the server has it
+let spamReport: SpamReport | undefined;
+// The message of the bot the server has been told of. The next asking is a new `/start`, which is what
+// lifts a limit for an account with Telegram Premium, and not that message read once more. Kept over
+// a stop: it is the same account's when the answers start again, as they do when the tab takes over.
+let toldSpamReplyId: number | undefined;
+// Answers Telegram has refused wait to be tried again, and go before anything new
+let isRetryFirst = false;
 let isWorking = false;
 let wakeTimeout: number | undefined;
 // `performance.now()` of the last answer, and the time before which nothing is asked for
@@ -193,6 +219,9 @@ export function stopAutoReply() {
   isCatchingUp = false;
   isSweepWanted = false;
   forgetMissed();
+  forgetSpamCheck();
+  // What the bot said, it said about this account
+  spamReport = undefined;
   cooldownUntil = undefined;
   // A wait Telegram has asked for is the account's, and the next start may be for another one
   holdUntil = undefined;
@@ -339,6 +368,16 @@ async function askWatch(): Promise<CheckResult | undefined> {
 
   const { reason, live } = response;
   noteReason(reason, response.paused_until);
+  if (reason === 'spam_check') {
+    // No refusal: the server waits for the word of @SpamBot, and keeps the watch meanwhile
+    lastEmptyReason = reason;
+    // An asking that is under way is the one the server speaks of
+    if (!isCheckingSpam) isSpamCheckWanted = true;
+    notifyListeners();
+    void work();
+
+    return { taskCount: 0, reason };
+  }
   if (reason) {
     lastEmptyReason = reason;
     isSweepWanted = false;
@@ -379,6 +418,11 @@ function forgetMissed() {
   missed = undefined;
   agreedWatch = undefined;
   declinedWatch = undefined;
+}
+
+function forgetSpamCheck() {
+  isSpamCheckWanted = false;
+  isRetryFirst = false;
 }
 
 async function sayNo(watch: number) {
@@ -433,10 +477,17 @@ function pickJob(): Job | undefined {
     messages = [];
     isSweepWanted = false;
     agreedWatch = undefined;
+    forgetSpamCheck();
     if (hadMessages) notifyListeners();
 
     return undefined;
   }
+
+  // Until the server has the word of the bot it gives no answer to anybody
+  if (isSpamCheckWanted) return { isSpamCheck: true };
+  // The answers Telegram has refused are the test of whether it lets the account write again, and they
+  // get too old for an answer while new requests are served
+  if (isRetryFirst && isSweepWanted) return {};
 
   // The oldest go first: what the seller has agreed to gets too old for an answer sooner than anything else
   if (agreedWatch !== undefined) return { missedWatch: agreedWatch };
@@ -481,7 +532,12 @@ function hold(ms: number) {
   holdUntil = Math.max(holdUntil ?? 0, performance.now() + ms);
 }
 
-async function ask({ message, missedWatch }: Job) {
+async function ask({ message, missedWatch, isSpamCheck }: Job) {
+  if (isSpamCheck) {
+    await checkSpam();
+    return;
+  }
+
   const currentRunId = runId;
 
   let request: GbClaimRequest = {};
@@ -530,6 +586,13 @@ async function ask({ message, missedWatch }: Job) {
   }
 
   lastEmptyReason = reason;
+  if (reason === 'spam_check') {
+    // The server keeps the watch while the bot is asked, so the request that was asked about waits with
+    // it like any other of this watch, and what the seller has agreed to stays agreed
+    isSpamCheckWanted = true;
+    notifyListeners();
+    return;
+  }
   if (message) {
     if (reason === 'not_found' && !message.isAskedAgain) {
       // Asked once more, and meanwhile the others are not held
@@ -548,8 +611,107 @@ async function ask({ message, missedWatch }: Job) {
     if (reason === 'missed') void keepWatching(true);
   } else {
     isSweepWanted = false;
+    isRetryFirst = false;
   }
   notifyListeners();
+}
+
+// Telegram has refused several answers in a row, and the server waits to hear what @SpamBot says about the
+// account. The bot is asked as the seller would ask it, and the server decides what follows: a pause until
+// the time the bot has named, or, for an account with Telegram Premium, the refused answers once more.
+async function checkSpam() {
+  const currentRunId = runId;
+  isSpamCheckWanted = false;
+  isCheckingSpam = true;
+
+  try {
+    let current = spamReport && Date.now() - spamReport.askedAt < SPAM_REPORT_KEEP_MS ? spamReport : undefined;
+    if (!current) {
+      current = await askAboutSpam();
+      if (currentRunId !== runId) return;
+
+      spamReport = current;
+      noteSpamCheck(current.report);
+    }
+
+    let response;
+    try {
+      response = await reportSpamCheck(current.report);
+    } catch (err) {
+      logGb('Spam check not reported', err);
+      if (currentRunId !== runId) return;
+
+      // The server goes on waiting and says so to the next request, which is when it is told again
+      hold(FAILURE_HOLD_MS);
+      return;
+    }
+    if (currentRunId !== runId) return;
+
+    spamReport = undefined;
+    toldSpamReplyId = current.replyId ?? toldSpamReplyId;
+    if (!response) {
+      // The server waits for no such word: another device has told it, or it has stopped waiting. What
+      // it has decided, the next request finds out.
+      hold(FAILURE_HOLD_MS);
+      return;
+    }
+
+    const { reason, retry } = response;
+    noteReason(reason, response.paused_until);
+    lastEmptyReason = reason || undefined;
+    if (reason) {
+      isSweepWanted = false;
+      // With a pause the server has ended the watch
+      if (reason !== 'spam_check') forgetMissed();
+    } else {
+      // What came while the bot was asked waits on the server, and so do the answers it has given back
+      isSweepWanted = true;
+      isRetryFirst = retry > 0;
+      if (retry > 0) noteSpamRetry(retry);
+    }
+    notifyListeners();
+  } finally {
+    isCheckingSpam = false;
+  }
+}
+
+async function askAboutSpam(): Promise<SpamReport> {
+  const word = await askSpamBot(toldSpamReplyId);
+  const premium = getHasPremium();
+  const askedAt = Date.now();
+
+  if (word.status === 'failed') return { report: { status: 'failed', premium, detail: word.detail }, askedAt };
+
+  return {
+    report: {
+      status: word.status,
+      ...(word.status === 'limited' && { limited_until: new Date(word.limitedUntil).toISOString() }),
+      premium,
+      detail: word.text,
+    },
+    replyId: word.replyId,
+    askedAt,
+  };
+}
+
+// The seller did not write to the bot himself, so the journal tells that it was done and what the bot said
+function noteSpamCheck({ status, limited_until: limitedUntil, detail }: GbSpamCheckReport) {
+  void addJournalEntry(getGlobal().currentUserId, {
+    date: Date.now(),
+    type: 'spamCheck',
+    status,
+    until: limitedUntil ? Date.parse(limitedUntil) : undefined,
+    detail,
+  });
+}
+
+function noteSpamRetry(count: number) {
+  void addJournalEntry(getGlobal().currentUserId, {
+    date: Date.now(),
+    type: 'spamCheck',
+    status: 'retry',
+    detail: String(count),
+  });
 }
 
 // `true` when Telegram has limited the account, and nothing more is to be written

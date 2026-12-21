@@ -46,7 +46,7 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
     const lead = getDeviceClockLead();
 
     setRows(entries.map((entry) => ({
-      key: `${entry.date}:${entry.type}:${entry.notificationId ?? ''}`,
+      key: `${entry.date}:${entry.type}:${entry.status ?? ''}:${entry.notificationId ?? ''}`,
       entry,
       peerName: entry.peerId ? getPeerName(selectUser(global, entry.peerId), entry.peerId) : '',
       time: formatJournalTime(getJournalMoment(entry, lead)),

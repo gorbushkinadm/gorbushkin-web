@@ -26,6 +26,8 @@ export type GbJournalEntry = {
   status?: string;
   notificationId?: number;
   peerId?: string;
+  // A moment the entry names, in milliseconds of the real time: the end of a limit @SpamBot has told
+  until?: number;
   detail?: string;
 };
 

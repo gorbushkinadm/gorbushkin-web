@@ -159,7 +159,7 @@ describe('Answers of the server about the requests', () => {
       url: 'https://api.example/api/client/autoreply/claim',
       method: 'POST',
       body: {
-        device_id: 'device', protocol: 2, bot_message_id: 4821, links: [TASK.message_link],
+        device_id: 'device', protocol: 3, bot_message_id: 4821, links: [TASK.message_link],
       },
     });
     expect(response.tasks).toEqual([TASK]);
@@ -170,7 +170,7 @@ describe('Answers of the server about the requests', () => {
     const { claimAutoreply } = await import('./backend');
 
     expect((await claimAutoreply({ missed_watch: 7 })).reason).toBe('missed');
-    expect(getSent().body).toEqual({ device_id: 'device', protocol: 2, missed_watch: 7 });
+    expect(getSent().body).toEqual({ device_id: 'device', protocol: 3, missed_watch: 7 });
   });
 
   test('The sign of life brings what waits and what was missed', async () => {
@@ -186,8 +186,63 @@ describe('Answers of the server about the requests', () => {
       reason: '', live: 3, paused_until: undefined, missed,
     });
     expect(getSent()).toEqual({
-      url: 'https://api.example/api/client/autoreply/watch', method: 'POST', body: { device_id: 'device' },
+      url: 'https://api.example/api/client/autoreply/watch',
+      method: 'POST',
+      // The way of asking tells the server that this client can be sent to @SpamBot
+      body: { device_id: 'device', protocol: 3 },
     });
+  });
+
+  test('A claim and a sign of life can send the client to @SpamBot', async () => {
+    const { claimAutoreply, keepWatch } = await import('./backend');
+
+    answerWith(JSON.stringify({ tasks: [], reason: 'spam_check' }));
+    expect((await claimAutoreply({})).reason).toBe('spam_check');
+
+    answerWith(JSON.stringify({ reason: 'spam_check', live: 0 }));
+    expect((await keepWatch()).reason).toBe('spam_check');
+  });
+
+  test('The word of @SpamBot goes to the server with the device, and brings what the server has decided', async () => {
+    answerWith(JSON.stringify({
+      tasks: [], reason: 'paused', paused_until: '2026-12-22T21:16:00Z', retry: 0,
+    }));
+    const { reportSpamCheck } = await import('./backend');
+    const report = {
+      status: 'limited' as const, limited_until: '2026-12-22T21:16:00.000Z', premium: false, detail: 'Limited until…',
+    };
+
+    expect(await reportSpamCheck(report)).toEqual({
+      reason: 'paused', paused_until: '2026-12-22T21:16:00Z', retry: 0,
+    });
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/spam-check',
+      method: 'POST',
+      body: { device_id: 'device', ...report },
+    });
+  });
+
+  test('The word of @SpamBot brings the number of the answers that go again', async () => {
+    answerWith(JSON.stringify({ tasks: [], reason: '', retry: 3 }));
+    const { reportSpamCheck } = await import('./backend');
+
+    expect(await reportSpamCheck({ status: 'open', premium: true, detail: '' })).toEqual({
+      reason: '', paused_until: undefined, retry: 3,
+    });
+  });
+
+  test('A server that waits for no word of @SpamBot is no error', async () => {
+    answerWith(JSON.stringify({ error: 'nobody was told to ask the bot' }), 409);
+    const { reportSpamCheck } = await import('./backend');
+
+    expect(await reportSpamCheck({ status: 'failed', premium: false, detail: 'NO_ANSWER' })).toBeUndefined();
+  });
+
+  test('A word of @SpamBot the server could not take is an error', async () => {
+    answerWith(JSON.stringify({ error: 'internal error' }), 500);
+    const { reportSpamCheck } = await import('./backend');
+
+    await expect(reportSpamCheck({ status: 'open', premium: false })).rejects.toMatchObject({ status: 500 });
   });
 
   test('The seller\'s no names the watch the question was put in', async () => {

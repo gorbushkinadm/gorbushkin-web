@@ -6,6 +6,7 @@ import type {
   GbClientSettings,
   GbFolderUpdate,
   GbIngestMessage,
+  GbSpamCheckReport,
   GbStartOutcome,
 } from './types';
 
@@ -20,6 +21,7 @@ import {
   parseFolder,
   parseIngestResponse,
   parseRecipientCount,
+  parseSpamCheckResponse,
   parseWatchResponse,
 } from './parsers';
 import { clearJwt, getDeviceId, getJwt } from './storage';
@@ -33,9 +35,10 @@ const STATUS_UNAUTHORIZED = 401;
 const STATUS_CONFLICT = 409;
 // What a refused start says when the buyer has had the seller's one text already
 const REASON_REPEAT = 'repeat';
-// The way of asking this client speaks: it keeps a watch, takes one answer at a time and says when it
-// begins to write it. A server that knows no protocols does not read the number.
-const PROTOCOL = 2;
+// The way of asking this client speaks: it keeps a watch, takes one answer at a time, says when it
+// begins to write it, and goes to @SpamBot when it is told to. A server that knows no protocols does not
+// read the number, and one that knows only the watch never sends anybody to the bot.
+const PROTOCOL = 3;
 
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT';
@@ -132,8 +135,27 @@ export async function claimAutoreply(claim: GbClaimRequest) {
 
 // The sign of life of a client that can answer now. The server answers with what waits for it.
 export async function keepWatch() {
-  const payload = await request('/api/client/autoreply/watch', { method: 'POST', body: { device_id: getDeviceId() } });
+  const payload = await request('/api/client/autoreply/watch', {
+    method: 'POST',
+    body: { device_id: getDeviceId(), protocol: PROTOCOL },
+  });
   return ensureParsed(parseWatchResponse(payload));
+}
+
+// What @SpamBot said, for the server that has sent this client to ask. Nothing when the server waits
+// for no such word: another device has told it, or it has stopped waiting.
+export async function reportSpamCheck(report: GbSpamCheckReport) {
+  try {
+    const payload = await request('/api/client/autoreply/spam-check', {
+      method: 'POST',
+      body: { device_id: getDeviceId(), ...report },
+    });
+    return ensureParsed(parseSpamCheckResponse(payload));
+  } catch (err) {
+    if (err instanceof GbApiError && err.status === STATUS_CONFLICT) return undefined;
+
+    throw err;
+  }
 }
 
 // The seller's "no" to what came while nobody was answering, in the watch the question was put in
