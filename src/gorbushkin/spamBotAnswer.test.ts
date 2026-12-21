@@ -11,7 +11,54 @@ function limitedUntil(text: string, now = NOW) {
   return verdict.status === 'limited' ? new Date(verdict.limitedUntil).toISOString() : verdict.status;
 }
 
+// What the bot has really answered, word for word but for the name it greets by
+const REAL_ANSWERS = {
+  englishLimited: 'I’m afraid some Telegram users found your messages annoying and forwarded them to our team of '
+    + 'moderators for inspection. The moderators have confirmed the report and your account is now limited until '
+    + '29 Dec 2025, 15:43 UTC.\n\nWhile the account is limited, you will not be able to do certain things on '
+    + 'Telegram, like writing to strangers who haven’t contacted you first or adding them to groups and channels.'
+    + '\n\nYour account will be automatically released on 29 Dec 2025, 15:43 UTC. Please note that if you repeat '
+    + 'what got you limited and users report you again, the limitations will last longer next time. Subscribers '
+    + 'of Telegram Premium have reduced times for initial limitations.',
+  russianLimited: 'К сожалению, кто-то из пользователей Telegram посчитал Ваши сообщения нежелательными и переслал '
+    + 'их на проверку команде модераторов. Модераторы подтвердили, что жалоба была обоснованной.\n\nВаш аккаунт '
+    + 'временно ограничен: Вы не можете писать тем, кто не сохранил Ваш номер в список контактов, а также '
+    + 'приглашать таких пользователей в группы или каналы. Если незнакомый пользователь напишет Вам первым, Вы '
+    + 'сможете ему ответить.\n\nОграничения будут автоматически сняты 20 Feb 2024, 13:27 UTC (по московскому '
+    + 'времени — на три часа позже). Обратите внимание, что если пользователи будут жаловаться на новые '
+    + 'нежелательные сообщения от Вас, в следующий раз аккаунт будет ограничен на больший срок. Ограничения, '
+    + 'наложенные впервые, снимаются быстрее при наличии действующей подписки Telegram Premium.',
+  englishLimitedByName: 'Dear Ivan,\nI’m afraid some Telegram users found your messages annoying and forwarded '
+    + 'them to our team of moderators for inspection. The moderators have confirmed the report and your account is '
+    + 'now limited until 17 Jan 2026, 11:42 UTC.\n\nWhile the account is limited, you will not be able to do '
+    + 'certain things on Telegram, like writing to strangers who haven’t contacted you first or adding them to '
+    + 'groups and channels.\n\nYour account will be automatically released on 17 Jan 2026, 11:42 UTC. Please '
+    + 'note, that if you keep doing what got you limited and users report you again, the limitations will last '
+    + 'longer next time.',
+  englishFree: 'Good news, no limits are currently applied to your account. You’re free as a bird!',
+  russianFree: 'Ваш аккаунт свободен от каких-либо ограничений.',
+};
+
 describe('gorbushkin/spamBotAnswer', () => {
+  test.each([
+    ['in English', REAL_ANSWERS.englishLimited, Date.UTC(2025, 11, 22, 15, 43), '2025-12-29T15:43:00.000Z'],
+    ['in Russian', REAL_ANSWERS.russianLimited, Date.UTC(2024, 1, 13, 13, 27), '2024-02-20T13:27:00.000Z'],
+    ['with a greeting', REAL_ANSWERS.englishLimitedByName, Date.UTC(2026, 0, 10, 11, 42), '2026-01-17T11:42:00.000Z'],
+  ])('Reads the end of the limit out of a real answer of the bot %s', (_name, text, now, expected) => {
+    expect(limitedUntil(text, now)).toBe(expected);
+    // A minute before the end it is still ahead, and at the end it is over
+    expect(limitedUntil(text, Date.parse(expected) - 60000)).toBe(expected);
+    expect(limitedUntil(text, Date.parse(expected))).toBe('open');
+    expect(limitedUntil(text)).toBe('open');
+  });
+
+  test.each([
+    ['in English', REAL_ANSWERS.englishFree],
+    ['in Russian', REAL_ANSWERS.russianFree],
+  ])('Finds no limit in a real answer of the bot about an account that is free, %s', (_name, text) => {
+    expect(limitedUntil(text)).toBe('open');
+  });
+
   test('Reads the end of the limit out of an answer in English', () => {
     const text = 'I’m afraid some Telegram users found your messages annoying and forwarded them to our team of '
       + 'moderators for inspection. The moderators have confirmed the report and your account is now limited '
@@ -46,6 +93,64 @@ describe('gorbushkin/spamBotAnswer', () => {
     ['seconds in the time', 'Limited until 22 Dec 2026, 21:16:40 UTC.', '2026-12-22T21:16:00.000Z'],
   ])('Reads the end in another shape: %s', (_name, text, expected) => {
     expect(limitedUntil(text)).toBe(expected);
+  });
+
+  test.each([
+    ['no zone', 'Limited until 22 Dec 2026, 21:16.', '2026-12-22T21:16:00.000Z'],
+    ['no zone, the month in Russian', 'Ограничения снимут 22 декабря 2026 г. в 21:16.', '2026-12-22T21:16:00.000Z'],
+    ['no zone, figures', 'Ограничение до 22.12.2026 21:16', '2026-12-22T21:16:00.000Z'],
+    ['no zone, the year first', 'Limited until 2026-12-22 21:16', '2026-12-22T21:16:00.000Z'],
+    ['the zone apart from the time', 'Ограничение до 22 Dec 2026, 21:16 по UTC.', '2026-12-22T21:16:00.000Z'],
+    ['the zone in brackets', 'Limited until 22 Dec 2026, 21:16 (UTC).', '2026-12-22T21:16:00.000Z'],
+    ['a dot in the time', 'Rajoitettu 22 Dec 2026, 21.16 UTC asti.', '2026-12-22T21:16:00.000Z'],
+  ])('Reads the end should the bot write it another way: %s', (_name, text, expected) => {
+    expect(limitedUntil(text)).toBe(expected);
+  });
+
+  test.each([
+    ['ahead of UTC', '22 Dec 2026, 21:16 UTC+3', '2026-12-22T18:16:00.000Z'],
+    ['ahead, with minutes', '22 Dec 2026, 21:16 GMT+03:00', '2026-12-22T18:16:00.000Z'],
+    ['ahead, in four figures', '22 Dec 2026, 21:16 UTC+0530', '2026-12-22T15:46:00.000Z'],
+    ['ahead, in three figures', '22 Dec 2026, 21:16 UTC+530', '2026-12-22T15:46:00.000Z'],
+    ['behind UTC', '22 Dec 2026, 21:16 UTC-5', '2026-12-23T02:16:00.000Z'],
+    ['behind, with the sign of a minus', '22 Dec 2026, 21:16 UTC\u22125', '2026-12-23T02:16:00.000Z'],
+    ['UTC itself', '22 Dec 2026, 21:16 UTC+0', '2026-12-22T21:16:00.000Z'],
+    // A dash after the zone is a dash of the sentence
+    ['no clock: a dash', '22 Dec 2026, 21:16 UTC - 3 days from now', '2026-12-22T21:16:00.000Z'],
+  ])('Counts the time by the clock the bot names: %s', (_name, text, expected) => {
+    expect(limitedUntil(`Limited until ${text}.`)).toBe(expected);
+  });
+
+  test.each([
+    ['the evening', '9:16 PM UTC', '2026-12-22T21:16:00.000Z'],
+    ['the morning', '9:16 AM UTC', '2026-12-22T09:16:00.000Z'],
+    ['with dots', '9:16 p.m. UTC', '2026-12-22T21:16:00.000Z'],
+    ['with a space, no zone', '9:16 p. m.', '2026-12-22T21:16:00.000Z'],
+    ['midnight', '12:05 am UTC', '2026-12-22T00:05:00.000Z'],
+    ['noon', '12:05 pm UTC', '2026-12-22T12:05:00.000Z'],
+    // Such hours are of a clock of twenty-four already
+    ['hours past twelve with pm', '21:16 PM UTC', '2026-12-22T21:16:00.000Z'],
+    ['hours past twelve with am', '21:16 AM UTC', '2026-12-22T21:16:00.000Z'],
+    ['a word that only begins so', '9:16 pmk UTC', '2026-12-22T09:16:00.000Z'],
+  ])('Reads a clock of twelve hours: %s', (_name, time, expected) => {
+    expect(limitedUntil(`Limited until 22 Dec 2026, ${time}`)).toBe(expected);
+  });
+
+  test('Without a zone takes a time for the end only next to a date that leaves no doubt', () => {
+    // The month is not understood, and it is not guessed for a time that names no zone
+    expect(limitedUntil('Hesap 22 Xyz 2026, 21:16 kadar')).toBe('open');
+    expect(limitedUntil('Hesap 22 Xyz 2026, 21:16 UTC kadar')).toBe('2026-12-22T21:16:00.000Z');
+    // A dot stands in a time only before a zone
+    expect(limitedUntil('Limited until 22 Dec 2026, 21.16')).toBe('open');
+    // A date in figures is no time, and a time with no date before it is no end
+    expect(limitedUntil('Ограничение до 22.12.2026.')).toBe('open');
+    expect(limitedUntil('You wrote to 40 people between 21:16 and 23:50 on 22 Dec 2026.')).toBe('open');
+  });
+
+  test('Takes no clock that the world does not have', () => {
+    expect(limitedUntil('Limited until 22 Dec 2026, 21:16 UTC+15.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec 2026, 21:16 UTC+03:75.')).toBe('open');
+    expect(limitedUntil('Limited until 22 Dec 2026, 21:16 UTC+14.')).toBe('2026-12-22T07:16:00.000Z');
   });
 
   test('Tells a month it has no name for by the nearest day that is not over', () => {

@@ -1,10 +1,13 @@
 // What @SpamBot of Telegram says about the account, read out of its answer.
 //
 // The bot answers in the language of the seller's Telegram, and nothing in its message is meant for a
-// program. What can be told in any language is the moment the limit ends: the bot writes it as a day, a
-// month, a year and a time followed by "UTC". So the answer is searched for such moments and not for
-// words. An answer with a moment that is still ahead is a limit until then. Any other answer names no end:
-// there is no limit, or the bot did not say how long it lasts.
+// program. Its words change with the language and may change with time. What stays is the moment the
+// limit ends: in the answers seen so far, in English and in Russian alike, "29 Dec 2025, 15:43 UTC". So
+// the answer is searched for a date with a time and not for words, and for more shapes of them than the
+// bot has used yet: the month by its name in other languages or in figures, the year first, a clock of
+// twelve hours, a zone that is not UTC, no zone at all. An answer with a moment that is still ahead is a
+// limit until then. Any other answer names no end: there is no limit, or the bot did not say how long it
+// lasts.
 
 export type SpamBotVerdict = {
   status: 'limited';
@@ -22,12 +25,31 @@ type DateParts = {
   day: number;
 };
 
+type TimeParts = {
+  hours: number;
+  minutes: number;
+  // The bot said by which clock the time is. Where it does not, the time is taken as UTC.
+  hasZone: boolean;
+  // How far that clock is ahead of UTC
+  offsetMinutes: number;
+};
+
 const MINUTE_MS = 60000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const MONTH_COUNT = 12;
+const HALF_DAY_HOURS = 12;
+// No clock of the world is further from UTC
+const MAX_OFFSET_HOURS = 14;
 // How far before a time the date it belongs to is looked for
 const DATE_REACH = 48;
-const TIME_PATTERN = /(\d{1,2})[:.](\d{2})(?::\d{2})?\s*\(?(?:UTC|GMT)/gi;
+// A time of the day and what may follow it: seconds, which are not read, "am" or "pm", and the zone with
+// how far it is from UTC, as in "UTC+3"
+const TIME_PATTERN = new RegExp(
+  '(?<![\\d:.])(\\d{1,2})([:.])(\\d{2})(?::\\d{2})?(?![\\d:])'
+  + '(?:\\s*([ap])\\.?\\s?m\\.?(?!\\p{L}))?'
+  + '(?:\\s*\\(?(UTC|GMT)(?:([+\\-\u2212])(\\d{1,2})(?::?(\\d{2}))?(?!\\d))?)?',
+  'giu',
+);
 // The year first, as "2026-12-22" and as the languages that count this way write it, and the year last
 const YEAR_FIRST_PATTERN = /(?<!\d)(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D{0,6}$/;
 const YEAR_LAST_PATTERN = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})\D{0,6}$/;
@@ -63,19 +85,49 @@ export function parseSpamBotAnswer(text: string, now: number): SpamBotVerdict {
   let limitedUntil: number | undefined;
 
   for (const match of text.matchAll(TIME_PATTERN)) {
-    const hours = Number(match[1]);
-    const minutes = Number(match[2]);
-    const date = findDate(text.slice(Math.max(match.index - DATE_REACH, 0), match.index));
-    if (!date || hours > 23 || minutes > 59) continue;
+    const time = readTime(match);
+    const date = time && findDate(text.slice(Math.max(match.index - DATE_REACH, 0), match.index));
+    if (!time || !date) continue;
+    // Figures with a colon are taken for the end of a limit when the bot names the zone, as it always
+    // has, or else when the date before them leaves no doubt. A month that is only guessed is not that.
+    if (!time.hasZone && date.month === undefined) continue;
 
-    const moment = buildMoment(date, hours, minutes, now);
+    const local = buildMoment(date, time.hours, time.minutes, now);
+    if (local === undefined) continue;
+
+    const moment = local - time.offsetMinutes * MINUTE_MS;
     // The bot names the end twice. Should it ever name two, the answers wait for the later one.
-    if (moment !== undefined && moment > now && (limitedUntil === undefined || moment > limitedUntil)) {
-      limitedUntil = moment;
-    }
+    if (moment > now && (limitedUntil === undefined || moment > limitedUntil)) limitedUntil = moment;
   }
 
   return limitedUntil === undefined ? { status: 'open' } : { status: 'limited', limitedUntil };
+}
+
+function readTime(match: RegExpMatchArray): TimeParts | undefined {
+  const [, hoursText, separator, minutesText, half, zone, sign, offsetHoursText, offsetMinutesText] = match;
+  // "22.12" is a time only when a zone follows it. Without one it is the beginning of a date in figures.
+  if (separator === '.' && !zone) return undefined;
+
+  let hours = Number(hoursText);
+  const minutes = Number(minutesText);
+  if (hours > 23 || minutes > 59) return undefined;
+  // The clock of twelve hours: 12 am is midnight and 12 pm is noon
+  if (half && hours >= 1 && hours <= HALF_DAY_HOURS) {
+    hours = (hours % HALF_DAY_HOURS) + (half.toLowerCase() === 'p' ? HALF_DAY_HOURS : 0);
+  }
+
+  let offsetMinutes = 0;
+  if (sign) {
+    const offsetHours = Number(offsetHoursText);
+    const offsetRest = Number(offsetMinutesText || 0);
+    if (offsetHours > MAX_OFFSET_HOURS || offsetRest > 59) return undefined;
+
+    offsetMinutes = (sign === '+' ? 1 : -1) * (offsetHours * 60 + offsetRest);
+  }
+
+  return {
+    hours, minutes, hasZone: Boolean(zone), offsetMinutes,
+  };
 }
 
 // The date written right before a time: in figures, or with the month by its name

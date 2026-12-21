@@ -69,9 +69,14 @@ that tells whether an account is limited and until when: a claim or a sign of li
 reason `spam_check`, which only a client that names `protocol` 3 is ever given. The client then does what
 the seller would (`spamBot.ts`): writes `/start` to the bot from the seller's account, behind the screen
 like every answer, and reads the reply out of the chat. The chat with the bot stays in the seller's list.
-The reply comes in the language of the seller's Telegram, so no word of it is read: the end of a limit is
-found as a day, a month, a year and a time followed by "UTC" (`spamBotAnswer.ts`); the month is told by
-its name in a dozen languages, and in any other by the nearest such day that is not over. The client
+The reply comes in the language of the seller's Telegram, and its words may change with time, so no word
+of it is read: the end of a limit is found as a date with a time (`spamBotAnswer.ts`). In the answers
+seen so far, in English and in Russian alike, it is written "29 Dec 2025, 15:43 UTC"; those answers are
+kept word for word in the tests of that file, next to the two that tell of an account with no limit.
+Other shapes are read as well, should the bot go over to one: the month by its name in a dozen
+languages or in figures, and in any other language by the nearest such day that is not over; the year
+first; a clock of twelve hours; a zone like "UTC+3"; and no zone at all, when the date before the time
+leaves no doubt. An answer with no such moment ahead names no end. The client
 tells the server what it found, the text of the bot and whether the account has Telegram Premium
 (`reportSpamCheck`), and the server decides: a pause until the time the bot named; a pause by its own
 steps when the bot named none or did not answer; or, for an account with Premium, the refused answers
@@ -84,7 +89,7 @@ between the message and the report), but not the one the server has been told of
 has to be a new `/start`; and what the bot said is kept for ten minutes for a server that could not be
 told. The journal has a line for each asking, "Проверка в @SpamBot", with the end of the limit by the
 clock of Moscow and the text of the bot under it, and a line for the answers that go again. None of this
-was tried against the live Telegram: the texts of the bot were not seen when it was written.
+was tried against the live Telegram: the texts of the bot are the seller's samples.
 
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
