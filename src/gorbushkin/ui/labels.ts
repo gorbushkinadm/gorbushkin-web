@@ -80,6 +80,35 @@ export const ANSWER_MODE_HINTS: Record<GbAutoreplyMode, string> = {
     + 'в вашем прайс-листе для него нет цены.',
 };
 export const ANSWER_TEXT_LABEL = 'Текст, который получит каждый';
+// How often one buyer gets the one text. The label ends where the period begins: "…не чаще 1 раза в" and
+// then "сутки", so every period is worded to follow it.
+export const REPEAT_LIMIT_LABEL = 'Рассылать одному пользователю не чаще 1 раза в';
+export const REPEAT_PERIOD_LABEL = 'Период, за который один пользователь получает текст один раз';
+export const REPEAT_LIMIT_HINT = 'Пока это время не прошло, новые запросы того же пользователя остаются без '
+  + 'ответа. Кому текст уже ушёл, хранит список получателей.';
+const REPEAT_PERIODS: [number, string][] = [
+  [1, 'час'],
+  [3, '3 часа'],
+  [6, '6 часов'],
+  [12, '12 часов'],
+  [24, 'сутки'],
+  [72, '3 дня'],
+  [168, 'неделю'],
+  [336, '2 недели'],
+  [720, '30 дней'],
+  [2160, '90 дней'],
+  [8760, 'год'],
+];
+export const RECIPIENTS_CLEAR_LABEL = 'Очистить список получателей';
+export const RECIPIENTS_CLEAR_TITLE = 'Очистить список получателей?';
+export const RECIPIENTS_CLEAR_TEXT = 'Все, кому текст уже уходил, получат его снова — в ответ на свой '
+  + 'следующий запрос.';
+export const RECIPIENTS_CLEAR_CONFIRM = 'Очистить';
+export const RECIPIENTS_CLEARED_LABEL = 'Список очищен.';
+export const RECIPIENTS_CLEAR_FAILED = 'Не удалось очистить список. Попробуйте ещё раз.';
+// The journal reads the clock the hours of the answers are read by, and says so over its column of time
+export const JOURNAL_TIME_TITLE = 'Время, мск';
+export const JOURNAL_EVENT_TITLE = 'Событие';
 export const ANSWER_MODE_SAVE_LABEL = 'Сохранить';
 export const ANSWER_MODE_SAVED_LABEL = 'Сохранено';
 // The hours are kept on the server, which has to know whose they are
@@ -139,6 +168,10 @@ export const FOLDER_CONSENT_HINT = `Папка «${FOLDER_TITLE}» появит�
 export const FOLDER_EDIT_FAILED = `Не удалось изменить папку «${FOLDER_TITLE}». Попробуйте ещё раз.`;
 export const FOLDER_LAST_CHAT = `Это последний чат папки «${FOLDER_TITLE}» в Telegram, а пустую папку Telegram `
   + 'не сохраняет.';
+
+// An answer the server did not let be written: the buyer has had the seller's one text not long enough ago
+const REPEAT_JOURNAL_STATUS = 'repeat';
+const REPEAT_JOURNAL_LABEL = 'Не отправлено: этот пользователь уже получал текст';
 
 // The reaction the client puts on a notification of the bot it has answered
 export const ANSWER_MARK_SIGN = '\u270D';
@@ -344,8 +377,14 @@ export function getJournalOutcomeLabel({ type, status }: Pick<GbJournalEntry, 't
   if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
   if (type === 'mark') return (status && MARK_JOURNAL_LABELS[status]) || status || '';
   if (type === 'missed') return (status && MISSED_JOURNAL_LABELS[status]) || status || '';
+  if (getIsJournalSkip({ type, status })) return REPEAT_JOURNAL_LABEL;
 
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
+}
+
+// What was not done because the seller's own settings say so: neither a success nor a failure
+export function getIsJournalSkip({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+  return type === 'autoreply' && status === REPEAT_JOURNAL_STATUS;
 }
 
 export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
@@ -354,8 +393,35 @@ export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type
   // What the seller has said about the missed requests is no failure
   if (type === 'missed') return false;
 
+  if (getIsJournalSkip({ type, status })) return false;
+
   // Only the marks that could not be put get into the journal
   return type === 'bindingFailed' || type === 'mark' || (type === 'autoreply' && status !== 'sent');
+}
+
+// The periods the seller picks from. A limit the server keeps that is none of them is shown in hours.
+export function getRepeatPeriodOptions(hours: number) {
+  const options = REPEAT_PERIODS.map(([value, label]) => ({ value, label }));
+  if (hours > 0 && !options.some(({ value }) => value === hours)) {
+    options.push({ value: hours, label: `${hours} ч` });
+    options.sort((a, b) => a.value - b.value);
+  }
+
+  return options;
+}
+
+// How many buyers the one text has gone to, as the server has them on its list
+export function getRecipientsLabel(count: number) {
+  return count ? `Получателей в списке: ${count}.` : 'Список получателей пуст.';
+}
+
+// A moment of the journal by the clock of Moscow. A browser that does not know the zone shows its own.
+export function formatJournalTime(moment: number) {
+  try {
+    return formatDateTime(moment, SCHEDULE_TIMEZONE, true);
+  } catch {
+    return formatDateTime(moment, undefined, true);
+  }
 }
 
 // The name the seller knows the buyer by, or at least their id

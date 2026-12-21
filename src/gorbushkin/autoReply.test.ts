@@ -227,7 +227,7 @@ beforeEach(() => {
 
   mocks.claimAutoreply.mockResolvedValue(EMPTY);
   mocks.keepWatch.mockResolvedValue(QUIET);
-  mocks.startAutoreply.mockResolvedValue(true);
+  mocks.startAutoreply.mockResolvedValue('begun');
   mocks.dismissMissed.mockResolvedValue(undefined);
   mocks.handleMarkMessage.mockReturnValue(false);
   mocks.findBuyer.mockResolvedValue({ buyer: BUYER });
@@ -261,7 +261,8 @@ describe('Signal from the bot', () => {
     // The chat the seller has open stays open
     expect(mocks.openChat).not.toHaveBeenCalled();
     expect(mocks.startAutoreply).toHaveBeenCalledTimes(1);
-    expect(mocks.startAutoreply).toHaveBeenCalledWith(1, 3);
+    // With the buyer it is about to write to
+    expect(mocks.startAutoreply).toHaveBeenCalledWith(1, 3, '777');
     expect(mocks.sendText).toHaveBeenCalledWith(BUYER.chat, '15 pro 256 - 79.000');
     // The server hears of the answer before the buyer does
     expect(mocks.startAutoreply.mock.invocationCallOrder[0]).toBeLessThan(mocks.sendText.mock.invocationCallOrder[0]);
@@ -604,7 +605,7 @@ describe('One answer at a time', () => {
 describe('The word that an answer is being written', () => {
   test('Writes nothing when the server says the answer is not this device\'s any more', async () => {
     const { handleAutoReplyMessage } = await start();
-    mocks.startAutoreply.mockResolvedValueOnce(false);
+    mocks.startAutoreply.mockResolvedValueOnce('left');
     claimWith(buildTask(1));
     claimWith(buildTask(2));
 
@@ -617,6 +618,27 @@ describe('The word that an answer is being written', () => {
     expect(getReports()).toEqual([{ notification_id: 2, status: 'sent', attempt: 1 }]);
     expect(getJournal('autoreply').map((entry) => entry.notificationId)).toEqual([2]);
     expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+  });
+
+  test('Writes nothing to a buyer who has had the one text already, and reports nothing', async () => {
+    const { handleAutoReplyMessage } = await start();
+    mocks.startAutoreply.mockResolvedValueOnce('repeat');
+    claimWith(buildTask(1));
+    claimWith(buildTask(2));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    // The server has closed the first answer itself. Nothing was sent, so the next one goes at once.
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getReports()).toEqual([{ notification_id: 2, status: 'sent', attempt: 1 }]);
+    // The journal alone tells the seller why the request got no answer, and whose it was
+    expect(getJournal('autoreply').map(({ notificationId, status, peerId }) => [notificationId, status, peerId]))
+      .toEqual([[1, 'repeat', '777'], [2, 'sent', '777']]);
+    // No mark of an answer on the notification, and no dialog for the folder
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+    expect(mocks.noteAnsweredChat).toHaveBeenCalledTimes(1);
   });
 
   test('Says it again when the server did not answer, and writes once it has', async () => {

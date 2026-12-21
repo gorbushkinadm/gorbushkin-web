@@ -2,7 +2,7 @@ import { getGlobal } from '../global';
 
 import type { ApiMessage } from '../api/types';
 import type {
-  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests,
+  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbStartOutcome,
 } from './types';
 
 import { pause } from '../util/schedulers';
@@ -643,7 +643,9 @@ async function runTask(
     const parts = splitText(task.text);
     if (!parts.length) return { status: 'failed', detail: 'empty_text', peerId };
 
-    if (!await confirmStart(task, claimRunId)) return undefined;
+    const start = await confirmStart(task, claimRunId, peerId);
+    if (start === 'repeat') noteRepeat(task, peerId);
+    if (start !== 'begun') return undefined;
 
     // The answer goes out behind the screen: the chat the seller has open stays open, and nothing of the
     // buyer's gets marked as read. Where it went shows in the chat list, the folder and the journal.
@@ -671,39 +673,52 @@ async function runTask(
   }
 }
 
-// The last step before the buyer is written to. The server is told "I am writing this answer now": until
-// then it may give the answer to another device, as it does when this one took it and fell asleep, and
-// after that it gives it to nobody. `false` when the answer is not to be written here.
-async function confirmStart(task: GbAutoreplyTask, claimRunId: number) {
+// The last step before the buyer is written to. The server is told "I am writing this answer now", and
+// to whom: until then it may give the answer to another device, as it does when this one took it and
+// fell asleep, and after that it gives it to nobody. Anything but `begun` means the answer is not to be
+// written here.
+async function confirmStart(task: GbAutoreplyTask, claimRunId: number, peerId: string): Promise<GbStartOutcome> {
   if (claimRunId !== runId) {
     leaveTask(task, 'skipped: stopped');
-    return false;
+    return 'left';
   }
   if (!getIsOnline()) {
     leaveTask(task, 'skipped: offline');
-    return false;
+    return 'left';
   }
   // A server that keeps no watch gave the answer for good
-  if (task.attempt === undefined) return true;
+  if (task.attempt === undefined) return 'begun';
 
   for (let i = 1; ; i++) {
     try {
-      const isOurs = await startAutoreply(task.notification_id, task.attempt);
-      if (!isOurs) logGb('Task is not ours any more', task.notification_id);
+      const outcome = await startAutoreply(task.notification_id, task.attempt, peerId);
+      if (outcome !== 'begun') logGb('Task is not to be written', task.notification_id, outcome);
 
-      return isOurs;
+      return outcome;
     } catch (err) {
       logGb('Start failed', task.notification_id, err);
       if (i >= START_TRIES) {
         // Whether the server has heard is not known, so the buyer is not written to. An answer the server
         // has not marked as begun it gives again once the time it is held for runs out.
         hold(FAILURE_HOLD_MS);
-        return false;
+        return 'left';
       }
 
       await pause(START_RETRY_DELAY_MS);
     }
   }
+}
+
+// The buyer has had the seller's one text not long enough ago. The server has closed the answer itself,
+// so there is nothing to report: the journal alone tells the seller why this request got no answer.
+function noteRepeat(task: GbAutoreplyTask, peerId: string) {
+  void addJournalEntry(getGlobal().currentUserId, {
+    date: Date.now(),
+    type: 'autoreply',
+    status: 'repeat',
+    notificationId: task.notification_id,
+    peerId,
+  });
 }
 
 // An answer that was taken and will not be written here. A server that keeps a watch gives it to whoever

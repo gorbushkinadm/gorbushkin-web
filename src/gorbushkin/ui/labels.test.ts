@@ -10,15 +10,19 @@ import {
   FOLDER_TITLE,
   formatClock,
   formatDateTime,
+  formatJournalTime,
   getCheckResultLabel,
   getDeviceClockWarning,
   getFolderStatusLabel,
   getIsFolderFailure,
   getIsJournalFailure,
+  getIsJournalSkip,
   getJournalEventLabel,
   getJournalOutcomeLabel,
   getMissedLabels,
   getPeerName,
+  getRecipientsLabel,
+  getRepeatPeriodOptions,
   getSaveErrorLabel,
   getScheduleClockLabel,
   getServiceStatus,
@@ -26,6 +30,7 @@ import {
   getStatsLabel,
   getStatsShortLabel,
   getStatusBarStatus,
+  JOURNAL_TIME_TITLE,
   pluralize,
   type ServiceStatus,
 } from './labels';
@@ -281,6 +286,24 @@ describe('Journal', () => {
     expect(getIsJournalFailure({ type: 'bindingFailed' })).toBe(true);
   });
 
+  test('Tells an answer left unwritten by the seller\'s own limit apart from a failure', () => {
+    const entry = { type: 'autoreply', status: 'repeat' };
+
+    expect(getJournalEventLabel(entry)).toBe('Автоответ');
+    expect(getJournalOutcomeLabel(entry)).toBe('Не отправлено: этот пользователь уже получал текст');
+    expect(getIsJournalSkip(entry)).toBe(true);
+    expect(getIsJournalFailure(entry)).toBe(false);
+  });
+
+  test('Takes nothing else for such an answer', () => {
+    expect(getIsJournalSkip({ type: 'autoreply', status: 'sent' })).toBe(false);
+    expect(getIsJournalSkip({ type: 'autoreply', status: 'failed' })).toBe(false);
+    expect(getIsJournalSkip({ type: 'autoreply' })).toBe(false);
+    // The word means it in an answer only
+    expect(getIsJournalSkip({ type: 'mark', status: 'repeat' })).toBe(false);
+    expect(getIsJournalFailure({ type: 'mark', status: 'repeat' })).toBe(true);
+  });
+
   test('Names the buyer by what is known of them', () => {
     expect(getPeerName({ firstName: 'Иван', lastName: 'Петров' }, '777')).toBe('Иван Петров');
     expect(getPeerName({ firstName: 'Иван' }, '777')).toBe('Иван');
@@ -297,6 +320,50 @@ describe('Journal', () => {
     expect(formatDateTime(date, 'UTC', true)).toBe('09:05:07 27.11');
     expect(formatDateTime(date, 'Asia/Tashkent')).toBe('14:05 27.11');
     expect(formatDateTime(Date.parse('2026-11-27T21:30:00Z'), 'Europe/Moscow')).toBe('00:30 28.11');
+  });
+
+  test('Writes its moments by the clock of Moscow, to the second, and says so over them', () => {
+    expect(formatJournalTime(Date.parse('2026-11-27T09:05:07Z'))).toBe('12:05:07 27.11');
+    // Past midnight in Moscow is the next day there
+    expect(formatJournalTime(Date.parse('2026-11-27T21:30:00Z'))).toBe('00:30:00 28.11');
+    expect(JOURNAL_TIME_TITLE).toBe('Время, мск');
+  });
+});
+
+describe('How often one buyer gets the one text', () => {
+  test('Offers periods that read on after "не чаще 1 раза в"', () => {
+    expect(getRepeatPeriodOptions(24)).toEqual([
+      { value: 1, label: 'час' },
+      { value: 3, label: '3 часа' },
+      { value: 6, label: '6 часов' },
+      { value: 12, label: '12 часов' },
+      { value: 24, label: 'сутки' },
+      { value: 72, label: '3 дня' },
+      { value: 168, label: 'неделю' },
+      { value: 336, label: '2 недели' },
+      { value: 720, label: '30 дней' },
+      { value: 2160, label: '90 дней' },
+      { value: 8760, label: 'год' },
+    ]);
+  });
+
+  test('Shows a limit that is none of its periods in hours, in its place among them', () => {
+    const options = getRepeatPeriodOptions(5);
+
+    expect(options.length).toBe(12);
+    expect(options.slice(1, 4)).toEqual([
+      { value: 3, label: '3 часа' }, { value: 5, label: '5 ч' }, { value: 6, label: '6 часов' },
+    ]);
+  });
+
+  test('Adds nothing for no limit', () => {
+    expect(getRepeatPeriodOptions(0).length).toBe(11);
+  });
+
+  test('Counts those the text has gone to', () => {
+    expect(getRecipientsLabel(0)).toBe('Список получателей пуст.');
+    expect(getRecipientsLabel(1)).toBe('Получателей в списке: 1.');
+    expect(getRecipientsLabel(1250)).toBe('Получателей в списке: 1250.');
   });
 });
 

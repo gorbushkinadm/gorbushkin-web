@@ -6,6 +6,7 @@ import type {
   GbClientSettings,
   GbFolderUpdate,
   GbIngestMessage,
+  GbStartOutcome,
 } from './types';
 
 import { GB_API_URL } from './config';
@@ -18,6 +19,7 @@ import {
   parseClientSettings,
   parseFolder,
   parseIngestResponse,
+  parseRecipientCount,
   parseWatchResponse,
 } from './parsers';
 import { clearJwt, getDeviceId, getJwt } from './storage';
@@ -29,6 +31,8 @@ const REBIND_COOLDOWN_MS = 10 * 60 * 1000;
 const STATUS_NO_ANSWER = 0;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_CONFLICT = 409;
+// What a refused start says when the buyer has had the seller's one text already
+const REASON_REPEAT = 'repeat';
 // The way of asking this client speaks: it keeps a watch, takes one answer at a time and says when it
 // begins to write it. A server that knows no protocols does not read the number.
 const PROTOCOL = 2;
@@ -47,11 +51,15 @@ export class GbApiError extends Error {
   // Sent with 429, can be fractional
   retryAfterSeconds?: number;
 
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  // A word of the server for the client to act on, where the status alone does not tell
+  reason?: string;
+
+  constructor(status: number, message: string, retryAfterSeconds?: number, reason?: string) {
     super(message);
     this.name = 'GbApiError';
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
   }
 }
 
@@ -133,20 +141,33 @@ export async function dismissMissed(watch: number) {
   await request('/api/client/autoreply/missed', { method: 'POST', body: { watch } });
 }
 
-// "I am writing this answer now", said before its first message goes. `false` when the answer is no
-// longer this device's to write. Safe to send again after a lost response.
-export async function startAutoreply(notificationId: number, attempt: number) {
+// "I am writing this answer now", said before its first message goes, with the buyer it goes to: the
+// server keeps the list of those the seller's one text has gone to, and knows a buyer by the id Telegram
+// gives them. Safe to send again after a lost response.
+export async function startAutoreply(notificationId: number, attempt: number, peerId: string): Promise<GbStartOutcome> {
   try {
     await request('/api/client/autoreply/start', {
       method: 'POST',
-      body: { notification_id: notificationId, attempt },
+      body: { notification_id: notificationId, attempt, peer_id: Number(peerId) },
     });
-    return true;
+    return 'begun';
   } catch (err) {
-    if (err instanceof GbApiError && err.status === STATUS_CONFLICT) return false;
+    if (err instanceof GbApiError && err.status === STATUS_CONFLICT) {
+      return err.reason === REASON_REPEAT ? 'repeat' : 'left';
+    }
 
     throw err;
   }
+}
+
+// How many buyers the one text of the seller has gone to. A server that keeps no such list answers 404.
+export async function fetchRecipientCount() {
+  return ensureParsed(parseRecipientCount(await request('/api/client/autoreply/recipients')));
+}
+
+// Empties that list: everybody gets the text again
+export async function clearRecipients() {
+  await request('/api/client/autoreply/recipients/clear', { method: 'POST' });
 }
 
 // The server answers a repeated report the same way, so it is safe to send again after a lost response
@@ -206,11 +227,12 @@ async function request(path: string, options: RequestOptions = {}, isRetry = fal
   }
 
   if (!response.ok) {
-    const { error, retry_after_seconds: retryAfterSeconds } = (payload || {}) as Record<string, unknown>;
+    const { error, retry_after_seconds: retryAfterSeconds, reason } = (payload || {}) as Record<string, unknown>;
     throw new GbApiError(
       response.status,
       typeof error === 'string' && error ? error : response.statusText,
       typeof retryAfterSeconds === 'number' ? retryAfterSeconds : undefined,
+      typeof reason === 'string' ? reason : undefined,
     );
   }
 

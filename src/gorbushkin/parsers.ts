@@ -82,7 +82,7 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
 
   const {
     autoreply_enabled: isAutoreplyEnabled, ingest_enabled: isIngestEnabled, folder_enabled: isFolderEnabled, timezone,
-    autoreply_mode: autoreplyMode, autoreply_text: autoreplyText,
+    autoreply_mode: autoreplyMode, autoreply_text: autoreplyText, autoreply_text_repeat_hours: repeatHours,
   } = value;
   const schedule = parseSchedule(value.schedule);
   if (
@@ -99,6 +99,10 @@ export function parseClientSettings(value: unknown): GbClientSettings | undefine
     ...((autoreplyMode === 'pricelist' || autoreplyMode === 'text') && {
       autoreply_mode: autoreplyMode,
       autoreply_text: typeof autoreplyText === 'string' ? autoreplyText : '',
+    }),
+    // A server that knows no limit of how often a buyer is written to sends no such key
+    ...(typeof repeatHours === 'number' && Number.isInteger(repeatHours) && repeatHours >= 0 && {
+      autoreply_text_repeat_hours: repeatHours,
     }),
     ingest_enabled: isIngestEnabled,
     // A server that knows no folders sends no such key, and the key stays absent here. `null` is an answer
@@ -202,6 +206,15 @@ export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | und
   }
 
   return results;
+}
+
+// How many buyers the one text of the seller has gone to
+export function parseRecipientCount(value: unknown): number | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const { count } = value;
+
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : undefined;
 }
 
 export function parseApprovedChatIds(value: unknown): number[] | undefined {

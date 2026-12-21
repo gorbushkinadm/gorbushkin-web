@@ -36,8 +36,10 @@
   line-height: 1.25rem;
 }
 
+// What the seller's own settings left undone is said in the journal in the colour of a note
 .label,
-.hint {
+.hint,
+.journalSkip {
   color: var(--color-text-secondary);
 }
 
@@ -77,6 +79,21 @@
     border-color: var(--color-primary);
     outline: none;
   }
+}
+
+// The tick that limits how often one buyer gets the text. A checkbox of the app is a list row with
+// margins of its own, as tall as one line of words: with the period under them it needs room of its own.
+.repeatOption {
+  margin: 0.75rem 0 0;
+  padding-block: 0.25rem;
+}
+
+// The period follows the words of the tick as the end of their sentence, in their line where it fits
+// and under them where it does not
+.repeatPeriod {
+  margin-block: 0.25rem;
+  margin-inline-start: 0.375rem;
+  vertical-align: middle;
 }
 
 .notice {
@@ -188,20 +205,28 @@
   color: var(--color-text-secondary);
 }
 
-// The journal has a window of its own, which scrolls as a whole
+// The journal has a window of its own, which scrolls as a whole. Two columns as wide as the longest
+// time, so that the title over the times stands over them.
 .journal {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 0.75rem;
+
   font-size: 0.875rem;
   line-height: 1.25rem;
 }
 
+// A row is only a pair of cells of that grid
 .journalRow {
-  display: flex;
-  gap: 0.75rem;
+  display: contents;
+}
+
+.journalTime,
+.journalText {
   padding: 0.25rem 0;
 }
 
 .journalTime {
-  flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
@@ -209,6 +234,13 @@
 .journalText {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+// What the columns hold, and by which clock the first one is
+.journalHead > * {
+  border-bottom: 1px solid var(--color-borders);
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
 }
 
 .journalDetail {

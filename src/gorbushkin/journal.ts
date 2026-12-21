@@ -2,6 +2,7 @@ import {
   createStore, delMany, entries, keys, set, type UseStore,
 } from 'idb-keyval';
 
+import { getDeviceClockLead } from './clock';
 import { logGb } from './log';
 
 const DB_NAME = 'gb-data';
@@ -10,12 +11,17 @@ const KEY_DATE_LENGTH = 15;
 const KEY_COUNTER_LENGTH = 6;
 // The journal is for looking back at the recent work, not an archive
 const ENTRY_LIMIT = 500;
+const SECOND_MS = 1000;
 
 export type GbJournalEntry = {
   // The account the entry is about. The browser keeps one journal, and another account must not see it.
   userId: string;
-  // Device clock in milliseconds, shown to the user only
+  // Device clock in milliseconds. The entries are kept in its order, whatever it shows.
   date: number;
+  // How far that clock was ahead of the real time when the entry was written, in milliseconds. The
+  // journal shows `date` less this: a laptop whose clock is hours off still writes when a thing happened.
+  // Absent from the entries written before the journal showed the time of Moscow.
+  lead?: number;
   type: string;
   status?: string;
   notificationId?: number;
@@ -36,15 +42,18 @@ export function addJournalListener(listener: NoneToVoidFunction) {
   };
 }
 
-export async function addJournalEntry(userId: string | undefined, entry: Omit<GbJournalEntry, 'userId'>) {
+export async function addJournalEntry(userId: string | undefined, entry: Omit<GbJournalEntry, 'userId' | 'lead'>) {
   if (!userId) return;
+
+  // To the second: the clock the lead is measured by is told in whole seconds
+  const lead = Math.round(getDeviceClockLead() / SECOND_MS) * SECOND_MS;
 
   // Keys sort by time, the counter separates entries of the same millisecond
   const date = String(entry.date).padStart(KEY_DATE_LENGTH, '0');
   const key = `${date}-${String(counter++).padStart(KEY_COUNTER_LENGTH, '0')}`;
 
   try {
-    await set(key, { ...entry, userId } satisfies GbJournalEntry, getStore());
+    await set(key, { ...entry, userId, lead } satisfies GbJournalEntry, getStore());
     await trimJournal();
   } catch (err) {
     // The journal is auxiliary: a browser without IndexedDB must not break the flow that writes to it
@@ -56,6 +65,12 @@ export async function addJournalEntry(userId: string | undefined, entry: Omit<Gb
 }
 
 // The latest entries of the account, the newest first
+// When the entry was written, by the real time. An entry that names no lead was written by this device
+// all the same, so the lead the device has now stands in for it.
+export function getJournalMoment({ date, lead }: Pick<GbJournalEntry, 'date' | 'lead'>, currentLead: number) {
+  return date - (lead ?? currentLead);
+}
+
 export async function getJournalEntries(userId: string, limit: number) {
   try {
     const stored = await entries<string, unknown>(getStore());

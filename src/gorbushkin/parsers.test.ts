@@ -12,6 +12,7 @@ import {
   parseClientSettings,
   parseFolder,
   parseIngestResponse,
+  parseRecipientCount,
   parseWatchResponse,
 } from './parsers';
 
@@ -113,6 +114,30 @@ describe('Client settings parsing', () => {
       .toEqual(SETTINGS);
   });
 
+  test.each([0, 1, 24, 8760])('Keeps how often one buyer gets the text: once in %s h', (hours) => {
+    const settings = {
+      ...SETTINGS, autoreply_mode: 'text', autoreply_text: 'Всё в наличии', autoreply_text_repeat_hours: hours,
+    };
+
+    expect(parseClientSettings(settings)).toEqual(settings);
+  });
+
+  test.each([
+    ['none', ''],
+    ['null', '"autoreply_text_repeat_hours":null,'],
+    ['a text', '"autoreply_text_repeat_hours":"24",'],
+    ['hours below nothing', '"autoreply_text_repeat_hours":-1,'],
+    ['a part of an hour', '"autoreply_text_repeat_hours":1.5,'],
+  ])('Has no such limit from a server that tells %s', (_, field) => {
+    const kept = { ...SETTINGS, autoreply_mode: 'text', autoreply_text: 'Всё в наличии' };
+    const raw: unknown = JSON.parse(JSON.stringify(kept).replace('{', `{${field}`));
+
+    const parsed = parseClientSettings(raw);
+
+    expect(parsed).toEqual(kept);
+    expect(parsed && 'autoreply_text_repeat_hours' in parsed).toBe(false);
+  });
+
   test('Reads a text that is not a text as none', () => {
     expect(parseClientSettings({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: 42 }))
       .toEqual({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: '' });
@@ -138,6 +163,19 @@ describe('Client settings parsing', () => {
 
     expect(parsed).toEqual(SETTINGS);
     expect(parsed && 'folder_enabled' in parsed).toBe(false);
+  });
+});
+
+describe('Count of those the one text has gone to', () => {
+  test('Reads the count', () => {
+    expect(parseRecipientCount({ count: 12 })).toBe(12);
+    expect(parseRecipientCount({ count: 0 })).toBe(0);
+  });
+
+  test.each([
+    'null', '"12"', '[12]', '{}', '{"count":"12"}', '{"count":-1}', '{"count":1.5}', '{"count":null}',
+  ])('Takes %s for no count', (json) => {
+    expect(parseRecipientCount(JSON.parse(json))).toBeUndefined();
   });
 });
 

@@ -19,6 +19,10 @@ type OwnProps = {
   title: string;
   text: string;
   option?: ConsentOption;
+  // What the button that agrees says. Most of what is asked here turns something on.
+  confirmLabel?: string;
+  // The button takes something away that cannot be put back
+  isDestructive?: boolean;
   onConfirm: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
 };
@@ -26,7 +30,7 @@ type OwnProps = {
 // The regular confirm dialog takes the caption of its second button from the language pack of Telegram.
 // What the seller agrees to is written in Russian, and so are both buttons.
 const ConsentDialog = ({
-  isOpen, title, text, option, onConfirm, onClose,
+  isOpen, title, text, option, confirmLabel = 'Включить', isDestructive, onConfirm, onClose,
 }: OwnProps) => {
   return (
     <Modal
@@ -48,8 +52,14 @@ const ConsentDialog = ({
         />
       )}
       <div className="dialog-buttons mt-2">
-        <Button className="confirm-dialog-button" isText inline onClick={onConfirm}>
-          Включить
+        <Button
+          className="confirm-dialog-button"
+          color={isDestructive ? 'danger' : undefined}
+          isText
+          inline
+          onClick={onConfirm}
+        >
+          {confirmLabel}
         </Button>
         <Button className="confirm-dialog-button" isText onClick={onClose}>
           Отмена

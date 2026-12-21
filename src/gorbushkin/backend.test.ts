@@ -205,11 +205,12 @@ describe('Answers of the server about the requests', () => {
     answerWith(JSON.stringify({ ok: true }));
     const { startAutoreply } = await import('./backend');
 
-    expect(await startAutoreply(1, 2)).toBe(true);
+    expect(await startAutoreply(1, 2, '777')).toBe('begun');
+    // The buyer goes as the number Telegram knows them by: the server keeps its list by it
     expect(getSent()).toEqual({
       url: 'https://api.example/api/client/autoreply/start',
       method: 'POST',
-      body: { notification_id: 1, attempt: 2 },
+      body: { notification_id: 1, attempt: 2, peer_id: 777 },
     });
   });
 
@@ -217,14 +218,36 @@ describe('Answers of the server about the requests', () => {
     answerWith(JSON.stringify({ error: 'the answer is not this device\'s to write' }), 409);
     const { startAutoreply } = await import('./backend');
 
-    expect(await startAutoreply(1, 2)).toBe(false);
+    expect(await startAutoreply(1, 2, '777')).toBe('left');
+  });
+
+  test('A buyer who has had the one text already is told apart from an answer that left', async () => {
+    answerWith(JSON.stringify({ error: 'the buyer has had the text', reason: 'repeat' }), 409);
+    const { startAutoreply } = await import('./backend');
+
+    expect(await startAutoreply(1, 2, '777')).toBe('repeat');
+  });
+
+  test('A refusal for a reason the client does not know is an answer that left', async () => {
+    answerWith(JSON.stringify({ error: 'no', reason: 'something_new' }), 409);
+    const { startAutoreply } = await import('./backend');
+
+    expect(await startAutoreply(1, 2, '777')).toBe('left');
   });
 
   test('A server that could not tell is a failure: nothing is written on its silence', async () => {
     answerWith(JSON.stringify({ error: 'internal error' }), 500);
     const { startAutoreply } = await import('./backend');
 
-    await expect(startAutoreply(1, 2)).rejects.toThrow();
+    await expect(startAutoreply(1, 2, '777')).rejects.toThrow();
+  });
+
+  // A word about a repeat counts only with the refusal it comes with
+  test('A failure that names a repeat is still a failure', async () => {
+    answerWith(JSON.stringify({ error: 'internal error', reason: 'repeat' }), 500);
+    const { startAutoreply } = await import('./backend');
+
+    await expect(startAutoreply(1, 2, '777')).rejects.toThrow();
   });
 
   test('A report names the taking it is about', async () => {
@@ -234,5 +257,55 @@ describe('Answers of the server about the requests', () => {
     await reportAutoreplyResult({ notification_id: 1, status: 'sent', attempt: 2 });
 
     expect(getSent().body).toEqual({ notification_id: 1, status: 'sent', attempt: 2 });
+  });
+});
+
+describe('The list of those the one text has gone to', () => {
+  test('Is counted by the server', async () => {
+    answerWith(JSON.stringify({ count: 12 }));
+    const { fetchRecipientCount } = await import('./backend');
+
+    expect(await fetchRecipientCount()).toBe(12);
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/recipients', method: 'GET', body: undefined,
+    });
+  });
+
+  test('An empty list is a count too', async () => {
+    answerWith(JSON.stringify({ count: 0 }));
+    const { fetchRecipientCount } = await import('./backend');
+
+    expect(await fetchRecipientCount()).toBe(0);
+  });
+
+  test.each([
+    ['a server that keeps no such list', JSON.stringify({ error: 'not found' }), 404],
+    ['an answer without the count', JSON.stringify({ ok: true }), 200],
+    ['a count that is no number', JSON.stringify({ count: '12' }), 200],
+    ['a count below nothing', JSON.stringify({ count: -1 }), 200],
+  ])('Is not told by %s', async (_, body, status) => {
+    answerWith(body, status);
+    const { fetchRecipientCount } = await import('./backend');
+
+    await expect(fetchRecipientCount()).rejects.toThrow();
+  });
+
+  test('Is emptied by a request that carries nothing but the seller', async () => {
+    answerWith(JSON.stringify({ ok: true, removed: 12 }));
+    const { clearRecipients } = await import('./backend');
+
+    await clearRecipients();
+
+    expect(getSent()).toEqual({
+      url: 'https://api.example/api/client/autoreply/recipients/clear', method: 'POST', body: undefined,
+    });
+    expect(new Headers(fetchMock.mock.lastCall![1].headers).get('Authorization')).toBe('Bearer jwt');
+  });
+
+  test('A server that did not empty it is a failure', async () => {
+    answerWith(JSON.stringify({ error: 'internal error' }), 500);
+    const { clearRecipients } = await import('./backend');
+
+    await expect(clearRecipients()).rejects.toThrow();
   });
 });

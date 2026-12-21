@@ -60,6 +60,10 @@ export type GbClientSettings = {
   autoreply_mode?: GbAutoreplyMode;
   // Kept in either mode, so that a seller who goes back to the prices does not type it again
   autoreply_text?: string;
+  // How often one buyer gets that text: not more than once in so many hours, 0 for no limit. The server
+  // checks it when the client says it begins to write. Absent when the server knows no such limit: then
+  // the client offers none, and a save leaves it out.
+  autoreply_text_repeat_hours?: number;
   ingest_enabled: boolean;
   // Whether the answered dialogs are gathered in a chat folder of Telegram. 'unasked' until the seller has
   // said yes or no, which is `null` on the wire. Absent when the server knows no folders: then the client
@@ -171,6 +175,11 @@ export type GbClaimResponse = {
 
 export type GbAutoreplyStatus =
   'sent' | 'buyer_not_found' | 'buyer_refused' | 'flood_wait' | 'spam_limited' | 'unknown' | 'failed';
+
+// What the server says when the client is about to write an answer. `begun`: write it. `left`: it is not
+// this device's to write any more. `repeat`: the buyer has had the seller's one text not long enough ago,
+// and the server has closed the answer, so nobody writes it and there is nothing to report.
+export type GbStartOutcome = 'begun' | 'left' | 'repeat';
 
 export type GbAutoreplyResult = {
   notification_id: number;

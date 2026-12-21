@@ -3,9 +3,19 @@ import { getGlobal } from '../../global';
 
 import { selectUser } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
-import { addJournalListener, type GbJournalEntry, getJournalEntries } from '../journal';
+import { getDeviceClockLead } from '../clock';
 import {
-  formatDateTime, getIsJournalFailure, getJournalEventLabel, getJournalOutcomeLabel, getPeerName,
+  addJournalListener, type GbJournalEntry, getJournalEntries, getJournalMoment,
+} from '../journal';
+import {
+  formatJournalTime,
+  getIsJournalFailure,
+  getIsJournalSkip,
+  getJournalEventLabel,
+  getJournalOutcomeLabel,
+  getPeerName,
+  JOURNAL_EVENT_TITLE,
+  JOURNAL_TIME_TITLE,
 } from './labels';
 
 import useLastCallback from '../../hooks/useLastCallback';
@@ -20,6 +30,8 @@ type JournalRow = {
   key: string;
   entry: GbJournalEntry;
   peerName: string;
+  // By the clock of Moscow, the one the hours of the answers are read by
+  time: string;
 };
 
 const ENTRY_LIMIT = 50;
@@ -31,11 +43,13 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
     const entries = currentUserId ? await getJournalEntries(currentUserId, ENTRY_LIMIT) : [];
     // The names are read once per load: the journal is a record, and a renamed buyer is not worth following
     const global = getGlobal();
+    const lead = getDeviceClockLead();
 
     setRows(entries.map((entry) => ({
       key: `${entry.date}:${entry.type}:${entry.notificationId ?? ''}`,
       entry,
       peerName: entry.peerId ? getPeerName(selectUser(global, entry.peerId), entry.peerId) : '',
+      time: formatJournalTime(getJournalMoment(entry, lead)),
     })));
   });
 
@@ -49,14 +63,20 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
     <div className={styles.section}>
       {rows.length ? (
         <div className={styles.journal}>
-          {rows.map(({ key, entry, peerName }) => (
+          <div className={buildClassName(styles.journalRow, styles.journalHead)}>
+            <span className={styles.journalTime}>{JOURNAL_TIME_TITLE}</span>
+            <span className={styles.journalText}>{JOURNAL_EVENT_TITLE}</span>
+          </div>
+          {rows.map(({
+            key, entry, peerName, time,
+          }) => (
             <div key={key} className={styles.journalRow}>
-              <span className={styles.journalTime}>{formatDateTime(entry.date, undefined, true)}</span>
+              <span className={styles.journalTime}>{time}</span>
               <span className={styles.journalText}>
                 {getJournalEventLabel(entry)}
                 {Boolean(peerName) && ` → ${peerName}`}
                 {': '}
-                <span className={buildClassName(getIsJournalFailure(entry) ? styles.failure : styles.success)}>
+                <span className={getOutcomeClassName(entry)}>
                   {getJournalOutcomeLabel(entry)}
                 </span>
                 {Boolean(entry.detail) && <span className={styles.journalDetail}>{entry.detail}</span>}
@@ -70,5 +90,13 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
     </div>
   );
 };
+
+// Green for what was done, red for what failed, and the colour of a note for what the seller's own
+// settings left undone
+function getOutcomeClassName(entry: GbJournalEntry) {
+  if (getIsJournalSkip(entry)) return styles.journalSkip;
+
+  return getIsJournalFailure(entry) ? styles.failure : styles.success;
+}
 
 export default memo(JournalSection);

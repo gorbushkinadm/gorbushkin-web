@@ -5,6 +5,8 @@ import {
 const mocks = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
   shouldFail: false,
+  // How far the clock of the device is ahead of the real time, in milliseconds
+  lead: 0,
 }));
 
 // IndexedDB keeps the records sorted by key, which is what the journal relies on
@@ -33,16 +35,21 @@ vi.mock('idb-keyval', () => {
   };
 });
 vi.mock('./log', () => ({ logGb: () => {} }));
+vi.mock('./clock', () => ({ getDeviceClockLead: () => mocks.lead }));
 
-const { addJournalEntry, addJournalListener, getJournalEntries } = await import('./journal');
+const {
+  addJournalEntry, addJournalListener, getJournalEntries, getJournalMoment,
+} = await import('./journal');
 
 const USER_ID = '7000000001';
 const OTHER_USER_ID = '7000000002';
 const NOW = Date.parse('2026-11-27T12:00:00Z');
+const HOUR_MS = 60 * 60 * 1000;
 
 beforeEach(() => {
   mocks.data.clear();
   mocks.shouldFail = false;
+  mocks.lead = 0;
 });
 
 describe('Journal', () => {
@@ -55,7 +62,7 @@ describe('Journal', () => {
 
     expect(entries.map(({ notificationId }) => notificationId)).toEqual([5, 4, 3]);
     expect(entries[0]).toEqual({
-      userId: USER_ID, date: NOW + 5, type: 'autoreply', notificationId: 5,
+      userId: USER_ID, date: NOW + 5, type: 'autoreply', notificationId: 5, lead: 0,
     });
   });
 
@@ -70,7 +77,34 @@ describe('Journal', () => {
     await addJournalEntry(USER_ID, { date: NOW, type: 'bound' });
     await addJournalEntry(OTHER_USER_ID, { date: NOW + 1, type: 'bindingFailed' });
 
-    expect(await getJournalEntries(USER_ID, 50)).toEqual([{ userId: USER_ID, date: NOW, type: 'bound' }]);
+    expect(await getJournalEntries(USER_ID, 50)).toEqual([{
+      userId: USER_ID, date: NOW, type: 'bound', lead: 0,
+    }]);
+  });
+
+  test('Writes how far the clock of the device was off, to the second, and keeps its own order', async () => {
+    // A laptop set ten hours ahead: its entries are dated ten hours ahead, and say so
+    mocks.lead = 10 * HOUR_MS + 400;
+    await addJournalEntry(USER_ID, { date: NOW + 10 * HOUR_MS, type: 'autoreply', notificationId: 1 });
+    // Its clock has been put right since
+    mocks.lead = 1300;
+    await addJournalEntry(USER_ID, { date: NOW + 5000, type: 'autoreply', notificationId: 2 });
+
+    const entries = await getJournalEntries(USER_ID, 50);
+
+    // By the clock of the device, as they are kept: an entry is not moved once it is written
+    expect(entries.map(({ notificationId, lead }) => [notificationId, lead]))
+      .toEqual([[1, 10 * HOUR_MS], [2, 1000]]);
+    expect(entries.map((entry) => getJournalMoment(entry, 0))).toEqual([NOW, NOW + 4000]);
+  });
+
+  test('Reads an entry that names no lead by the lead the device has now', () => {
+    // Written before the journal knew of the lead, by the same device
+    expect(getJournalMoment({ date: NOW + 10 * HOUR_MS }, 10 * HOUR_MS)).toBe(NOW);
+    expect(getJournalMoment({ date: NOW }, 0)).toBe(NOW);
+    // The lead of an entry is its own, whatever the device shows now
+    expect(getJournalMoment({ date: NOW + 10 * HOUR_MS, lead: 10 * HOUR_MS }, 0)).toBe(NOW);
+    expect(getJournalMoment({ date: NOW, lead: 0 }, 10 * HOUR_MS)).toBe(NOW);
   });
 
   test('Writes nothing while no account is signed in', async () => {

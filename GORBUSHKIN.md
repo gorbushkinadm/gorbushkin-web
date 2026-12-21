@@ -155,7 +155,13 @@ which one is shown:
   They are asked for while something shows them, the bar or the journal that is open: at once, after
   each answer of this tab and once a minute. A server that has no such route answers 404,
   and neither place then shows numbers. "Проверить сейчас" sends the sign of life without waiting for
-  the next round and tells how many requests it found; they are answered one by one.
+  the next round and tells how many requests it found; they are answered one by one. The time of a line
+  is the time of Moscow, the clock the hours of the answers are read by, and the title over the column
+  says so: "Время, мск". The record itself is kept by the clock of the device, in whose order it is
+  sorted, and every line keeps how far that clock was ahead of the real time when it was written (`lead`,
+  from `clock.ts`); the journal shows the one less the other (`getJournalMoment`), so a laptop whose clock
+  is hours off still shows when a thing happened. A line written before the journal kept the lead is read
+  by the lead the device has now.
 - "Настройки" turns the folder on and off and tells about the forwarding (`ui/GorbushkinPanel.tsx`). For
   an account that is not bound it has the button that binds it (`ui/BindingSection.tsx`); a bound account
   is shown nothing about the binding. A seller the server lists (`autoreply.one_text_allowed` of the
@@ -167,6 +173,19 @@ which one is shown:
   switch that took effect at once would start writing to everybody with whatever text was there.
   Nobody else is shown the choice, and a server that knows none sends no `autoreply_mode`, which the
   client then neither shows nor saves.
+- Under the one text the same seller sets how often one buyer gets it: the tick "Рассылать одному
+  пользователю не чаще 1 раза в" and the period that ends its sentence, from an hour to a year
+  (`getRepeatPeriodOptions` in `ui/labels.ts`; the server keeps hours, `autoreply_text_repeat_hours`, and
+  0 for no limit). It is saved by the same button as the text and kept when the seller goes back to the
+  prices. The server checks it, not the client: `startAutoreply` names the buyer by the id Telegram gives
+  them (`peer_id`), the server keeps the list of those the text has gone to, and when the buyer has had it
+  within the period it closes the answer itself and refuses the start with `"reason": "repeat"`. The
+  client then writes nothing, reports nothing, puts no mark, and leaves a line in the journal: "Не
+  отправлено: этот пользователь уже получал текст", in the colour of a note, for it is no failure. Under
+  the button the window tells how long that list is and offers "Очистить список получателей"
+  (`ui/OneTextRecipients.tsx`; `GET /api/client/autoreply/recipients`, `POST …/recipients/clear`), which
+  asks first: after it everybody gets the text again. A server that keeps no limit sends no
+  `autoreply_text_repeat_hours`, and the client then shows neither the tick nor the list.
 
 None of them shows the state of the service, of the server or of the bot: what holds the answers back is
 the line of the bar. The window opens in any tab; the strings of the module are in Russian and live in the

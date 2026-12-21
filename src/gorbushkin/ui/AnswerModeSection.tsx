@@ -13,6 +13,7 @@ import {
   getAnswerModeFormError,
   getIsAnswerModeFormChanged,
   getIsAnswerModeFormReady,
+  getIsRepeatLimitKnown,
 } from './answerModeForm';
 import {
   ANSWER_MODE_HINTS,
@@ -21,13 +22,19 @@ import {
   ANSWER_MODE_SAVED_LABEL,
   ANSWER_MODE_TITLE,
   ANSWER_TEXT_LABEL,
+  getRepeatPeriodOptions,
+  REPEAT_LIMIT_HINT,
+  REPEAT_LIMIT_LABEL,
+  REPEAT_PERIOD_LABEL,
 } from './labels';
 
 import useFlag from '../../hooks/useFlag';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import Button from '../../components/ui/Button';
+import Checkbox from '../../components/ui/Checkbox';
 import RadioGroup, { type IRadioOption } from '../../components/ui/RadioGroup';
+import OneTextRecipients from './OneTextRecipients';
 
 import styles from './GorbushkinModal.module.scss';
 
@@ -79,6 +86,14 @@ const AnswerModeSection = ({ settings, isSaving, onSave }: OwnProps) => {
     updateForm({ text: e.currentTarget.value });
   });
 
+  const handleRepeatCheck = useLastCallback((isRepeatLimited: boolean) => {
+    updateForm({ isRepeatLimited });
+  });
+
+  const handleRepeatHoursChange = useLastCallback((e: ChangeEvent<HTMLSelectElement>) => {
+    updateForm({ repeatHours: Number(e.currentTarget.value) });
+  });
+
   const handleSave = useLastCallback(async () => {
     setSaveError(undefined);
     unmarkSaved();
@@ -102,6 +117,8 @@ const AnswerModeSection = ({ settings, isSaving, onSave }: OwnProps) => {
   // The button that says so cannot be pressed, so it never says so over a choice that differs from the
   // kept one
   const isSavedShown = isSaved && !isChanged;
+  // The limit and its list belong to the one text, and to a server that keeps them
+  const isRepeatShown = form.mode === 'text' && getIsRepeatLimitKnown(settings);
 
   return (
     <div className={styles.section}>
@@ -123,6 +140,34 @@ const AnswerModeSection = ({ settings, isSaving, onSave }: OwnProps) => {
         />
       )}
       <p className={styles.hint}>{ANSWER_MODE_HINTS[form.mode]}</p>
+      {isRepeatShown && (
+        <>
+          {/* The period ends the sentence of the tick, so it stands in its line, wherever that line breaks */}
+          <Checkbox
+            className={styles.repeatOption}
+            label={(
+              <>
+                {REPEAT_LIMIT_LABEL}
+                <select
+                  className={`${styles.time} ${styles.repeatPeriod}`}
+                  aria-label={REPEAT_PERIOD_LABEL}
+                  value={String(form.repeatHours)}
+                  disabled={!form.isRepeatLimited}
+                  onChange={handleRepeatHoursChange}
+                >
+                  {/* The renderer gives a list its value before its options, so the chosen one says so itself */}
+                  {getRepeatPeriodOptions(form.repeatHours).map(({ value, label }) => (
+                    <option key={value} value={String(value)} selected={value === form.repeatHours}>{label}</option>
+                  ))}
+                </select>
+              </>
+            )}
+            checked={form.isRepeatLimited}
+            onCheck={handleRepeatCheck}
+          />
+          <p className={styles.hint}>{REPEAT_LIMIT_HINT}</p>
+        </>
+      )}
       {Boolean(formError || saveError) && <p className={styles.error}>{formError || saveError}</p>}
       <Button
         className={styles.button}
@@ -136,6 +181,7 @@ const AnswerModeSection = ({ settings, isSaving, onSave }: OwnProps) => {
       >
         {isSavedShown ? ANSWER_MODE_SAVED_LABEL : ANSWER_MODE_SAVE_LABEL}
       </Button>
+      {isRepeatShown && <OneTextRecipients />}
     </div>
   );
 };
