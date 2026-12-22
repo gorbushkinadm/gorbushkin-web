@@ -261,7 +261,7 @@ describe('Journal', () => {
     expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'limited', until }))
       .toBe('Telegram ограничил аккаунт до 00:16 23.12 мск');
     expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'limited' })).toBe('Telegram ограничил аккаунт');
-    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'open', until })).toBe('Срок ограничения бот не назвал');
+    expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'open', until })).toBe('Бот ограничений не назвал');
     expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'failed' })).toBe('Бот не ответил');
     expect(getJournalOutcomeLabel({ type: 'spamCheck', status: 'retry' }))
       .toBe('У аккаунта Telegram Premium: отклонённые ответы отправляются ещё раз, ответов:');

@@ -190,7 +190,7 @@ const MARK_JOURNAL_LABELS: Record<string, string> = {
 const SPAM_CHECK_JOURNAL_TYPE = 'spamCheck';
 const SPAM_CHECK_JOURNAL_LABELS: Record<string, string> = {
   limited: 'Telegram ограничил аккаунт',
-  open: 'Срок ограничения бот не назвал',
+  open: 'Бот ограничений не назвал',
   failed: 'Бот не ответил',
   retry: 'У аккаунта Telegram Premium: отклонённые ответы отправляются ещё раз, ответов:',
 };

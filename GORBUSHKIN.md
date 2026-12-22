@@ -78,10 +78,13 @@ languages or in figures, and in any other language by the nearest such day that 
 first; a clock of twelve hours; a zone like "UTC+3"; and no zone at all, when the date before the time
 leaves no doubt. An answer with no such moment ahead names no end. The client
 tells the server what it found, the text of the bot and whether the account has Telegram Premium
-(`reportSpamCheck`), and the server decides: a pause until the time the bot named; a pause by its own
-steps when the bot named none or did not answer; or, for an account with Premium, the refused answers
-once more. For such an account a `/start` to the bot lifts the limit a few times a day whatever the bot
-says (the seller's observation, which Telegram documents nowhere), so the server gives the last refused
+(`reportSpamCheck`), and the server decides: a pause until the time the bot named; no pause at all when
+the bot found no limit, since Telegram refuses some buyers of an account that is free (those who take
+messages from their contacts only), and the server then counts anew, of the buyers refused after that
+word; a pause by its own steps when the bot did not answer; or, for an account with Premium whose bot
+named a limit or kept silent, the refused answers
+once more. For such an account a `/start` to the bot lifts the limit a few times a day even as the bot
+says it is limited (the seller's observation, which Telegram documents nowhere), so the server gives the last refused
 answers back, the client takes them before anything new like any request that waits, and only when they
 are all refused again does the pause begin. Every `/start` counts, so the client is careful with them:
 an answer of the bot not older than two minutes is read instead of writing again (the page was reloaded
