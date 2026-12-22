@@ -188,8 +188,19 @@ describe('Answers of the server about the requests', () => {
     expect(getSent()).toEqual({
       url: 'https://api.example/api/client/autoreply/watch',
       method: 'POST',
-      // The way of asking tells the server that this client can be sent to @SpamBot
-      body: { device_id: 'device', protocol: 3 },
+      // The way of asking tells the server that this client can be sent to @SpamBot. The rest is for what
+      // the bot tells the seller: the kind of the client, and whether its page is on the screen.
+      body: {
+        device_id: 'device', protocol: 3, mobile: false, hidden: false,
+      },
+    });
+    // A page that leaves the screen says so on its way out, and the browser must let that request finish
+    expect(fetchMock.mock.lastCall![1].keepalive).toBe(true);
+
+    answerWith(JSON.stringify({ reason: '', watch: 7, live: 0 }));
+    await keepWatch(true);
+    expect(getSent().body).toEqual({
+      device_id: 'device', protocol: 3, mobile: false, hidden: true,
     });
   });
 

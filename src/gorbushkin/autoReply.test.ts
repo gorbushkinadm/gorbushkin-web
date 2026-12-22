@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   getServerConfig: vi.fn(),
   getServerSettings: vi.fn(),
   handleMarkMessage: vi.fn(),
+  isMobile: false,
   keepWatch: vi.fn(),
   noteAnswered: vi.fn(),
   noteAnsweredChat: vi.fn(),
@@ -39,6 +40,11 @@ const mocks = vi.hoisted(() => ({
   stopMarks: vi.fn(),
 }));
 
+vi.mock('../util/browser/windowEnvironment', () => ({
+  get IS_MOBILE() {
+    return mocks.isMobile;
+  },
+}));
 vi.mock('../global', () => ({
   getGlobal: () => ({ currentUserId: '1000' }),
   getActions: () => ({ openChat: mocks.openChat }),
@@ -188,6 +194,11 @@ function showPage() {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
+function hidePage() {
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
 function defer<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
@@ -254,6 +265,8 @@ beforeEach(() => {
   mocks.getJwt.mockReturnValue('jwt');
   mocks.getServerConfig.mockReturnValue(CONFIG);
   mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+  mocks.isMobile = false;
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 });
 
 afterEach(() => {
@@ -1101,6 +1114,96 @@ describe('The watch', () => {
     showPage();
     await drain();
     expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+  });
+
+  test('On a computer a tab that is hidden says nothing of it at once, and goes on saying it is alive', async () => {
+    await start();
+    await advance(31000);
+
+    hidePage();
+    await drain();
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+
+    // The minute comes: the tab is alive, and says where it is
+    await advance(29000);
+    expect(mocks.keepWatch.mock.calls).toEqual([[true]]);
+  });
+
+  test('A page in a phone tells the server at once that it has left the screen, and that it is back', async () => {
+    mocks.isMobile = true;
+    await start({ isFirstKept: true });
+    expect(mocks.keepWatch.mock.calls).toEqual([[false]]);
+
+    // Seconds after the last sign of life: for anything else that would be too soon
+    await advance(5000);
+    hidePage();
+    await drain();
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [true]]);
+
+    // The seller is looking at the page again before the minute the server waits is out
+    await advance(5000);
+    showPage();
+    await drain();
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [true], [false]]);
+  });
+
+  test('A page in a phone that is still running off the screen goes on saying so', async () => {
+    mocks.isMobile = true;
+    await start();
+
+    hidePage();
+    await advance(2 * MINUTE_MS);
+
+    expect(mocks.keepWatch.mock.calls).toEqual([[true], [true], [true]]);
+  });
+
+  test('What the page in a phone became while a sign of life was on its way is said after it', async () => {
+    mocks.isMobile = true;
+    await start();
+    const watch = defer<GbWatchResponse>();
+    mocks.keepWatch.mockReturnValueOnce(watch.promise);
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch.mock.calls).toEqual([[false]]);
+
+    hidePage();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    watch.resolve(QUIET);
+    await drain();
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [true]]);
+  });
+
+  test('A page in a phone that left the screen and came back within one request owes one sign of life', async () => {
+    mocks.isMobile = true;
+    await start();
+    const watch = defer<GbWatchResponse>();
+    mocks.keepWatch.mockReturnValueOnce(watch.promise);
+    await advance(MINUTE_MS);
+
+    hidePage();
+    showPage();
+    watch.resolve(QUIET);
+    await drain();
+
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [false]]);
+  });
+
+  test('A page in a phone says nothing of the screen while it could not answer, nor once stopped', async () => {
+    mocks.isMobile = true;
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
+    const { stopAutoReply } = await start();
+
+    hidePage();
+    showPage();
+    await drain();
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true });
+    stopAutoReply();
+    hidePage();
+    await drain();
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
   });
 
   test.each([

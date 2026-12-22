@@ -1,5 +1,6 @@
 import { memo } from '../../lib/teact/teact';
 
+import buildClassName from '../../util/buildClassName';
 import { MODULE_VIEW_TITLES, type ModuleView } from './labels';
 
 import Modal from '../../components/ui/Modal';
@@ -22,7 +23,7 @@ type OwnProps = {
 const GorbushkinModal = ({ isOpen, view, onClose }: OwnProps) => {
   return (
     <Modal
-      className={styles.window}
+      className={buildClassName(styles.window, view === 'journal' && styles.wide)}
       isOpen={isOpen}
       title={MODULE_VIEW_TITLES[view]}
       hasCloseButton

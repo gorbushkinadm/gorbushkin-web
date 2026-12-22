@@ -11,6 +11,7 @@ import type {
 } from './types';
 
 import { GB_API_URL } from './config';
+import { IS_MOBILE } from '../util/browser/windowEnvironment';
 import {
   parseApprovedChatIds,
   parseAuthResponse,
@@ -43,6 +44,8 @@ const PROTOCOL = 3;
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT';
   body?: unknown;
+  // The browser lets the request finish after the page has left the screen or been closed
+  shouldOutliveThePage?: true;
   // The two ways to sign in are the only endpoints that work without a JWT
   isPublic?: true;
 };
@@ -134,10 +137,16 @@ export async function claimAutoreply(claim: GbClaimRequest) {
 }
 
 // The sign of life of a client that can answer now. The server answers with what waits for it.
-export async function keepWatch() {
+// The server is told what kind of client this is, for what the bot tells the seller: a page in a phone
+// stops answering once it is off the screen, and one on a computer goes on in a hidden tab.
+export async function keepWatch(isHidden = false) {
   const payload = await request('/api/client/autoreply/watch', {
     method: 'POST',
-    body: { device_id: getDeviceId(), protocol: PROTOCOL },
+    body: {
+      device_id: getDeviceId(), protocol: PROTOCOL, mobile: IS_MOBILE, hidden: isHidden,
+    },
+    // A page that leaves the screen says so on its way out
+    shouldOutliveThePage: true,
   });
   return ensureParsed(parseWatchResponse(payload));
 }
@@ -216,7 +225,9 @@ export async function sendIngestMessages(messages: GbIngestMessage[]) {
 async function request(path: string, options: RequestOptions = {}, isRetry = false): Promise<unknown> {
   if (!GB_API_URL) throw new GbApiError(STATUS_NO_ANSWER, '`VITE_GB_API_URL` is not set');
 
-  const { method = 'GET', body, isPublic } = options;
+  const {
+    method = 'GET', body, isPublic, shouldOutliveThePage,
+  } = options;
   const { currentUserId } = getGlobal();
   const jwt = !isPublic && currentUserId ? getJwt(currentUserId) : undefined;
   if (!isPublic && !jwt) throw new GbApiError(STATUS_UNAUTHORIZED, 'Not bound to the bot');
@@ -231,6 +242,7 @@ async function request(path: string, options: RequestOptions = {}, isRetry = fal
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      keepalive: shouldOutliveThePage,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {

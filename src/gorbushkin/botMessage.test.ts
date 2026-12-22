@@ -130,4 +130,17 @@ describe('Bot notification parsing', () => {
     });
     expect(parseBotMessage({ id: 6, content: {} }).links).toEqual([]);
   });
+
+  // What the bot tells the seller about his answers (a pause, a client that is not heard from) names the
+  // address of the client written out, in bold under a title. Telegram marks such an address as a link of its
+  // own kind, which is not a link under other words: the message is no request, and nothing is asked about it.
+  test('Finds nothing in a message of the bot about the answers themselves', () => {
+    const text = 'Автоответы не работают: клиент не на связи\n\nоткройте вкладку: https://regorbushkinbot.ru';
+    const message = buildMessage(text, [
+      { type: ApiMessageEntityTypes.Bold, offset: 0, length: 41 },
+      { type: ApiMessageEntityTypes.Url, offset: text.indexOf('https'), length: 25 },
+    ], []);
+
+    expect(parseBotMessage(message).links).toEqual([]);
+  });
 });

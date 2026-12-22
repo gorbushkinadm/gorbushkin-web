@@ -29,7 +29,24 @@ the seller's back (`autoReply.ts`). While the service can answer it tells the se
 (`keepWatch` of `backend.ts`): when it starts, once a minute, when the connection with Telegram or the
 settings of the server return, and when the page is shown again, never twice within half a minute. The
 server counts the time the clients of a seller answer without a break, the watch, and its answer to the
-sign of life says two things:
+sign of life says two things (below).
+
+The sign of life also tells the server what kind of client this is: `mobile`, a page in a phone's browser
+(`IS_MOBILE`), and `hidden`, a page that is off the screen at that moment. The server uses them for what
+the bot tells the seller. When no client of his gives a sign of life for three minutes while answers are
+due, the bot writes to him that nobody answers and how to wake the tab, pins that message, and writes
+again when a client is back. A tab on a computer goes on in the background, so only its silence counts. A
+phone stops a page it does not show, so a page in a phone says at once that it has left the screen
+(`handleVisibilityChange`; the request is sent with `keepalive`, so that the browser lets it finish), and
+the bot writes after a minute of that unless a client on a computer is working. It says as promptly that
+it is back, whatever it sent a moment ago: said late, the minute would run out over a seller who is
+looking at the page. A page that changes while a sign of life is on its way says so right after it. The
+bot also tells the seller of a pause of the answers and of its end. Those messages of the bot carry no
+link under other words and no button, which is what a request to answer is known by (`botMessage.ts`), so
+the client takes none of them for one. All of this is the server's, `notification_api/client_alerts.go`
+of the bot's repository; the client only sends the two fields.
+
+What the answer of the server says:
 
 - How many requests wait since the watch began (`live`). Some notifications never reach the tab that
   answers: another tab was taking the connection over, the page was being reloaded, Telegram did not
@@ -78,10 +95,11 @@ languages or in figures, and in any other language by the nearest such day that 
 first; a clock of twelve hours; a zone like "UTC+3"; and no zone at all, when the date before the time
 leaves no doubt. An answer with no such moment ahead names no end. The client
 tells the server what it found, the text of the bot and whether the account has Telegram Premium
-(`reportSpamCheck`), and the server decides: a pause until the time the bot named; no pause at all when
+(`reportSpamCheck`), and the server decides: a pause until the time the bot named, which is no pause when
+that time has come already and one of seconds when it is seconds away; no pause at all when
 the bot found no limit, since Telegram refuses some buyers of an account that is free (those who take
-messages from their contacts only), and the server then counts anew, of the buyers refused after that
-word; a pause by its own steps when the bot did not answer; or, for an account with Premium whose bot
+messages from their contacts only), and the server then counts anew, leaving the buyers it has just asked
+the bot about out of that one count; a pause by its own steps when the bot did not answer; or, for an account with Premium whose bot
 named a limit or kept silent, the refused answers
 once more. For such an account a `/start` to the bot lifts the limit a few times a day even as the bot
 says it is limited (the seller's observation, which Telegram documents nowhere), so the server gives the last refused
@@ -181,7 +199,9 @@ which one is shown:
   minutes away from the server's is told so, "Часы этого устройства спешат на 10 ч. …"
   (`getDeviceClockWarning` in `ui/labels.ts`): the hours open and close by the real time, at other
   moments than such a device shows.
-- "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), and above it how many
+- "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), in a window wider than
+  the other two wherever the screen is wider than a phone's (`.wide` of `GorbushkinModal.module.scss`, up
+  to 60rem against 35rem): its lines are text, and in the narrow window most of them wrapped. Above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
   They are asked for while something shows them, the bar or the journal that is open: at once, after

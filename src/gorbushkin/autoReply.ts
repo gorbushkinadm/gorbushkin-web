@@ -5,6 +5,7 @@ import type {
   GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbSpamCheckReport, GbStartOutcome,
 } from './types';
 
+import { IS_MOBILE } from '../util/browser/windowEnvironment';
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
 import { findNotification, resetAnswerMarks } from './answerMark';
@@ -168,6 +169,8 @@ let watchInterval: number | undefined;
 // Device clock: the one that goes on while the tab sleeps
 let lastWatchAt: number | undefined;
 let watchRequest: Promise<CheckResult | undefined> | undefined;
+// A page in a phone has left the screen or come back while a sign of life was on its way: the next one is owed
+let isPageUntold = false;
 let wasEnabled = false;
 
 // The server state is read every few minutes, which is also when the reports that did not get through go again
@@ -232,6 +235,7 @@ export function stopAutoReply() {
   lastWatchAt = undefined;
   // An answer of the server that is still on its way belongs to the run that has ended
   watchRequest = undefined;
+  isPageUntold = false;
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   resetBuyerSearch();
   resetAnswerMarks();
@@ -329,8 +333,22 @@ function handleMinute() {
 }
 
 // A tab the browser had put to sleep, or a phone taken out of the pocket: the seller is looking at the page
-// again, and what was missed is asked about now and not when the next minute comes
+// again, and what was missed is asked about now and not when the next minute comes.
+//
+// A page in a phone says more: that it has left the screen, and that it is back. A phone stops the page it
+// does not show, so the server waits a minute after the first and has the bot tell the seller that nobody
+// answers. Both are said at once, however lately the server was told of this client: the second said late
+// would let that minute run out over a seller who is looking at the page.
 function handleVisibilityChange() {
+  if (IS_MOBILE) {
+    if (watchRequest) {
+      // What the request on its way says of the page is old by now: said after it
+      isPageUntold = true;
+      return;
+    }
+    void keepWatching(true);
+    return;
+  }
   if (document.visibilityState === 'visible') void keepWatching();
 }
 
@@ -347,7 +365,12 @@ function keepWatching(isForced = false): Promise<CheckResult | undefined> {
 
   lastWatchAt = Date.now();
   const request = askWatch().finally(() => {
-    if (watchRequest === request) watchRequest = undefined;
+    if (watchRequest !== request) return;
+    watchRequest = undefined;
+    if (isPageUntold) {
+      isPageUntold = false;
+      void keepWatching(true);
+    }
   });
   watchRequest = request;
 
@@ -359,7 +382,7 @@ async function askWatch(): Promise<CheckResult | undefined> {
 
   let response;
   try {
-    response = await keepWatch();
+    response = await keepWatch(document.visibilityState === 'hidden');
   } catch (err) {
     logGb('Watch failed', err);
     return { taskCount: 0, error: getErrorText(err) };

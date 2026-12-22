@@ -10,6 +10,17 @@
   }
 }
 
+// The journal is lines of text, and in a window as narrow as the others most of them wrap. Where the screen
+// has the room, its window takes it. A phone has none to give: there the window is as wide as the screen
+// already.
+.window.wide {
+  @media (min-width: 601px) {
+    :global(.modal-dialog) {
+      max-width: min(60rem, calc(100vw - 4rem));
+    }
+  }
+}
+
 .section {
   margin-bottom: 1.5rem;
 }
