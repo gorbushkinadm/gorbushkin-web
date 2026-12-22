@@ -194,14 +194,16 @@ describe('Answers of the server about the requests', () => {
         device_id: 'device', protocol: 3, mobile: false, hidden: false,
       },
     });
-    // A page that leaves the screen says so on its way out, and the browser must let that request finish
-    expect(fetchMock.mock.lastCall![1].keepalive).toBe(true);
+    // An ordinary sign of life is an ordinary request
+    expect(fetchMock.mock.lastCall![1].keepalive).toBeUndefined();
 
     answerWith(JSON.stringify({ reason: '', watch: 7, live: 0 }));
     await keepWatch(true);
     expect(getSent().body).toEqual({
       device_id: 'device', protocol: 3, mobile: false, hidden: true,
     });
+    // A page that leaves the screen says so on its way out, and the browser must let that request finish
+    expect(fetchMock.mock.lastCall![1].keepalive).toBe(true);
   });
 
   test('A claim and a sign of life can send the client to @SpamBot', async () => {

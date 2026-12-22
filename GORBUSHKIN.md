@@ -37,11 +37,16 @@ the bot tells the seller. When no client of his gives a sign of life for three m
 due, the bot writes to him that nobody answers and how to wake the tab, pins that message, and writes
 again when a client is back. A tab on a computer goes on in the background, so only its silence counts. A
 phone stops a page it does not show, so a page in a phone says at once that it has left the screen
-(`handleVisibilityChange`; the request is sent with `keepalive`, so that the browser lets it finish), and
-the bot writes after a minute of that unless a client on a computer is working. It says as promptly that
-it is back, whatever it sent a moment ago: said late, the minute would run out over a seller who is
-looking at the page. A page that changes while a sign of life is on its way says so right after it. The
-bot also tells the seller of a pause of the answers and of its end. Those messages of the bot carry no
+(`handleVisibilityChange`; that request alone is sent with `keepalive`, so that the browser lets it
+finish), and the bot writes after a minute of that unless a client on a computer is working. It says as
+promptly that it is back, whatever it sent a moment ago: said late, the minute would run out over a seller
+who is looking at the page. What cannot be said at once is owed (`isPageUntold`): a page that changes
+while a sign of life is on its way says so right after it, and one that comes back while the connection
+with Telegram is down, which a phone drops for a page it does not show, says so as soon as it is up. A
+sign of life the server did not get is sent once more ten seconds later (`retryWatch`), and after a
+second failure the next one goes with the minute: in a tab the browser slows down two minutes may pass
+between two signs of life as it is, and one of them lost would otherwise look like a client that is gone.
+The bot also tells the seller of a pause of the answers and of its end. Those messages of the bot carry no
 link under other words and no button, which is what a request to answer is known by (`botMessage.ts`), so
 the client takes none of them for one. All of this is the server's, `notification_api/client_alerts.go`
 of the bot's repository; the client only sends the two fields.

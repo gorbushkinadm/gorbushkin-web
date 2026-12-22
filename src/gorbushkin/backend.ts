@@ -145,8 +145,9 @@ export async function keepWatch(isHidden = false) {
     body: {
       device_id: getDeviceId(), protocol: PROTOCOL, mobile: IS_MOBILE, hidden: isHidden,
     },
-    // A page that leaves the screen says so on its way out
-    shouldOutliveThePage: true,
+    // A page that leaves the screen says so on its way out. Only that request is marked: no browser is
+    // known to refuse the mark, and none is trusted with every sign of life of every client.
+    ...(isHidden && { shouldOutliveThePage: true as const }),
   });
   return ensureParsed(parseWatchResponse(payload));
 }

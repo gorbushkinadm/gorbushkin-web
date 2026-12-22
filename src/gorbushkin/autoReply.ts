@@ -65,6 +65,8 @@ const DEFAULT_MAX_AGE_SECONDS = 15 * 60;
 const WATCH_INTERVAL_MS = 60000;
 // Several reasons to say it can come at once: a reconnect, the settings read again, the minute that has passed
 const WATCH_MIN_GAP_MS = 30000;
+// A sign of life the server did not get is sent once more after this long
+const WATCH_RETRY_MS = 10000;
 // The first way of asking in which the server keeps a watch
 const WATCH_PROTOCOL = 2;
 // How long the word of @SpamBot is kept for a server that could not be told it. Every `/start` counts
@@ -171,6 +173,9 @@ let lastWatchAt: number | undefined;
 let watchRequest: Promise<CheckResult | undefined> | undefined;
 // A page in a phone has left the screen or come back while a sign of life was on its way: the next one is owed
 let isPageUntold = false;
+let watchRetryTimeout: number | undefined;
+// The sign of life sent again has failed as well: the next one goes with the minute
+let isWatchRetried = false;
 let wasEnabled = false;
 
 // The server state is read every few minutes, which is also when the reports that did not get through go again
@@ -236,6 +241,9 @@ export function stopAutoReply() {
   // An answer of the server that is still on its way belongs to the run that has ended
   watchRequest = undefined;
   isPageUntold = false;
+  clearTimeout(watchRetryTimeout);
+  watchRetryTimeout = undefined;
+  isWatchRetried = false;
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   resetBuyerSearch();
   resetAnswerMarks();
@@ -338,15 +346,13 @@ function handleMinute() {
 // A page in a phone says more: that it has left the screen, and that it is back. A phone stops the page it
 // does not show, so the server waits a minute after the first and has the bot tell the seller that nobody
 // answers. Both are said at once, however lately the server was told of this client: the second said late
-// would let that minute run out over a seller who is looking at the page.
+// would let that minute run out over a seller who is looking at the page. What cannot be said at once is
+// owed: it is said after the request that is on its way, whose word of the page is old by now, or when the
+// connection with Telegram is back, which a phone drops for a moment as often as not while the page is away.
 function handleVisibilityChange() {
   if (IS_MOBILE) {
-    if (watchRequest) {
-      // What the request on its way says of the page is old by now: said after it
-      isPageUntold = true;
-      return;
-    }
-    void keepWatching(true);
+    isPageUntold = true;
+    void keepWatching();
     return;
   }
   if (document.visibilityState === 'visible') void keepWatching();
@@ -359,22 +365,36 @@ function handleVisibilityChange() {
 function keepWatching(isForced = false): Promise<CheckResult | undefined> {
   if (watchRequest) return watchRequest;
   if (!isRunning || !getIsOnline() || !getKeepsWatch() || !getMayAnswer()) return Promise.resolve(undefined);
-  if (!isForced && lastWatchAt !== undefined && Date.now() - lastWatchAt < WATCH_MIN_GAP_MS) {
+  if (!isForced && !isPageUntold && lastWatchAt !== undefined && Date.now() - lastWatchAt < WATCH_MIN_GAP_MS) {
     return Promise.resolve(undefined);
   }
 
+  // The request says where the page is as it leaves
+  isPageUntold = false;
   lastWatchAt = Date.now();
   const request = askWatch().finally(() => {
     if (watchRequest !== request) return;
     watchRequest = undefined;
-    if (isPageUntold) {
-      isPageUntold = false;
-      void keepWatching(true);
-    }
+    if (isPageUntold) void keepWatching();
   });
   watchRequest = request;
 
   return request;
+}
+
+// A sign of life that the server did not get is sent once more in a few seconds, and not left for the next
+// minute. After three minutes of silence the server has the bot tell the seller that his client is gone,
+// and in a tab the browser slows down two minutes may pass between two signs of life as it is. Once only:
+// a server that is down is not asked more often for being down.
+function retryWatch() {
+  if (isWatchRetried) return;
+
+  isWatchRetried = true;
+  clearTimeout(watchRetryTimeout);
+  watchRetryTimeout = window.setTimeout(() => {
+    watchRetryTimeout = undefined;
+    void keepWatching(true);
+  }, WATCH_RETRY_MS);
 }
 
 async function askWatch(): Promise<CheckResult | undefined> {
@@ -385,9 +405,11 @@ async function askWatch(): Promise<CheckResult | undefined> {
     response = await keepWatch(document.visibilityState === 'hidden');
   } catch (err) {
     logGb('Watch failed', err);
+    if (currentRunId === runId) retryWatch();
     return { taskCount: 0, error: getErrorText(err) };
   }
   if (currentRunId !== runId) return undefined;
+  isWatchRetried = false;
 
   const { reason, live } = response;
   noteReason(reason, response.paused_until);

@@ -1189,6 +1189,81 @@ describe('The watch', () => {
     expect(mocks.keepWatch.mock.calls).toEqual([[false], [false]]);
   });
 
+  test('A page in a phone that comes back with no connection says so as soon as there is one', async () => {
+    mocks.isMobile = true;
+    await start({ isFirstKept: true });
+    await advance(5000);
+    hidePage();
+    await drain();
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [true]]);
+
+    // A phone drops the connection of a page it does not show, and has not got it back as the page is shown
+    mocks.getIsOnline.mockReturnValue(false);
+    await advance(5000);
+    showPage();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+
+    // Seconds after the last sign of life, which for any other reason would be too soon
+    await advance(3000);
+    setIsOnline(true);
+    await drain();
+    expect(mocks.keepWatch.mock.calls).toEqual([[false], [true], [false]]);
+
+    // It was owed once
+    await advance(3000);
+    setIsOnline(true);
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(3);
+  });
+
+  test('A sign of life the server did not get is sent once more in ten seconds, and only once', async () => {
+    await start({ isFirstKept: true });
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+
+    mocks.keepWatch.mockRejectedValueOnce(new Error('no answer'));
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+    await advance(9000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+    await advance(1000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(3);
+
+    // The server is down for longer: the second try fails as well, and the next one comes with the minute
+    mocks.keepWatch.mockRejectedValue(new Error('no answer'));
+    await advance(50000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(4);
+    await advance(10000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(5);
+    await advance(40000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(5);
+    await advance(10000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(6);
+    await advance(30000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(6);
+
+    // It answers again, and a failure after that is tried again like the first
+    mocks.keepWatch.mockResolvedValue(QUIET);
+    await advance(30000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(7);
+    mocks.keepWatch.mockRejectedValueOnce(new Error('no answer'));
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(8);
+    await advance(10000);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(9);
+  });
+
+  test('A sign of life is not sent again for a service that has been stopped', async () => {
+    const { stopAutoReply } = await start({ isFirstKept: true });
+    mocks.keepWatch.mockRejectedValueOnce(new Error('no answer'));
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+
+    stopAutoReply();
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
+  });
+
   test('A page in a phone says nothing of the screen while it could not answer, nor once stopped', async () => {
     mocks.isMobile = true;
     mocks.getServerSettings.mockReturnValue({ autoreply_enabled: false });
