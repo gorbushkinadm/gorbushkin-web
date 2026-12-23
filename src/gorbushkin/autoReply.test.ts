@@ -2919,6 +2919,60 @@ describe('The first minute after a pause, and after the hours have opened', () =
     expect(mocks.keepWatch).toHaveBeenCalledTimes(6);
   });
 
+  // The bar went on saying that the answers work until the settings were next read, minutes later
+  test('A server that goes on refusing has its clock and settings read anew, once', async () => {
+    const paused = { reason: 'paused' as const, live: 0, paused_until: getIso(Date.now() + 90000) };
+    mocks.keepWatch.mockResolvedValue(paused);
+    await start({ isFirstKept: true });
+    mocks.refreshServerState.mockClear();
+
+    // The end of the pause by this clock and four tries after it: a moment between the two clocks
+    // may still be all there is to it
+    await advance(99999);
+    expect(mocks.refreshServerState).not.toHaveBeenCalled();
+
+    await advance(2001);
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+
+    // The minutes that follow are refused the same, and nothing more is read for them
+    await advance(5 * MINUTE_MS);
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+  });
+
+  // The seller has changed the hours in another browser, and this one goes by the copy it has
+  test('Hours the server keeps closed while this client has them open are read anew', async () => {
+    vi.setSystemTime(BEFORE_HOURS);
+    mocks.getServerSettings.mockReturnValue({ autoreply_enabled: true, schedule: WORK_HOURS });
+    mocks.keepWatch.mockResolvedValue({ reason: 'schedule', live: 0 });
+    await start({ isFirstKept: true });
+    mocks.refreshServerState.mockClear();
+
+    await advance(31000 + 4 * 2000);
+    expect(mocks.refreshServerState).not.toHaveBeenCalled();
+
+    await advance(2000);
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+  });
+
+  test('A refusal that has ended lets the next one be looked into again', async () => {
+    const paused = { reason: 'paused' as const, live: 0, paused_until: getIso(Date.now() + 90000) };
+    mocks.keepWatch.mockResolvedValue(paused);
+    await start({ isFirstKept: true });
+    mocks.refreshServerState.mockClear();
+    await advance(102000);
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+
+    // The server takes the client again, and then holds another pause past its end
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0 });
+    await advance(2 * MINUTE_MS);
+    mocks.keepWatch.mockResolvedValue({
+      reason: 'paused', live: 0, paused_until: getIso(Date.now() + 90000),
+    });
+    await advance(4 * MINUTE_MS);
+
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(2);
+  });
+
   test('A sign of life the server has just taken is not said twice', async () => {
     mocks.keepWatch.mockResolvedValueOnce({
       reason: 'paused', live: 0, paused_until: getIso(Date.now() + 59500),

@@ -46,14 +46,19 @@ server and looks a second past them. Whatever put the questions off goes at that
 the client asks for nothing after a refusal). A sign of life that still comes a moment early is answered
 with the same refusal: the client then waits for the end the server names, and when that end is over by
 its own reckoning it asks again two seconds later, five times at the most, before it falls back to the
-minute. The same serves a device that waits while another device of the seller is at `@SpamBot`: the
-server gives it a pause of 15 seconds at a time, and it asks again as each of them ends. Such a pause
-is none: the server keeps the watch through it and tells the seller of nothing, as while this device
-itself is at the bot. Only its nearness tells it from the pause after the refusals of Telegram, so a
-pause without a cause that ends within 20 seconds is taken for it (`BOT_WAIT_MS`, `isBotWait`): the bar
-names no pause and has no "Проверить", and the question about what was missed and the seller's yes to
-it stay as they were. A pause after the refusals that ends that soon is as good as over, and loses
-nothing by being taken for one.
+minute. A server that refuses through all five is no moment apart: the client is wrong about its clock,
+or goes by hours the seller has changed in another browser since it read them, while the bar says that
+the answers work. So the config, which tells the clock, and the settings are read anew, once for such a
+run of refusals (`isStateReread`).
+
+The asking at the end the server names also serves a device that waits while another device of the
+seller is at `@SpamBot`: the server gives it a pause of 15 seconds at a time, and it asks again as each
+of them ends. Such a pause is none: the server keeps the watch through it and tells the seller of
+nothing, as while this device itself is at the bot. Only its nearness tells it from the pause after the
+refusals of Telegram, so a pause without a cause that ends within 20 seconds is taken for it
+(`BOT_WAIT_MS`, `isBotWait`): the bar names no pause and has no "Проверить", and the question about what
+was missed and the seller's yes to it stay as they were. A pause after the refusals that ends that soon
+is as good as over, and loses nothing by being taken for one.
 
 The sign of life also tells the server what kind of client this is: `mobile`, a page in a phone's browser
 (`IS_MOBILE`), and `hidden`, a page that is off the screen at that moment. The server uses them for what

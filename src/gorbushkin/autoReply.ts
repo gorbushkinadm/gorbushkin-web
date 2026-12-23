@@ -233,6 +233,8 @@ let wasHeld = false;
 let resumeTimeout: number | undefined;
 // How many times in a row the server was asked again after a refusal that came a moment early
 let earlyRetries = 0;
+// The server went on refusing through all of them, and its config and settings were read anew for it
+let isStateReread = false;
 let lastEmptyReason: GbClaimReason | undefined;
 let watchInterval: number | undefined;
 // Device clock: the one that goes on while the tab sleeps
@@ -313,6 +315,7 @@ export function stopAutoReply() {
   floodWaitUntil = undefined;
   wasHeld = false;
   earlyRetries = 0;
+  isStateReread = false;
   clearTimeout(resumeTimeout);
   resumeTimeout = undefined;
   clearInterval(watchInterval);
@@ -604,7 +607,16 @@ function checkResume(isRefusedEarly = false) {
 
   if (isRefusedEarly && isEnabled && !isHeld) {
     // A server whose clock is far from what the client takes it for is not asked over and over
-    if (earlyRetries >= EARLY_RETRY_LIMIT) return;
+    if (earlyRetries >= EARLY_RETRY_LIMIT) {
+      // No moment between two clocks, then. The client is wrong about the clock of the server, or goes
+      // by hours that were changed in another browser since it read them, and the bar says that the
+      // answers work. The config, which tells the clock, and the settings are read anew, once.
+      if (!isStateReread) {
+        isStateReread = true;
+        void refreshServerState();
+      }
+      return;
+    }
 
     earlyRetries++;
     wasHeld = true;
@@ -1295,7 +1307,10 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string, pausedByCau
   // What the server holds the answers back for is over by this client's reckoning of its clock
   const isRefusedEarly = (reason === 'paused' && pausedUntil !== undefined && !getIsPaused())
     || (reason === 'schedule' && getIsInHours(getServerNow()));
-  if (!isRefusedEarly) earlyRetries = 0;
+  if (!isRefusedEarly) {
+    earlyRetries = 0;
+    isStateReread = false;
+  }
 
   // The end of the pause, or of the hours the server has just named, is the next thing to wait for
   checkResume(isRefusedEarly);
