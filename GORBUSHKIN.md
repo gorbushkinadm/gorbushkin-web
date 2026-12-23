@@ -466,8 +466,10 @@ a value of those is copied to the key of its account once (`gb:migrated:<id>` ma
 left where it was for a tab of an older build that is still open. Such a tab and a tab of this build do
 not see each other's token or settings from then on, and the lock of the service has another name in
 each (`gb-service` there, `gb-service:<id>` here), so the moment when two tabs both take themselves for
-the one that holds the connection is not covered between the two of them. The app's offer to reload a
-tab of an older build ends that.
+the one that holds the connection is not covered between the two of them. An answer cannot go twice
+even so: the server gives it to one claim, whatever the tab. Only a reload of the older tab ends that,
+and nothing offers one: the app offers it when `version.txt` changes, and every build of the fork so
+far carries the version of upstream (see "Things to know about what is served").
 
 An account that signs out of Telegram here takes all of that with it (`signOut.ts`): its keys, the keys
 of the older builds when they are its own, and its lines of the journal. The token would let whoever
