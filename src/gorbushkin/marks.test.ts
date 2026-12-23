@@ -60,7 +60,7 @@ function buildBotMessage(id: number, messageLink = MESSAGE_LINK): ApiMessage {
 }
 
 function getStored() {
-  const stored = localStorage.getItem('gb:answered');
+  const stored = localStorage.getItem(`gb:answered:${USER_ID}`);
 
   return stored ? JSON.parse(stored).requests as Record<string, unknown>[] : [];
 }
@@ -389,12 +389,44 @@ describe('A notification that comes after the answer', () => {
 });
 
 describe('The list of the answered requests', () => {
-  test('Is another account\'s nobody\'s: nothing is marked, and it is dropped', async () => {
+  // As the answer stood, its mark would be tried for an hour and five minutes
+  test('An answer noted before the clock of the device was set back is counted from the new time', async () => {
+    const { noteAnswered, handleMarkMessage, retryMarks } = await load();
+    mocks.markAnswered.mockResolvedValue({ status: 'noMessage' });
+    noteAnswered(buildTask(), HINT, NOW);
+    await drain();
+
+    const setBack = NOW - 60 * MINUTE_MS;
+    vi.setSystemTime(setBack);
+    retryMarks();
+    await drain();
+    expect(getStored()[0].answeredAt).toBe(setBack);
+    expect(mocks.addJournalEntry).not.toHaveBeenCalled();
+
+    // Five minutes of tries from the new time, and not sixty-five
+    vi.setSystemTime(setBack + 5 * MINUTE_MS);
+    retryMarks();
+    await drain();
+    expect(mocks.addJournalEntry).toHaveBeenCalledTimes(1);
+    expect(getStored()[0].isGivenUp).toBe(true);
+
+    // And half an hour in the list
+    vi.setSystemTime(setBack + 30 * MINUTE_MS + 1);
+    retryMarks();
+    await drain();
+    expect(handleMarkMessage(buildBotMessage(4901))).toBe(false);
+    expect(getStored()).toEqual([]);
+  });
+
+  // Two accounts of one browser each have a list of their own
+  test('Is not another account\'s: that one marks nothing by it, and leaves it to its own', async () => {
     const { noteAnswered, stopMarks } = await load();
     mocks.markAnswered.mockResolvedValue({ status: 'noMessage' });
     noteAnswered(buildTask(), HINT, NOW);
     await drain();
     stopMarks();
+    const kept = getStored();
+    expect(kept).toHaveLength(1);
 
     mocks.markAnswered.mockClear();
     mocks.userId = '2000';
@@ -402,7 +434,9 @@ describe('The list of the answered requests', () => {
 
     expect(mocks.markAnswered).not.toHaveBeenCalled();
     expect(handleMarkMessage(buildBotMessage(4900))).toBe(false);
-    expect(getStored()).toEqual([]);
+    expect(localStorage.getItem('gb:answered:2000')).toBeNull();
+    // A tab of the other account used to drop the list of this one
+    expect(getStored()).toEqual(kept);
   });
 
   test('Holds the two hundred latest', async () => {

@@ -43,7 +43,11 @@ export default function useAutoReplySwitch(
     }));
   });
 
+  const clearError = useLastCallback(() => setError(undefined));
+
   const switchAutoReply = useLastCallback((isEnabled: boolean) => {
+    // What the last press came to is said no more once the seller presses again
+    setError(undefined);
     if (isEnabled) {
       openConsent();
     } else {
@@ -57,6 +61,6 @@ export default function useAutoReplySwitch(
   });
 
   return {
-    error, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
+    error, clearError, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
   };
 }

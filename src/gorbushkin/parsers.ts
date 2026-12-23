@@ -14,6 +14,7 @@ import {
   type GbFolderChat,
   type GbIngestResponse,
   type GbMissedRequests,
+  type GbPauseCause,
   type GbSchedule,
   type GbSpamCheckResponse,
   type GbTimeRange,
@@ -75,6 +76,10 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
       max_batch: maxBatch,
       resync_seconds: resyncSeconds,
     },
+    // A server that renews no tokens says nothing of it
+    ...(isRecord(value.session) && isPositiveInteger(value.session.lifetime_days) && {
+      session: { lifetime_days: value.session.lifetime_days },
+    }),
   };
 }
 
@@ -146,6 +151,7 @@ export function parseClaimResponse(value: unknown): GbClaimResponse | undefined 
     tasks: (tasks || []).map(parseAutoreplyTask).filter((task) => task !== undefined),
     reason: typeof reason === 'string' && CLAIM_REASONS.has(reason) ? reason as GbClaimReason : '',
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+    ...parsePauseCause(value.paused_by),
   };
 }
 
@@ -158,6 +164,7 @@ export function parseSpamCheckResponse(value: unknown): GbSpamCheckResponse | un
   return {
     reason: reason as GbClaimReason,
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+    ...parsePauseCause(value.paused_by),
     retry: isNonNegativeNumber(retry) ? retry : 0,
   };
 }
@@ -171,10 +178,16 @@ export function parseWatchResponse(value: unknown): GbWatchResponse | undefined 
   return {
     reason: reason as GbClaimReason,
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
+    ...parsePauseCause(value.paused_by),
     live: isNonNegativeNumber(live) ? live : 0,
     // A count that does not read is no question to put to the seller
     missed: parseMissedRequests(value.missed),
   };
+}
+
+// A cause this client does not know is left out: the pause is then told as any pause is
+function parsePauseCause(value: unknown): { paused_by?: GbPauseCause } {
+  return value === 'flood_wait' ? { paused_by: value } : {};
 }
 
 function parseMissedRequests(value: unknown): GbMissedRequests | undefined {
@@ -326,9 +339,11 @@ function isFolderId(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 2;
 }
 
-// Only dialogs with users get into the folder of the answers
+// The client puts only dialogs with buyers into the folder, and the seller adds what he likes to it by
+// hand: a group or a channel has a negative id, and the server keeps it like any other chat. One such
+// chat must not make the whole answer unreadable, so only what is no id of a chat at all is refused.
 function isChatId(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) > 0;
+  return Number.isSafeInteger(value) && value !== 0;
 }
 
 function isPositiveInteger(value: unknown): value is number {

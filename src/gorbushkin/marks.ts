@@ -200,8 +200,14 @@ function update(notificationId: number, change: Partial<GbAnsweredRequest>) {
 }
 
 function setRequests(nextRequests: GbAnsweredRequest[]) {
-  const since = Date.now() - KEEP_MS;
-  requests = nextRequests.filter(({ answeredAt }) => answeredAt >= since).slice(-KEEP_LIMIT);
+  const now = Date.now();
+  requests = nextRequests
+    // An answer "from the future" was noted before the clock of the device was set back. It is counted
+    // from now: as it stood, its mark would be tried and the request kept for as long as the clock was
+    // moved by, hours when the clock had been hours ahead.
+    .map((request) => (request.answeredAt > now ? { ...request, answeredAt: now } : request))
+    .filter(({ answeredAt }) => now - answeredAt <= KEEP_MS)
+    .slice(-KEEP_LIMIT);
 
   notificationIdsByKey = new Map();
   requests.forEach(({ messageLink, notificationId }) => {

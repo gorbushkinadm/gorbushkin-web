@@ -437,7 +437,7 @@ describe('Limit on questions about usernames', () => {
   const OTHER_TASK = buildTask({ author_link: 'https://t.me/someone_else' });
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
     vi.setSystemTime(NOW);
   });
 
@@ -454,14 +454,25 @@ describe('Limit on questions about usernames', () => {
 
     expect(await findBuyer(TASK, {})).toEqual(FLOOD);
 
-    vi.setSystemTime(NOW + 599 * 1000);
+    vi.advanceTimersByTime(599 * 1000);
     expect(await findBuyer(OTHER_TASK, {})).toEqual(FLOOD);
     expect(await findBuyer(buildTask({ message_link: 'https://t.me/gorbushka_chat/55' }), {})).toEqual(FLOOD);
     expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
 
-    vi.setSystemTime(NOW + 600 * 1000);
+    vi.advanceTimersByTime(1000);
     expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
     expect(getCalls()).toEqual(['fetchGbPeerByUsername', 'fetchGbPeerByUsername']);
+  });
+
+  // By the clock of the device the wait would last an hour longer
+  test('A device clock moved back does not make the wait longer', async () => {
+    mockFloodOnce();
+    expect(await findBuyer(TASK, {})).toEqual(FLOOD);
+
+    vi.setSystemTime(NOW - 60 * 60 * 1000);
+    vi.advanceTimersByTime(600 * 1000);
+
+    expect(await findBuyer(TASK, {})).toEqual({ buyer: BUYER });
   });
 
   test('Goes on with the ways that need no question about a username', async () => {

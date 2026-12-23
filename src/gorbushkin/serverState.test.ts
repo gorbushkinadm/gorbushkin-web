@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => ({
   setCachedSettings: vi.fn(),
   setCachedConfig: vi.fn(),
   noteServerTime: vi.fn(),
-  storageListeners: [] as (() => void)[],
+  renewSession: vi.fn(),
+  storageListeners: [] as ((userId?: string) => void)[],
 }));
 
 vi.mock('../global', () => ({ getGlobal: () => ({ currentUserId: '1000' }) }));
@@ -19,8 +20,9 @@ vi.mock('./backend', () => ({
 }));
 vi.mock('./clock', () => ({ noteServerTime: mocks.noteServerTime }));
 vi.mock('./log', () => ({ logGb: () => {} }));
+vi.mock('./session', () => ({ renewSession: mocks.renewSession }));
 vi.mock('./storage', () => ({
-  addSharedStorageListener: (listener: () => void) => {
+  addSharedStorageListener: (listener: (userId?: string) => void) => {
     mocks.storageListeners.push(listener);
   },
   getJwt: mocks.getJwt,
@@ -48,6 +50,12 @@ async function load() {
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
+
+// Another tab has written the token or the settings of an account: of this one, unless the case says
+// otherwise
+function writeFromAnotherTab(userId = '1000') {
+  mocks.storageListeners.forEach((listener) => listener(userId));
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -360,5 +368,169 @@ describe('Server state', () => {
     mocks.storageListeners.forEach((listener) => listener());
     await flush();
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('The copy of the settings the other tabs read', () => {
+  // Every write wakes the other tabs, and they read the server. Two tabs of different builds keep
+  // different fields of the same answer: written after every read, the two copies replaced each other
+  // for as long as both tabs stayed open, two requests a turn each.
+  test('Is written when the tab learns something, and not after a read that brought what it knew', async () => {
+    const { startServerState } = await load();
+    mocks.fetchClientConfig.mockResolvedValue({ ...CONFIG, server_time: 1797591427 });
+    startServerState();
+    await flush();
+    expect(mocks.setCachedSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.setCachedConfig).toHaveBeenCalledTimes(1);
+
+    // Another tab has written its own copy of the same settings
+    writeFromAnotherTab();
+    await flush();
+    // The clock of the server is another one in every answer, and is no news
+    mocks.fetchClientConfig.mockResolvedValue({ ...CONFIG, server_time: 1797591727 });
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(3);
+    expect(mocks.setCachedSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.setCachedConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test('Is written again when the server says something else', async () => {
+    const { startServerState } = await load();
+    startServerState();
+    await flush();
+
+    const changed = { ...SETTINGS, autoreply_enabled: false };
+    mocks.fetchClientSettings.mockResolvedValue(changed);
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.setCachedSettings).toHaveBeenLastCalledWith('1000', changed);
+    expect(mocks.setCachedSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.setCachedConfig).toHaveBeenCalledTimes(1);
+
+    const denied = { autoreply: { enabled: false, denied: true }, ingest: { allowed: true } };
+    mocks.fetchClientConfig.mockResolvedValue(denied);
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.setCachedConfig).toHaveBeenLastCalledWith('1000', denied);
+    expect(mocks.setCachedSettings).toHaveBeenCalledTimes(2);
+  });
+
+  test('Is written by a service that starts anew: what it knew before is forgotten', async () => {
+    const { startServerState, stopServerState } = await load();
+    startServerState();
+    await flush();
+    stopServerState();
+
+    startServerState();
+    await flush();
+
+    expect(mocks.setCachedSettings).toHaveBeenCalledTimes(2);
+  });
+
+  test('What a tab of another account writes is not read for this one', async () => {
+    const { startServerState } = await load();
+    startServerState();
+    await flush();
+
+    writeFromAnotherTab('2000');
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+
+    writeFromAnotherTab();
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Settings a save was answered with', () => {
+  const SAVED = { ...SETTINGS, ingest_enabled: true };
+
+  // The read that follows a save may fail, and the page went on showing what was there before the save
+  test('Are shown and told to the other tabs at once, whatever becomes of the read after the save', async () => {
+    const {
+      startServerState, noteSavedSettings, refreshServerState, getServerSettings, getServerConfig, listener,
+    } = await load();
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    noteSavedSettings(SAVED);
+
+    expect(getServerSettings()).toEqual(SAVED);
+    expect(getServerConfig()).toEqual(CONFIG);
+    expect(mocks.setCachedSettings).toHaveBeenLastCalledWith('1000', SAVED);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    mocks.fetchClientSettings.mockRejectedValue(new Error('Network error'));
+    await refreshServerState();
+    expect(getServerSettings()).toEqual(SAVED);
+  });
+
+  test('Are not replaced by the answer to a read that was asked before the save', async () => {
+    const { startServerState, noteSavedSettings, getServerSettings } = await load();
+    startServerState();
+    await flush();
+    let answer: (settings: object) => void = () => {};
+    mocks.fetchClientSettings.mockReturnValueOnce(new Promise((resolve) => {
+      answer = resolve;
+    }));
+    writeFromAnotherTab();
+
+    noteSavedSettings(SAVED);
+    answer(SETTINGS);
+    await flush();
+
+    expect(getServerSettings()).toEqual(SAVED);
+  });
+
+  test('Are no news when they are what the tab knew', async () => {
+    const { startServerState, noteSavedSettings, listener } = await load();
+    startServerState();
+    await flush();
+    listener.mockClear();
+    mocks.setCachedSettings.mockClear();
+
+    noteSavedSettings({ ...SETTINGS });
+
+    expect(mocks.setCachedSettings).not.toHaveBeenCalled();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test('Are nobody\'s when the account is bound no more', async () => {
+    const { noteSavedSettings, getServerSettings } = await load();
+    mocks.getJwt.mockReturnValue(undefined);
+
+    noteSavedSettings(SAVED);
+
+    expect(getServerSettings()).toBeUndefined();
+    expect(mocks.setCachedSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe('The token of the account', () => {
+  const RENEWING_CONFIG = { ...CONFIG, session: { lifetime_days: 180 } };
+
+  test('Is kept fresh by the tab of the service, with every config it reads', async () => {
+    const { startServerState } = await load();
+    mocks.fetchClientConfig.mockResolvedValue(RENEWING_CONFIG);
+
+    startServerState();
+    await flush();
+    expect(mocks.renewSession.mock.calls).toEqual([[RENEWING_CONFIG]]);
+
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.renewSession).toHaveBeenCalledTimes(2);
+  });
+
+  test('Is left to that tab by a tab that only shows the settings', async () => {
+    const { watchServerState, refreshServerState } = await load();
+    mocks.fetchClientConfig.mockResolvedValue(RENEWING_CONFIG);
+    watchServerState();
+
+    await refreshServerState();
+    writeFromAnotherTab();
+    await flush();
+
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.renewSession).not.toHaveBeenCalled();
   });
 });

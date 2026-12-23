@@ -33,6 +33,8 @@ const mocks = {
   exchangeAuthToken: vi.fn(),
   exchangeLaunchData: vi.fn(),
   fetchChatByUsername: vi.fn(),
+  // A message of the bot carries no link unless a case says it does
+  findAuthToken: vi.fn(),
   refreshServerState: vi.fn(),
   sendText: vi.fn(),
   setJwt: vi.fn(),
@@ -49,7 +51,7 @@ async function load(appName: string, appBotUsername = '') {
   }));
   vi.doMock('../api/gramjs', () => ({ callApi: mocks.callApi }));
   vi.doMock('../api/types', () => ({ MAIN_THREAD_ID: -1 }));
-  vi.doMock('./authLink', () => ({ findAuthToken: () => undefined }));
+  vi.doMock('./authLink', () => ({ findAuthToken: mocks.findAuthToken }));
   vi.doMock('./backend', () => ({
     exchangeAuthToken: mocks.exchangeAuthToken,
     exchangeLaunchData: mocks.exchangeLaunchData,
@@ -89,6 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.resetModules();
+  vi.useRealTimers();
 });
 
 describe('Binding by the launch data of the Mini App', () => {
@@ -290,5 +293,81 @@ describe('An attempt the seller asked for', () => {
     const asked = bindToBot();
     expect(bindToBot({ canSendLogin: false })).toBe(asked);
     await asked;
+  });
+});
+
+describe('The answer of the bot to /login', () => {
+  const LOGIN_ID = 100;
+  const REPLY_TIMEOUT_MS = 15000;
+  // The link is in the message with this id
+  const LINK_MESSAGE_ID = 101;
+
+  function buildBotMessage(id: number) {
+    return { id, chatId: BOT_CHAT.id, isOutgoing: false, content: {} };
+  }
+
+  function getHistoryCalls() {
+    return mocks.callApi.mock.calls.filter(([method]) => method === 'fetchMessages');
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.findAuthToken.mockImplementation(
+      ({ id }: { id: number }) => (id === LINK_MESSAGE_ID ? 'one-time' : undefined),
+    );
+    mocks.exchangeAuthToken.mockResolvedValue({ token: 'jwt', telegram_user_id: Number(USER_ID) });
+    mocks.callApi.mockResolvedValue({ messages: [] });
+  });
+
+  test('Is the message that comes after it, and its link is exchanged for a token', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent', message: { id: LOGIN_ID } });
+    const { bindToBot, handleBindingMessage } = await load('');
+
+    const promise = bindToBot();
+    await vi.advanceTimersByTimeAsync(0);
+    handleBindingMessage(buildBotMessage(LINK_MESSAGE_ID) as never);
+
+    expect(await promise).toEqual({ isBound: true });
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
+    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt');
+  });
+
+  test('Is looked for in the chat when no update has brought it', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent', message: { id: LOGIN_ID } });
+    mocks.callApi.mockResolvedValue({ messages: [buildBotMessage(LINK_MESSAGE_ID), buildBotMessage(99)] });
+    const { bindToBot } = await load('');
+
+    const promise = bindToBot();
+    await vi.advanceTimersByTimeAsync(REPLY_TIMEOUT_MS);
+
+    expect(await promise).toEqual({ isBound: true });
+    expect(getHistoryCalls()).toHaveLength(1);
+  });
+
+  // Telegram refuses a request it has had already, and does not tell which message the first copy became
+  test('Is taken from what the bot sends next when Telegram has not told which message /login became', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent' });
+    const { bindToBot, handleBindingMessage } = await load('');
+
+    const promise = bindToBot();
+    await vi.advanceTimersByTimeAsync(0);
+    handleBindingMessage(buildBotMessage(LINK_MESSAGE_ID) as never);
+
+    expect(await promise).toEqual({ isBound: true });
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
+  });
+
+  // Nothing in the chat tells a link that answers this /login from one that is used up
+  test('Is not looked for in the chat when Telegram has not told which message /login became', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent' });
+    mocks.callApi.mockResolvedValue({ messages: [buildBotMessage(LINK_MESSAGE_ID)] });
+    const { bindToBot } = await load('');
+
+    const promise = bindToBot();
+    await vi.advanceTimersByTimeAsync(REPLY_TIMEOUT_MS);
+
+    expect(await promise).toEqual({ isBound: false, error: 'noLink' });
+    expect(getHistoryCalls()).toEqual([]);
+    expect(mocks.exchangeAuthToken).not.toHaveBeenCalled();
   });
 });

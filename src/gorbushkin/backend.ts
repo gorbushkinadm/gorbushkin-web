@@ -28,12 +28,24 @@ import {
 import { clearJwt, getDeviceId, getJwt } from './storage';
 
 const REQUEST_TIMEOUT_MS = 15000;
-// An automatic rebind sends `/login` to the bot when the launch data of the Mini App is not to be had.
-// The cooldown keeps a server that rejects fresh tokens from triggering it on every request.
-const REBIND_COOLDOWN_MS = 10 * 60 * 1000;
 const STATUS_NO_ANSWER = 0;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_CONFLICT = 409;
+// From here on the status is not the server's word about the request: the server is down, or what stands
+// in front of it could not reach it
+const STATUS_SERVER_FAILURE = 500;
+// How long the server may give no answer before the page says so. A request is waited for for fifteen
+// seconds, so one that timed out and the next one that failed are that long apart.
+const SILENCE_MS = 20000;
+// One request that got lost says little, and the next one may be minutes away: a tab that does not run
+// the service asks the server only when something changes. So the server is asked once more after this
+// long, about nothing: an answer ends the silence before the page has named it.
+const SILENCE_PROBE_DELAY_MS = 10000;
+// And then this often until it answers, so that the page stops saying that it does not within a minute
+// of its return
+const SILENCE_PROBE_GAP_MS = 60000;
+// How many links of a message the server looks at. It used to refuse a claim that named more.
+const CLAIM_LINK_LIMIT = 32;
 // What a refused start says when the buyer has had the seller's one text already
 const REASON_REPEAT = 'repeat';
 // The way of asking this client speaks: it keeps a watch, takes one answer at a time, says when it
@@ -69,13 +81,32 @@ export class GbApiError extends Error {
   }
 }
 
-let rebindHandler: (() => Promise<boolean>) | undefined;
-let rebindPromise: Promise<boolean> | undefined;
-let lastRebindAt: number | undefined;
+const silenceListeners = new Set<NoneToVoidFunction>();
 
-// The binding flow calls this module itself, so it is plugged in from the outside
+let rebindHandler: (() => Promise<boolean>) | undefined;
+// `performance.now()` since which no request has had an answer of the server
+let silentSince: number | undefined;
+let silenceTimeout: number | undefined;
+let silenceProbeTimeout: number | undefined;
+
+// What binds the account again after a refused token (`autoBinding.ts`) calls this module itself, so it
+// is plugged in from the outside. It answers whether a new token is there for the request to go again.
 export function setRebindHandler(handler: () => Promise<boolean>) {
   rebindHandler = handler;
+}
+
+// Whether the server has been giving no answer for long enough to say so. Every tab counts by its own
+// requests: the one of the service by the signs of life, any other by what its bar reads.
+export function getIsServerSilent() {
+  return silentSince !== undefined && performance.now() - silentSince >= SILENCE_MS;
+}
+
+export function addServerSilenceListener(listener: NoneToVoidFunction) {
+  silenceListeners.add(listener);
+
+  return () => {
+    silenceListeners.delete(listener);
+  };
 }
 
 export async function exchangeAuthToken(token: string) {
@@ -91,6 +122,12 @@ export async function exchangeLaunchData(launchData: string) {
     isPublic: true,
   });
   return ensureParsed(parseAuthResponse(payload));
+}
+
+// A token in place of the one the request goes with, valid for as long again. A server that renews no
+// tokens answers 404 or 405, and one that does refuses an account that was deleted with 403.
+export async function renewAuthToken() {
+  return ensureParsed(parseAuthResponse(await request('/api/client/auth/renew', { method: 'POST' })));
 }
 
 export async function fetchClientConfig() {
@@ -129,7 +166,9 @@ export async function claimAutoreply(claim: GbClaimRequest) {
       device_id: getDeviceId(),
       protocol: PROTOCOL,
       bot_message_id: claim.bot_message_id,
-      links: claim.links,
+      // The request of a message is found by any of its links, so the first ones do. What they do not
+      // name stays among the requests that wait, which the server counts at every sign of life.
+      links: claim.links?.slice(0, CLAIM_LINK_LIMIT),
       missed_watch: claim.missed_watch,
     },
   });
@@ -247,7 +286,20 @@ async function request(path: string, options: RequestOptions = {}, isRetry = fal
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
+    if (!isPublic) noteSilence();
     throw new GbApiError(STATUS_NO_ANSWER, err instanceof Error ? err.message : 'Network error');
+  }
+
+  // The two ways to sign in are left out: they are asked only while the account is not bound, when the
+  // page speaks of the binding, and a server where the sign-in by launch data is not set up answers
+  // that one with a 503 of its own.
+  if (!isPublic) {
+    // A refusal is an answer too: the server is there
+    if (response.status >= STATUS_SERVER_FAILURE) {
+      noteSilence();
+    } else {
+      noteAnswer();
+    }
   }
 
   const payload = await readPayload(response);
@@ -255,9 +307,11 @@ async function request(path: string, options: RequestOptions = {}, isRetry = fal
   if (response.status === STATUS_UNAUTHORIZED && jwt && currentUserId && !isRetry) {
     // A parallel request may have replaced the rejected token already
     const storedJwt = getJwt(currentUserId);
-    if (storedJwt === jwt) clearJwt();
+    // Dropped in whatever tab the refusal was met in: the tab of the service is told by the storage, and
+    // binds the account again
+    if (storedJwt === jwt) clearJwt(currentUserId);
 
-    const hasNewJwt = Boolean(storedJwt && storedJwt !== jwt) || await rebindOnce();
+    const hasNewJwt = Boolean(storedJwt && storedJwt !== jwt) || await rebind();
     if (hasNewJwt) return request(path, options, true);
   }
 
@@ -282,17 +336,42 @@ async function readPayload(response: Response): Promise<unknown> {
   }
 }
 
-function rebindOnce() {
-  if (!rebindHandler) return Promise.resolve(false);
-  if (rebindPromise) return rebindPromise;
-  if (lastRebindAt !== undefined && Date.now() - lastRebindAt < REBIND_COOLDOWN_MS) return Promise.resolve(false);
+// The request waits for the attempt the loss of the token has started, when there is one in this tab.
+// How often the account is bound again is not this module's to decide (`autoBinding.ts`).
+function rebind() {
+  return rebindHandler ? rebindHandler().catch(() => false) : Promise.resolve(false);
+}
 
-  lastRebindAt = Date.now();
-  rebindPromise = rebindHandler().catch(() => false).finally(() => {
-    rebindPromise = undefined;
-  });
+function noteSilence() {
+  if (silentSince !== undefined) return;
 
-  return rebindPromise;
+  silentSince = performance.now();
+  // A moment past the end of the wait, so that whoever is told finds the silence long enough
+  silenceTimeout = window.setTimeout(notifySilenceListeners, SILENCE_MS + 1);
+  planSilenceProbe(SILENCE_PROBE_DELAY_MS);
+}
+
+function planSilenceProbe(delay: number) {
+  silenceProbeTimeout = window.setTimeout(() => {
+    // The next one is planned first: an answer to this one calls it off
+    planSilenceProbe(SILENCE_PROBE_GAP_MS);
+    // What comes of it is noted where every request is noted
+    void request('/api/client/config').catch(() => undefined);
+  }, delay);
+}
+
+function noteAnswer() {
+  if (silentSince === undefined) return;
+
+  const wasSilent = getIsServerSilent();
+  silentSince = undefined;
+  clearTimeout(silenceTimeout);
+  clearTimeout(silenceProbeTimeout);
+  if (wasSilent) notifySilenceListeners();
+}
+
+function notifySilenceListeners() {
+  silenceListeners.forEach((listener) => listener());
 }
 
 function ensureParsed<T>(parsed: T | undefined) {

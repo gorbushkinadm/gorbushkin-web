@@ -76,7 +76,10 @@ function listen() {
   addFolderViewStorageListener(handleStorageChange);
 }
 
-function handleStorageChange() {
+function handleStorageChange(userId?: string) {
+  // Another account of this browser keeps a folder of its own
+  if (userId && userId !== getGlobal().currentUserId) return;
+
   const previous = view;
   view = undefined;
   const current = getView();

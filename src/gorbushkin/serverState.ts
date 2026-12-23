@@ -5,6 +5,7 @@ import type { GbClientConfig, GbClientSettings } from './types';
 import { fetchClientConfig, fetchClientSettings } from './backend';
 import { noteServerTime } from './clock';
 import { logGb } from './log';
+import { renewSession } from './session';
 import {
   addSharedStorageListener, getJwt, setCachedConfig, setCachedSettings,
 } from './storage';
@@ -24,6 +25,8 @@ const listeners = new Set<NoneToVoidFunction>();
 
 let config: GbClientConfig | undefined;
 let settings: GbClientSettings | undefined;
+// The account `config` and `settings` are of
+let stateUserId: string | undefined;
 let refreshInterval: number | undefined;
 let offRefreshInterval: number | undefined;
 let refreshId = 0;
@@ -37,7 +40,15 @@ let watcherCount = 0;
 // reach the tab that runs the service, and every tab that shows the settings, without waiting for the
 // next refresh. The tab of the service keeps a copy of the settings in the storage, so what it learns
 // from the server reaches the other tabs the same way.
-addSharedStorageListener(() => {
+//
+// A tab that is woken this way reads the server and writes nothing back unless it has learned something
+// (`refreshServerState`). The copies of two tabs do not have to be the same text: a tab of an older or a
+// newer build keeps other fields of the same answer. Were every read written down, the two would replace
+// each other's copy and wake each other with it for as long as both stayed open, two requests a turn.
+addSharedStorageListener((userId) => {
+  // Another account of this browser has its own tabs
+  if (userId && userId !== getGlobal().currentUserId) return;
+
   if (refreshInterval !== undefined || watcherCount) void refreshServerState();
 });
 
@@ -131,11 +142,20 @@ export async function refreshServerState() {
     // A stop or a newer refresh has replaced this one
     if (currentRefreshId !== refreshId) return;
 
+    const isSameAccount = stateUserId === currentUserId;
+    const isConfigNew = !isSameAccount || !getIsSame(stripClock(config), stripClock(newConfig));
+    const areSettingsNew = !isSameAccount || !getIsSame(settings, newSettings);
+
     config = newConfig;
     settings = newSettings;
+    stateUserId = currentUserId;
     noteServerTime(newConfig.server_time);
-    setCachedSettings(currentUserId, newSettings);
-    setCachedConfig(currentUserId, newConfig);
+    // Only what this tab has just learned is written: a write wakes the other tabs, and an answer that
+    // says what was known is no news to them
+    if (areSettingsNew) setCachedSettings(currentUserId, newSettings);
+    if (isConfigNew) setCachedConfig(currentUserId, newConfig);
+    // The token is kept fresh by the tab that works with it all day
+    if (refreshInterval !== undefined) void renewSession(newConfig);
   } catch (err) {
     if (currentRefreshId !== refreshId) return;
 
@@ -144,12 +164,30 @@ export async function refreshServerState() {
     if (!getJwt(currentUserId)) {
       config = undefined;
       settings = undefined;
+      stateUserId = undefined;
     }
   }
 
   // Answered or not, the wait is over
   awaitedSince = undefined;
   clearTimeout(giveUpTimeout);
+  notifyListeners();
+}
+
+// What a save has been answered with is what the server keeps from now on. It is shown at once, and
+// told to the other tabs: the read that follows a save may fail, and the page would then go on showing
+// what was there before the save, with nothing to say that the save went through.
+export function noteSavedSettings(savedSettings: GbClientSettings) {
+  const { currentUserId } = getGlobal();
+  if (!currentUserId || !getJwt(currentUserId)) return;
+  if (stateUserId === currentUserId && getIsSame(settings, savedSettings)) return;
+
+  // An answer to a read that was asked before the save tells what was there before it
+  refreshId++;
+  if (stateUserId !== currentUserId) config = undefined;
+  settings = savedSettings;
+  stateUserId = currentUserId;
+  setCachedSettings(currentUserId, savedSettings);
   notifyListeners();
 }
 
@@ -161,6 +199,7 @@ function resetServerState() {
   const isWorthWaiting = Boolean(config && settings) || getIsServerStateAwaited();
   config = undefined;
   settings = undefined;
+  stateUserId = undefined;
   awaitedSince = isWorthWaiting ? performance.now() : undefined;
   planGiveUp();
   notifyListeners();
@@ -172,6 +211,20 @@ function planGiveUp() {
 
   // A moment past the end of the wait, so that whoever is told finds it over
   giveUpTimeout = window.setTimeout(notifyListeners, Math.max(awaitedSince + AWAIT_MS - performance.now(), 0) + 1);
+}
+
+// The clock of the server is another one with every answer, and is not a thing the server has changed
+function stripClock(value: GbClientConfig | undefined) {
+  if (!value) return undefined;
+
+  const { server_time: serverTime, ...rest } = value;
+
+  return rest;
+}
+
+// Both are what the parsers of this tab have built, the keys in the same order
+function getIsSame(first: unknown, second: unknown) {
+  return JSON.stringify(first) === JSON.stringify(second);
 }
 
 function notifyListeners() {

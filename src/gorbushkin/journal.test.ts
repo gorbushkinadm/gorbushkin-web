@@ -38,7 +38,7 @@ vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./clock', () => ({ getDeviceClockLead: () => mocks.lead }));
 
 const {
-  addJournalEntry, addJournalListener, getJournalEntries, getJournalMoment,
+  addJournalEntry, addJournalListener, clearJournal, getJournalEntries, getJournalMoment,
 } = await import('./journal');
 
 const USER_ID = '7000000001';
@@ -152,5 +152,45 @@ describe('Journal', () => {
     await expect(addJournalEntry(USER_ID, { date: NOW, type: 'bound' })).resolves.toBeUndefined();
     expect(await getJournalEntries(USER_ID, 50)).toEqual([]);
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe('Journal of an account that signs out', () => {
+  // What the seller did here is not left for whoever opens the browser next
+  test('Is removed from the browser, and the journal of another account stays', async () => {
+    await addJournalEntry(USER_ID, { date: NOW, type: 'bound' });
+    await addJournalEntry(OTHER_USER_ID, { date: NOW + 1, type: 'bound' });
+    await addJournalEntry(USER_ID, { date: NOW + 2, type: 'autoreply', notificationId: 1 });
+    mocks.data.set('000000000000001-000000', 'garbage');
+    const listener = vi.fn();
+    const removeListener = addJournalListener(listener);
+
+    await clearJournal(USER_ID);
+
+    expect(await getJournalEntries(USER_ID, 50)).toEqual([]);
+    expect((await getJournalEntries(OTHER_USER_ID, 50)).length).toBe(1);
+    // What cannot be read is nobody's, and is trimmed with the rest in its time
+    expect(mocks.data.size).toBe(2);
+    expect(listener).toHaveBeenCalledTimes(1);
+    removeListener();
+  });
+
+  test('Is nothing to remove when the account has written none, and nobody is told', async () => {
+    await addJournalEntry(OTHER_USER_ID, { date: NOW, type: 'bound' });
+    const listener = vi.fn();
+    const removeListener = addJournalListener(listener);
+
+    await clearJournal(USER_ID);
+
+    expect(mocks.data.size).toBe(1);
+    expect(listener).not.toHaveBeenCalled();
+    removeListener();
+  });
+
+  test('Never fails the sign-out', async () => {
+    await addJournalEntry(USER_ID, { date: NOW, type: 'bound' });
+    mocks.shouldFail = true;
+
+    await expect(clearJournal(USER_ID)).resolves.toBeUndefined();
   });
 });

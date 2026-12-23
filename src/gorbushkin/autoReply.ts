@@ -2,7 +2,8 @@ import { getGlobal } from '../global';
 
 import type { ApiMessage } from '../api/types';
 import type {
-  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbSpamCheckReport, GbStartOutcome,
+  GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbPauseCause, GbSpamCheckReport,
+  GbStartOutcome,
 } from './types';
 import { GB_MANUAL_CHECK_PROTOCOL } from './types';
 
@@ -10,12 +11,16 @@ import { IS_MOBILE } from '../util/browser/windowEnvironment';
 import { pause } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
 import { findNotification, resetAnswerMarks } from './answerMark';
+import { getIsAuthLink } from './authLink';
 import {
   claimAutoreply, dismissMissed, keepWatch, reportSpamCheck, startAutoreply,
 } from './backend';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
 import { getServerNow } from './clock';
+import {
+  getElapsed, getElapsedSince, getMoment, type Moment,
+} from './elapsed';
 import { getErrorText } from './errors';
 import { noteAnsweredChat } from './folder';
 import { addJournalEntry } from './journal';
@@ -26,11 +31,12 @@ import {
 } from './marks';
 import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
+import { getIsScheduleOpen, SCHEDULE_TIMEZONE } from './schedule';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
 import {
   addServerStateListener, getServerConfig, getServerSettings, refreshServerState,
 } from './serverState';
-import { askSpamBot, getHasPremium } from './spamBot';
+import { askSpamBot, getHasPremium, noteSpamAnswerTold } from './spamBot';
 import { getJwt } from './storage';
 import { sendText } from './telegram';
 import { splitText } from './text';
@@ -80,6 +86,20 @@ const START_RETRY_DELAY_MS = 2000;
 // How soon the seller may have the bot asked again by the button of the bar. Every `/start` counts with
 // Telegram, and a button pressed over and over would spend them.
 const MANUAL_CHECK_GAP_MS = 60000;
+// How long after the first "I am writing this answer now" the answer may still be written. The server
+// holds an answer for the device that took it only for a while, and gives it to another one after that:
+// a tab that fell asleep over the request, or over a part of a long text, would write what somebody
+// else is writing by then.
+const START_LEASE_MS = 60000;
+const LATE_DETAIL = 'skipped: late';
+const MINUTE_MS = 60000;
+// The client reckons the clock of the server from its answers, to the second. A moment the server has
+// named is looked at this much later, when it has passed by the server's own clock as well.
+const RESUME_MARGIN_MS = 1000;
+// The server has refused for a pause or for hours that are over by this client's reckoning: the two
+// clocks are a moment apart. It is asked again this much later, and so many times at most.
+const EARLY_RETRY_MS = 2000;
+const EARLY_RETRY_LIMIT = 5;
 
 // A message of the bot the server has not been asked about yet
 type WaitingMessage = {
@@ -116,6 +136,8 @@ type TakenTask = {
   hint: BuyerHint;
   // Device clock in milliseconds. It goes on while the computer sleeps, which is when a task gets old.
   claimedAt: number;
+  // The same moment by the clock that is never moved back
+  claimedTick: number;
 };
 
 export type AutoReplyState = {
@@ -125,8 +147,12 @@ export type AutoReplyState = {
   queueLength: number;
   // Why the last claim brought nothing
   lastEmptyReason?: GbClaimReason;
-  // Server time in milliseconds, while a pause after `PEER_FLOOD` lasts
+  // Server time in milliseconds, while a pause lasts: the one after the refusals of Telegram, or, with
+  // `pausedBy`, the wait Telegram has asked for as the server keeps it
   pausedUntil?: number;
+  pausedBy?: GbPauseCause;
+  // Server time in milliseconds, while this client itself waits out what Telegram has asked for
+  waitUntil?: number;
   // What came while nobody was answering, while the seller has not said what to do with it
   missed?: GbMissedRequests;
   // @SpamBot is being asked right now
@@ -178,10 +204,6 @@ let isSpamCheckWanted = false;
 let isCheckingSpam = false;
 // What the bot said, until the server has it
 let spamReport: SpamReport | undefined;
-// The message of the bot the server has been told of. The next asking is a new `/start`, which is what
-// lifts a limit for an account with Telegram Premium, and not that message read once more. Kept over
-// a stop: it is the same account's when the answers start again, as they do when the tab takes over.
-let toldSpamReplyId: number | undefined;
 // Device clock: when the seller last had the bot asked by the button of the bar
 let lastManualCheckAt: number | undefined;
 // Answers Telegram has refused wait to be tried again, and go before anything new
@@ -193,6 +215,15 @@ let lastTaskAt: number | undefined;
 let holdUntil: number | undefined;
 let cooldownUntil: number | undefined;
 let pausedUntil: number | undefined;
+let pausedBy: GbPauseCause | undefined;
+// Server time in milliseconds until which Telegram has told this account to wait. Kept by the clock that
+// goes on while the computer sleeps: the bar names the moment, and a wait that was slept through is over.
+let floodWaitUntil: number | undefined;
+// The answers were held back when it was looked at last: by a pause, or by the seller's hours
+let wasHeld = false;
+let resumeTimeout: number | undefined;
+// How many times in a row the server was asked again after a refusal that came a moment early
+let earlyRetries = 0;
 let lastEmptyReason: GbClaimReason | undefined;
 let watchInterval: number | undefined;
 // Device clock: the one that goes on while the tab sleeps
@@ -222,6 +253,8 @@ addServerStateListener(() => {
 
     // The settings come after the start, and with them the answers may have just been turned on
     void keepWatching();
+    // The hours may have been changed, or the answers turned on outside them
+    checkResume();
   }
   notifyListeners();
 });
@@ -242,6 +275,7 @@ export function startAutoReply() {
   watchInterval = window.setInterval(handleMinute, WATCH_INTERVAL_MS);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   void keepWatching();
+  checkResume();
   notifyListeners();
 }
 
@@ -263,8 +297,14 @@ export function stopAutoReply() {
   // run before, or one that another tab has had lifted since: a paused client asks for nothing until
   // the end it knows of.
   pausedUntil = undefined;
+  pausedBy = undefined;
   // A wait Telegram has asked for is the account's, and the next start may be for another one
   holdUntil = undefined;
+  floodWaitUntil = undefined;
+  wasHeld = false;
+  earlyRetries = 0;
+  clearTimeout(resumeTimeout);
+  resumeTimeout = undefined;
   clearInterval(watchInterval);
   watchInterval = undefined;
   clearTimeout(wakeTimeout);
@@ -290,6 +330,8 @@ export function getAutoReplyState(): AutoReplyState {
     lastEmptyReason,
     // A pause that has run out is over, even while no claim has confirmed it yet
     pausedUntil: getIsPaused() ? pausedUntil : undefined,
+    pausedBy: getIsPaused() ? pausedBy : undefined,
+    waitUntil: getIsWaiting() ? floodWaitUntil : undefined,
     missed,
     isCheckingSpam,
   };
@@ -317,6 +359,8 @@ export function handleAutoReplyMessage(message: ApiMessage) {
   const { botMessageId, links, authorUserId } = parseBotMessage(message);
   // Without links the server would hand out any request that waits
   if (!links.length) return;
+  // The bot's answer to `/login` is no notification, and its link is not to be sent anywhere
+  if (links.some(getIsAuthLink)) return;
 
   const waiting: WaitingMessage = {
     request: { bot_message_id: botMessageId, links },
@@ -377,8 +421,10 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
   if (!isRunning) return { status: 'failed', detail: 'NOT_RUNNING' };
   if (!getIsOnline()) return { status: 'failed', detail: 'OFFLINE' };
   if (isCheckingSpam || !getIsPaused()) return { status: 'idle' };
+  // A wait Telegram has named itself is not the bot's to tell of, and no asking shortens it
+  if (pausedBy === 'flood_wait') return { status: 'idle' };
   if ((getServerConfig()?.autoreply.protocol ?? 0) < GB_MANUAL_CHECK_PROTOCOL) return { status: 'idle' };
-  if (lastManualCheckAt !== undefined && Date.now() - lastManualCheckAt < MANUAL_CHECK_GAP_MS) {
+  if (lastManualCheckAt !== undefined && getElapsed(lastManualCheckAt) < MANUAL_CHECK_GAP_MS) {
     return { status: 'tooSoon' };
   }
 
@@ -409,10 +455,11 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
     }
     if (currentRunId !== runId) return { status: 'failed', detail: 'NOT_RUNNING' };
 
-    toldSpamReplyId = current.replyId ?? toldSpamReplyId;
+    if (current.replyId !== undefined) noteSpamAnswerTold(current.replyId);
     if (!response) {
       // The server holds nothing back any more, whatever this tab thought: it is asked how things stand
       pausedUntil = undefined;
+      pausedBy = undefined;
       lastWatchAt = undefined;
       void keepWatching(true);
 
@@ -424,16 +471,19 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
     const isLimited = report.status === 'limited' && !Number.isNaN(until) && until > getServerNow();
 
     const { reason, retry } = response;
-    noteReason(reason, response.paused_until);
+    noteReason(reason, response.paused_until, response.paused_by);
     lastEmptyReason = reason || undefined;
     // Outside the hours the server names the hours and not the pause, which holds all the same: it
     // has taken the word of the bot, and without Premium that is a pause until the time the bot named.
     // The bar goes on telling the pause, as it did before the button was pressed, now with that time.
-    if (reason === 'schedule' && isLimited && !report.premium) pausedUntil = until;
+    if (reason === 'schedule' && isLimited && !report.premium) {
+      pausedUntil = until;
+      pausedBy = undefined;
+    }
     if (reason) {
       isSweepWanted = false;
       // With a pause the server has ended the watch
-      if (reason !== 'spam_check') forgetMissed();
+      if (getEndsWatch(reason, response.paused_by)) forgetMissed();
     } else {
       // The pause is over, and the server ended the watch when it began: a new one starts here, and
       // with it the question about what came meanwhile
@@ -461,6 +511,8 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
 }
 
 function handleMinute() {
+  // A timer that was set for the end of a pause is late in a tab the browser has put to sleep
+  checkResume();
   void keepWatching();
   retryMarks();
 }
@@ -490,7 +542,7 @@ function handleVisibilityChange() {
 function keepWatching(isForced = false): Promise<CheckResult | undefined> {
   if (watchRequest) return watchRequest;
   if (!isRunning || !getIsOnline() || !getKeepsWatch() || !getMayAnswer()) return Promise.resolve(undefined);
-  if (!isForced && !isPageUntold && lastWatchAt !== undefined && Date.now() - lastWatchAt < WATCH_MIN_GAP_MS) {
+  if (!isForced && !isPageUntold && lastWatchAt !== undefined && getElapsed(lastWatchAt) < WATCH_MIN_GAP_MS) {
     return Promise.resolve(undefined);
   }
 
@@ -505,6 +557,71 @@ function keepWatching(isForced = false): Promise<CheckResult | undefined> {
   watchRequest = request;
 
   return request;
+}
+
+// A sign of life that is sent now whatever was sent before: after the one that is on its way, whose answer
+// tells what the server knew when it left
+async function watchNow() {
+  await watchRequest;
+  if (!isRunning) return undefined;
+
+  lastWatchAt = undefined;
+
+  return keepWatching(true);
+}
+
+// The answers stop for a pause and outside the seller's hours, and the server ends the watch for both:
+// what comes meanwhile is put to the seller as a question when the client is heard of again. The client
+// knows the moment either is over, and says that it is alive at that very moment and not when the next
+// minute comes round. So a request of the first minute after a pause, or after the hours have opened,
+// is answered like any other. Whatever has put the questions off goes with it: the server has refused a
+// moment ago for a reason that holds no more.
+//
+// `isRefusedEarly`: the server has just refused for a pause or for hours that are over by this client's
+// reckoning of its clock, as when the sign of life left a second before the moment. The server is asked
+// again in a moment, and not at the next minute.
+function checkResume(isRefusedEarly = false) {
+  clearTimeout(resumeTimeout);
+  resumeTimeout = undefined;
+  if (!isRunning) return;
+
+  const now = getServerNow();
+  const isEnabled = getIsEnabled();
+  const isInHours = getIsInHours(now);
+  const isHeld = isEnabled && (getIsPaused() || !isInHours);
+
+  if (isRefusedEarly && isEnabled && !isHeld) {
+    // A server whose clock is far from what the client takes it for is not asked over and over
+    if (earlyRetries >= EARLY_RETRY_LIMIT) return;
+
+    earlyRetries++;
+    wasHeld = true;
+    resumeTimeout = window.setTimeout(checkResume, EARLY_RETRY_MS);
+    return;
+  }
+
+  if (wasHeld && !isHeld && isEnabled) {
+    cooldownUntil = undefined;
+    void watchNow();
+    void work();
+    notifyListeners();
+  }
+  wasHeld = isHeld;
+  if (!isHeld) return;
+
+  // The hours open on a minute, and the client counts them as the server does
+  const nextMinute = (Math.floor(now / MINUTE_MS) + 1) * MINUTE_MS;
+  const moments = [
+    ...(getIsPaused() && pausedUntil !== undefined ? [pausedUntil] : []),
+    ...(isInHours ? [] : [nextMinute]),
+  ];
+  resumeTimeout = window.setTimeout(checkResume, Math.max(Math.min(...moments) - now, 0) + RESUME_MARGIN_MS);
+}
+
+function getIsInHours(now: number) {
+  const schedule = getServerSettings()?.schedule;
+
+  return !schedule || getIsScheduleOpen(schedule, SCHEDULE_TIMEZONE, now);
 }
 
 // A sign of life that the server did not get is sent once more in a few seconds, and not left for the next
@@ -537,7 +654,10 @@ async function askWatch(): Promise<CheckResult | undefined> {
   isWatchRetried = false;
 
   const { reason, live } = response;
-  noteReason(reason, response.paused_until);
+  // The sign of life the end of a pause or the opening of the hours calls for is this very request,
+  // when the server has taken it
+  if (reason !== 'paused' && reason !== 'schedule') wasHeld = false;
+  noteReason(reason, response.paused_until, response.paused_by);
   if (reason === 'spam_check') {
     // No refusal: the server waits for the word of @SpamBot, and keeps the watch meanwhile
     lastEmptyReason = reason;
@@ -551,8 +671,7 @@ async function askWatch(): Promise<CheckResult | undefined> {
   if (reason) {
     lastEmptyReason = reason;
     isSweepWanted = false;
-    // The server has ended the watch
-    forgetMissed();
+    if (getEndsWatch(reason, response.paused_by)) forgetMissed();
     notifyListeners();
 
     return { taskCount: 0, reason };
@@ -588,6 +707,15 @@ function forgetMissed() {
   missed = undefined;
   agreedWatch = undefined;
   declinedWatch = undefined;
+}
+
+// A refusal ends the watch on the server, and with it the question about what was missed and the seller's
+// answer to it. Two do not: the server waits for the word of @SpamBot, or for the end of a wait Telegram
+// has named, and goes on with the same watch after either.
+function getEndsWatch(reason: GbClaimReason, pausedByCause?: GbPauseCause) {
+  if (!reason || reason === 'spam_check') return false;
+
+  return !(reason === 'paused' && pausedByCause === 'flood_wait');
 }
 
 function forgetSpamCheck() {
@@ -646,7 +774,8 @@ function pickJob(): Job | undefined {
     const hadMessages = messages.length > 0;
     messages = [];
     isSweepWanted = false;
-    agreedWatch = undefined;
+    // A wait Telegram has named leaves the watch as it was, and what the seller has agreed to with it
+    if (!(getIsEnabled() && getIsPaused() && pausedBy === 'flood_wait')) agreedWatch = undefined;
     forgetSpamCheck();
     if (hadMessages) notifyListeners();
 
@@ -694,8 +823,11 @@ function planWake() {
 function getWaitMs() {
   const intervalMs = (getServerConfig()?.autoreply.min_interval_seconds || 0) * SECOND_MS;
   const turnAt = lastTaskAt === undefined ? 0 : lastTaskAt + intervalMs;
+  const holdMs = Math.max(turnAt, holdUntil ?? 0) - performance.now();
+  // What Telegram has asked to wait
+  const floodMs = floodWaitUntil === undefined ? 0 : floodWaitUntil - getServerNow();
 
-  return Math.max(turnAt, holdUntil ?? 0) - performance.now();
+  return Math.max(holdMs, floodMs);
 }
 
 function hold(ms: number) {
@@ -738,14 +870,17 @@ async function ask({ message, missedWatch, isSpamCheck }: Job) {
     return;
   }
 
-  noteReason(reason, response.paused_until);
+  noteReason(reason, response.paused_until, response.paused_by);
 
   if (tasks.length) {
     lastEmptyReason = undefined;
-    const claimedAt = Date.now();
+    const { date: claimedAt, tick: claimedTick } = getMoment();
     // A server that keeps a watch gives one answer. An older one gives all it has for the message.
     for (let i = 0; i < tasks.length; i++) {
-      const isLimited = await answer({ task: tasks[i], hint: message?.hint || {}, claimedAt }, currentRunId);
+      const taken = {
+        task: tasks[i], hint: message?.hint || {}, claimedAt, claimedTick,
+      };
+      const isLimited = await answer(taken, currentRunId);
       if (isLimited) {
         // Only a server that pauses the answers at the first refusal gives several at once
         tasks.slice(i + 1).forEach((task) => leaveTask(task, 'skipped: spam_limited'));
@@ -795,7 +930,7 @@ async function checkSpam() {
   isCheckingSpam = true;
 
   try {
-    let current = spamReport && Date.now() - spamReport.askedAt < SPAM_REPORT_KEEP_MS ? spamReport : undefined;
+    let current = spamReport && getElapsed(spamReport.askedAt) < SPAM_REPORT_KEEP_MS ? spamReport : undefined;
     if (!current) {
       current = await askAboutSpam();
       if (currentRunId !== runId) return;
@@ -818,7 +953,7 @@ async function checkSpam() {
     if (currentRunId !== runId) return;
 
     spamReport = undefined;
-    toldSpamReplyId = current.replyId ?? toldSpamReplyId;
+    if (current.replyId !== undefined) noteSpamAnswerTold(current.replyId);
     if (!response) {
       // The server waits for no such word: another device has told it, or it has stopped waiting. What
       // it has decided, the next request finds out.
@@ -827,12 +962,12 @@ async function checkSpam() {
     }
 
     const { reason, retry } = response;
-    noteReason(reason, response.paused_until);
+    noteReason(reason, response.paused_until, response.paused_by);
     lastEmptyReason = reason || undefined;
     if (reason) {
       isSweepWanted = false;
       // With a pause the server has ended the watch
-      if (reason !== 'spam_check') forgetMissed();
+      if (getEndsWatch(reason, response.paused_by)) forgetMissed();
     } else {
       // What came while the bot was asked waits on the server, and so do the answers it has given back
       isSweepWanted = true;
@@ -846,7 +981,7 @@ async function checkSpam() {
 }
 
 async function askAboutSpam(): Promise<SpamReport> {
-  const word = await askSpamBot(toldSpamReplyId);
+  const word = await askSpamBot();
   const premium = getHasPremium();
   const askedAt = Date.now();
 
@@ -908,7 +1043,15 @@ async function answer(item: TakenTask, claimRunId: number) {
   if (!outcome) return false;
 
   lastTaskAt = performance.now();
-  finishTask(task, outcome);
+  // A limit on one way of the search comes without a time and holds nothing back. A time Telegram has
+  // named holds every answer of the account: nothing is asked for until it is over, and the page says so.
+  const waitSeconds = outcome.status === 'flood_wait' && outcome.waitSeconds ? outcome.waitSeconds : undefined;
+  if (waitSeconds) {
+    floodWaitUntil = Math.max(floodWaitUntil ?? 0, getServerNow() + waitSeconds * SECOND_MS);
+    notifyListeners();
+  }
+
+  const reported = finishTask(task, outcome, waitSeconds);
   // Only an answer that has gone whole is marked, and its mark holds neither the report nor the next answer
   if (outcome.status === 'sent') noteAnswered(task, item.hint, item.claimedAt);
 
@@ -919,16 +1062,19 @@ async function answer(item: TakenTask, claimRunId: number) {
     hold(FAILURE_HOLD_MS);
     return true;
   }
-  // A limit on one way of the search comes without a time and holds nothing back
-  if (outcome.status === 'flood_wait' && outcome.waitSeconds !== undefined) {
-    hold(outcome.waitSeconds * SECOND_MS);
+  if (waitSeconds) {
+    // A server that takes the wait for a pause of its own says so to the sign of life that follows the
+    // report, and has the bot tell the seller: the page then names the end the server keeps
+    void reported.then(() => {
+      if (claimRunId === runId) void watchNow();
+    });
   }
 
   return false;
 }
 
-function getIsStale({ claimedAt }: TakenTask) {
-  return Date.now() - claimedAt > getMaxAgeSeconds() * SECOND_MS;
+function getIsStale({ claimedAt, claimedTick }: TakenTask) {
+  return getElapsedSince({ date: claimedAt, tick: claimedTick }) > getMaxAgeSeconds() * SECOND_MS;
 }
 
 // For a message of the bot, by the clock of Telegram that has dated it
@@ -974,13 +1120,24 @@ async function runTask(
     const parts = splitText(task.text);
     if (!parts.length) return { status: 'failed', detail: 'empty_text', peerId };
 
+    // By the clock that goes on while the computer sleeps as well, which is when an answer gets late
+    const startedAt = getMoment();
     const start = await confirmStart(task, claimRunId, peerId);
     if (start === 'repeat') noteRepeat(task, peerId);
     if (start !== 'begun') return undefined;
+    // The server has heard, and too late: it may have given the answer to another device by now
+    if (getIsLate(startedAt)) return { status: 'failed', detail: LATE_DETAIL, peerId };
 
-    // The answer goes out behind the screen: the chat the seller has open stays open, and nothing of the
-    // buyer's gets marked as read. Where it went shows in the chat list, the folder and the journal.
+    // The answer goes out behind the screen: the chat the seller has open stays open, and the client marks
+    // nothing as read (Telegram itself counts the dialog as read up to a message the account sends there).
+    // Where it went shows in the chat list, the folder and the journal.
     for (let i = 0; i < parts.length; i++) {
+      // The rest of a long text is not written after a sleep either. The label tells the server that
+      // the parts before this one are with the buyer.
+      if (i > 0 && getIsLate(startedAt)) {
+        return { status: 'failed', detail: `part ${i + 1}/${parts.length}: ${LATE_DETAIL}`, peerId };
+      }
+
       const result = await sendText(chat, parts[i]);
       if (result.status === 'sent') {
         // The dialog goes into the folder of the answers, when the seller keeps one. From the first part
@@ -1002,6 +1159,10 @@ async function runTask(
   } catch (err) {
     return { status: 'failed', detail: getErrorText(err) };
   }
+}
+
+function getIsLate(startedAt: Moment) {
+  return getElapsedSince(startedAt) > START_LEASE_MS;
 }
 
 // The last step before the buyer is written to. The server is told "I am writing this answer now", and
@@ -1064,14 +1225,19 @@ function leaveTask(task: GbAutoreplyTask, detail: string) {
   finishTask(task, { status: 'failed', detail });
 }
 
-function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutcome & { peerId?: string }) {
+// `waitSeconds` is how long this client holds its answers because Telegram has said so. Answers with the
+// moment the report has been sent, or kept to be sent later.
+function finishTask(
+  task: GbAutoreplyTask, { status, detail, peerId }: TaskOutcome & { peerId?: string }, waitSeconds?: number,
+) {
   logGb('Task finished', task.notification_id, status, detail);
 
-  void reportResult({
+  const reported = reportResult({
     notification_id: task.notification_id,
     status,
     detail,
     ...(task.attempt !== undefined && { attempt: task.attempt }),
+    ...(waitSeconds && { wait_seconds: waitSeconds }),
   });
   void addJournalEntry(getGlobal().currentUserId, {
     date: Date.now(),
@@ -1081,13 +1247,18 @@ function finishTask(task: GbAutoreplyTask, { status, detail, peerId }: TaskOutco
     peerId,
     detail,
   });
+
+  return reported;
 }
 
 // What an answer of the server says about the answers to come
-function noteReason(reason: GbClaimReason, pausedUntilText?: string) {
+function noteReason(reason: GbClaimReason, pausedUntilText?: string, pausedByCause?: GbPauseCause) {
   // The server has let the request through, so whatever it refused before is over
   cooldownUntil = undefined;
-  if (reason !== 'paused') pausedUntil = undefined;
+  if (reason !== 'paused') {
+    pausedUntil = undefined;
+    pausedBy = undefined;
+  }
 
   if (reason === 'disabled' || reason === 'server_disabled' || reason === 'denied' || reason === 'schedule') {
     cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
@@ -1098,8 +1269,17 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string) {
   } else if (reason === 'paused') {
     const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;
     pausedUntil = Number.isNaN(until) ? undefined : until;
+    pausedBy = pausedUntil ? pausedByCause : undefined;
     if (!pausedUntil) cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
   }
+
+  // What the server holds the answers back for is over by this client's reckoning of its clock
+  const isRefusedEarly = (reason === 'paused' && pausedUntil !== undefined && !getIsPaused())
+    || (reason === 'schedule' && getIsInHours(getServerNow()));
+  if (!isRefusedEarly) earlyRetries = 0;
+
+  // The end of the pause, or of the hours the server has just named, is the next thing to wait for
+  checkResume(isRefusedEarly);
 }
 
 function getIsEnabled() {
@@ -1128,6 +1308,10 @@ function getCanClaim() {
 // The end of a pause is told by the server, so it is waited for by the clock of the server
 function getIsPaused() {
   return pausedUntil !== undefined && getServerNow() < pausedUntil;
+}
+
+function getIsWaiting() {
+  return floodWaitUntil !== undefined && getServerNow() < floodWaitUntil;
 }
 
 function notifyListeners() {

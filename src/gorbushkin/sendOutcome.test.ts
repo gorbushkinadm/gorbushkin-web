@@ -24,10 +24,17 @@ describe('Send error classification', () => {
     'ALLOW_PAYMENT_REQUIRED',
     'ALLOW_PAYMENT_REQUIRED_250',
     'INPUT_USER_DEACTIVATED',
-    'USER_DEACTIVATED',
-    'USER_DEACTIVATED_BAN',
   ])('Reads %s as a refusal of the buyer', (error) => {
     expect(classifySendError(error)).toEqual({ status: 'buyer_refused', detail: error });
+  });
+
+  // Telegram says these of the account that asks. The buyer has refused nothing, and the server must
+  // not count the answer among the refusals of buyers.
+  test.each([
+    'USER_DEACTIVATED',
+    'USER_DEACTIVATED_BAN',
+  ])('Reads %s as a failure of the account of the seller', (error) => {
+    expect(classifySendError(error)).toEqual({ status: 'failed', detail: error });
   });
 
   test.each(['PEER_ID_INVALID', 'USER_ID_INVALID'])('Reads %s as a buyer that is not found', (error) => {

@@ -3,7 +3,7 @@ import {
 } from 'vitest';
 
 import type {
-  GbAutoreplyStats, GbClientConfig, GbClientSettings, GbMissedRequests,
+  GbAutoreplyStats, GbClientConfig, GbClientSettings, GbMissedRequests, GbPauseCause,
 } from '../types';
 
 type TestGlobal = {
@@ -71,6 +71,7 @@ const NOON = Date.UTC(2026, 11, 7, 9) / 1000;
 
 const mocks = vi.hoisted(() => ({
   saveClientSettings: vi.fn(),
+  noteSavedSettings: vi.fn(),
   refreshServerState: vi.fn(),
   stopServerWatch: vi.fn(),
   watchServerState: vi.fn(),
@@ -97,6 +98,12 @@ type Scene = {
   missed?: GbMissedRequests;
   // The answers sit out a limit of Telegram until then
   pausedUntil?: number;
+  // What the server says the pause is for
+  pausedBy?: GbPauseCause;
+  // The client itself waits out what Telegram has asked for until then
+  waitUntil?: number;
+  // The requests of the tab get no answer of the server
+  isServerSilent?: boolean;
   // @SpamBot is being asked
   isCheckingSpam?: boolean;
   // The server has not answered yet: its first answer after a reload is on the way
@@ -121,8 +128,10 @@ async function render(scene: Scene = {}) {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
     isAutoBindingAhead = false, canBindSilently = false, isMasterTab = true,
     siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON, isMobile = false, missed, keptConfig, keptSettings,
-    pausedUntil, isCheckingSpam = false,
+    pausedUntil, pausedBy, waitUntil, isCheckingSpam = false,
   } = scene;
+  let isServerSilent = Boolean(scene.isServerSilent);
+  const silenceListeners = new Set<() => void>();
   // How the wait for the server stands: its answer is on the way, has come, or never came
   let answerState: 'awaited' | 'answered' | 'none' = scene.isAwaited ? 'awaited' : 'answered';
   const serverListeners = new Set<() => void>();
@@ -145,7 +154,7 @@ async function render(scene: Scene = {}) {
     checkSpamNow: mocks.checkSpamNow,
     declineMissed: mocks.declineMissed,
     getAutoReplyState: () => ({
-      isEnabled: true, queueLength: 0, missed, pausedUntil, isCheckingSpam,
+      isEnabled: true, queueLength: 0, missed, pausedUntil, pausedBy, waitUntil, isCheckingSpam,
     }),
   }));
   // The app tells a phone by what the browser says of itself, once, as its modules are loaded
@@ -164,6 +173,7 @@ async function render(scene: Scene = {}) {
         serverListeners.delete(listener);
       };
     },
+    noteSavedSettings: mocks.noteSavedSettings,
     refreshServerState: mocks.refreshServerState,
     watchServerState: mocks.watchServerState,
   }));
@@ -175,6 +185,14 @@ async function render(scene: Scene = {}) {
   vi.doMock('../backend', () => ({
     GbApiError: class extends Error {},
     saveClientSettings: mocks.saveClientSettings,
+    addServerSilenceListener: (listener: () => void) => {
+      silenceListeners.add(listener);
+
+      return () => {
+        silenceListeners.delete(listener);
+      };
+    },
+    getIsServerSilent: () => isServerSilent,
   }));
   vi.doMock('./moduleState', () => ({
     selectCurrentUserId: () => global.currentUserId,
@@ -255,8 +273,14 @@ async function render(scene: Scene = {}) {
     serverListeners.forEach((listener) => listener());
   };
 
+  // The server stops answering the requests of the tab, or answers them again
+  const setServerSilent = (isSilent: boolean) => {
+    isServerSilent = isSilent;
+    silenceListeners.forEach((listener) => listener());
+  };
+
   return {
-    container, changeGlobal, remove, endWait,
+    container, changeGlobal, remove, endWait, setServerSilent,
   };
 }
 
@@ -436,6 +460,31 @@ describe('Bar over the page', () => {
     await vi.waitFor(() => expect(mocks.refreshServerState).toHaveBeenCalledTimes(1));
   });
 
+  test('Shows what the save was answered with before it reads the settings back', async () => {
+    // The server keeps the switch and has turned the folder off by itself
+    const saved = { ...SETTINGS, autoreply_enabled: false, folder_enabled: false as const };
+    mocks.saveClientSettings.mockResolvedValue(saved);
+    const { container } = await render();
+
+    getButton(container, 'Пауза')!.click();
+
+    await vi.waitFor(() => expect(mocks.refreshServerState).toHaveBeenCalledTimes(1));
+    expect(mocks.noteSavedSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.noteSavedSettings).toHaveBeenCalledWith(saved);
+    expect(mocks.noteSavedSettings.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.refreshServerState.mock.invocationCallOrder[0]);
+  });
+
+  test('Shows nothing as saved when the save was refused', async () => {
+    mocks.saveClientSettings.mockRejectedValue(new Error('boom'));
+    const { container } = await render();
+
+    getButton(container, 'Пауза')!.click();
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
+    expect(mocks.noteSavedSettings).not.toHaveBeenCalled();
+  });
+
   test('Turns the answers on only after the seller has agreed', async () => {
     const { container } = await render({ settings: { ...SETTINGS, autoreply_enabled: false } });
     expect(container.textContent).toContain('Автоматические ответы на паузе');
@@ -488,6 +537,47 @@ describe('Bar over the page', () => {
     const line = `Не удалось сохранить: ${reason}`;
     await vi.waitFor(() => expect(container.textContent).toContain(line));
     await vi.waitFor(() => expect(getLineLength(container)).toBe(String(line.length)));
+  });
+
+  // The line is the only place the bar has for the state of the answers. An error that stayed there
+  // until the next press hid for hours whether they were working.
+  test('Says how the answers are doing again a few seconds after it told what went wrong', async () => {
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    mocks.saveClientSettings.mockRejectedValue(new Error('boom'));
+    const { container } = await render();
+
+    getButton(container, 'Пауза')!.click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
+
+    const waits = () => setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 8000);
+    await vi.waitFor(() => expect(waits()).toHaveLength(1));
+    expect(container.textContent).toContain('Не удалось сохранить: boom');
+
+    // Eight seconds have passed
+    (waits()[0][0] as () => void)();
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    expect(container.textContent).not.toContain('Не удалось сохранить');
+    expect(getLineLength(container)).toBe('30');
+  });
+
+  test('Drops what went wrong at the next press, before the seller has answered the question', async () => {
+    const settings = { ...SETTINGS, autoreply_enabled: false };
+    mocks.saveClientSettings.mockRejectedValue(new Error('boom'));
+    const { container } = await render({ settings });
+
+    getButton(container, 'Включить')!.click();
+    await vi.waitFor(() => expect(container.querySelector('.consent')).not.toBeNull());
+    container.querySelector<HTMLButtonElement>('.agree')!.click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
+    await vi.waitFor(() => expect(container.querySelector('.consent')).toBeNull());
+
+    getButton(getBar(container), 'Включить')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.consent')).not.toBeNull());
+    expect(container.textContent).not.toContain('Не удалось сохранить');
+    expect(container.textContent).toContain('Автоматические ответы на паузе');
+    expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1);
   });
 
   test.each([
@@ -655,7 +745,9 @@ describe('Bar over the page', () => {
     });
   });
 
-  test('Saves nothing of what was pressed meanwhile when the server has not answered', async () => {
+  // The press used to be dropped when the first answer of the server did not come in a few seconds, and
+  // the seller who had pressed "Пауза" went on answering without knowing it
+  test('Keeps what was pressed while the server does not answer, and does it once it has', async () => {
     const { container, endWait } = await render({ isAwaited: true, keptConfig: CONFIG, keptSettings: SETTINGS });
 
     getButton(container, 'Пауза')!.click();
@@ -665,12 +757,36 @@ describe('Bar over the page', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('Настройки ещё не получены с сервера'));
     expect(mocks.saveClientSettings).not.toHaveBeenCalled();
 
-    // Nor minutes later, when the server answers at last: by then the press is long forgotten by the seller
     endWait(true);
+
+    await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
+    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: false });
+    // And once only: the press is done with
+    await vi.waitFor(() => expect(getButton(container, 'Пауза')!.disabled).toBe(false));
+    expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test('Says that the server gives no answer, and that the answers work again once it does', async () => {
+    const { container, setServerSilent } = await render();
+    expect(container.textContent).toContain('Автоматические ответы работают');
+
+    setServerSilent(true);
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Сервер автоответов не отвечает, ответы ждут'));
+    expect(container.textContent).not.toContain('Автоматические ответы работают');
+    // The seller can still hold the answers back
+    expect(getButton(container, 'Пауза')).toBeDefined();
+    expect(getLineLength(container)).toBe(String('Сервер автоответов не отвечает, ответы ждут'.length));
+
+    setServerSilent(false);
+
     await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
-    await waitForPage();
-    expect(mocks.saveClientSettings).not.toHaveBeenCalled();
-    expect(getButton(container, 'Пауза')!.disabled).toBe(false);
+  });
+
+  test('Says that the server gives no answer in a tab that does not send the answers as well', async () => {
+    const { container } = await render({ isServiceActive: false, isMasterTab: false, isServerSilent: true });
+
+    expect(container.textContent).toContain('Сервер автоответов не отвечает, ответы ждут');
   });
 
   test('Shows no link to the site in a build that names none', async () => {
@@ -727,9 +843,11 @@ describe('Question about what came while nobody was answering', () => {
 
     const question = container.querySelector('.question')!;
     expect(question.querySelector('h3')!.textContent).toBe('Пропущенные автоответы');
-    const text = question.querySelector('p')!.textContent;
-    expect(text).toMatch(/^Автоответов не было с \d\d:\d\d \d{1,2} декабря\. /);
-    expect(text.endsWith(' За это время пропущено 12 автоответов, за последние 15 минут — 2.')).toBe(true);
+    // 08:05 by the clock of the world is 11:05 in Moscow, whatever the zone of the device
+    expect(question.querySelector('p')!.textContent).toBe(
+      'Автоответов не было с 11:05 7 декабря мск. За это время пропущено 12 автоответов, '
+      + 'за последние 15 минут — 2.',
+    );
 
     getButton(container, 'Автоответить на 2 запроса за последние 15 минут')!.click();
 
@@ -752,15 +870,9 @@ describe('Question about what came while nobody was answering', () => {
 describe('Check of a limit of Telegram', () => {
   // Three hours after the noon of the scene
   const PAUSED_UNTIL = (NOON + 3 * 3600) * 1000;
-  const LINE = `Пауза до ${formatByDevice(PAUSED_UNTIL)} после ограничения Telegram`;
-
-  // The bar tells the end of a pause by the clock of the device, whatever zone the tests are run in
-  function formatByDevice(time: number) {
-    const date = new Date(time);
-    const pad = (value: number) => String(value).padStart(2, '0');
-
-    return `${pad(date.getHours())}:${pad(date.getMinutes())} ${pad(date.getDate())}.${pad(date.getMonth() + 1)}`;
-  }
+  // The bar tells the end of a pause by the clock of Moscow, whatever zone the tests are run in
+  const LINE = 'Пауза до 15:00 07.12 мск после ограничения Telegram';
+  const WAIT_LINE = 'Telegram просит подождать до 15:00 07.12 мск, ответы ждут';
 
   test('Is offered next to the button of the pause while the answers sit out a limit, and only then', async () => {
     const { container } = await render({ pausedUntil: PAUSED_UNTIL });
@@ -789,7 +901,7 @@ describe('Check of a limit of Telegram', () => {
     const question = container.querySelector('.question')!;
     expect(question.querySelector('h3')!.textContent).toBe('Ограничение Telegram');
     expect(question.querySelector('p')!.textContent).toBe(
-      `Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до ${formatByDevice(until)}. `
+      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 16:00 07.12 мск. '
       + 'Пауза продлится до этого времени.',
     );
     // Switching the answers off is another matter
@@ -844,5 +956,22 @@ describe('Check of a limit of Telegram', () => {
     // The stylesheet takes the room of two buttons from the line by this class
     expect(getBar(container).className).not.toBe(getBar(working).className);
     expect(getLineLength(container)).toBe(String(LINE.length));
+  });
+
+  // Telegram names the time itself; @SpamBot knows nothing of it, so there is nothing to press
+  test.each([
+    ['the client waits it out by itself', { waitUntil: PAUSED_UNTIL }],
+    ['the server keeps it as a pause', { pausedUntil: PAUSED_UNTIL, pausedBy: 'flood_wait' as const }],
+  ])('Is not offered for a wait Telegram has named, which the line tells, when %s', async (_, scene) => {
+    const { container } = await render(scene);
+    const { container: working } = await render();
+
+    expect(getBar(container).textContent).toContain(WAIT_LINE);
+    expect(getBar(container).textContent).not.toContain('Автоматические ответы работают');
+    expect(getButton(container, 'Проверить')).toBeUndefined();
+    expect(getButton(container, 'Пауза')).toBeDefined();
+    // One button, and the room of one
+    expect(getBar(container).className).toBe(getBar(working).className);
+    expect(getLineLength(container)).toBe(String(WAIT_LINE.length));
   });
 });

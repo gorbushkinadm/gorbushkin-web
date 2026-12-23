@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => ({
   limits: {},
   onlineListeners: [] as (() => void)[],
   refreshServerState: vi.fn(),
-  remoteViewListeners: [] as (() => void)[],
+  remoteViewListeners: [] as ((userId?: string) => void)[],
   serverStateListeners: [] as (() => void)[],
   setGbFolderView: vi.fn(),
   updateFolder: vi.fn(),
@@ -84,7 +84,7 @@ vi.mock('./serverState', () => ({
 }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, id: string) => id === mocks.BOT.id }));
 vi.mock('./storage', () => ({
-  addFolderViewRemoteListener: (listener: () => void) => {
+  addFolderViewRemoteListener: (listener: (userId?: string) => void) => {
     mocks.remoteViewListeners.push(listener);
   },
   getJwt: mocks.getJwt,
@@ -969,6 +969,21 @@ describe('Changes made in another app', () => {
     mocks.remoteViewListeners.forEach((listener) => listener());
     await flush();
 
+    expect(getCallCount('fetchChatFolders')).toBe(lookCount + 1);
+  });
+
+  // Every account of the browser has a folder of its own, and a tab of each
+  test('A write of a tab of another account is no reason to look at the folder of this one', async () => {
+    haveFolder();
+    await start();
+    const lookCount = getCallCount('fetchChatFolders');
+
+    mocks.remoteViewListeners.forEach((listener) => listener('2000'));
+    await flush();
+    expect(getCallCount('fetchChatFolders')).toBe(lookCount);
+
+    mocks.remoteViewListeners.forEach((listener) => listener(USER_ID));
+    await flush();
     expect(getCallCount('fetchChatFolders')).toBe(lookCount + 1);
   });
 

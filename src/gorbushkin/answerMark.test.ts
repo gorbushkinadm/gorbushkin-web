@@ -628,6 +628,27 @@ describe('Answer of a manual check, which no message has claimed', () => {
     expect(getCalls('fetchMessages').length).toBe(1);
   });
 
+  // The reading would look newer than every claim made in the hours the clock was moved by, and the
+  // notifications that came in them would be looked for in it in vain
+  test('Reads them again when the clock of the device has been set back since the reading', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(CLAIMED_AT + 1000);
+    const messages = [buildNotification(4700)];
+    mockApi({
+      fetchMessages: ({ chat }: { chat: ApiChat }) => ({ messages: chat.id === BOT_CHAT.id ? messages : [] }),
+    });
+    expect(await markAnswered(buildTask(), {}, CLAIMED_AT)).toEqual({ status: 'set' });
+
+    const hourBefore = CLAIMED_AT - 60 * 60 * 1000;
+    vi.setSystemTime(hourBefore + 2000);
+    messages.unshift(buildNotification(4701, { messageLink: OTHER_MESSAGE_LINK }));
+
+    expect(await markAnswered(
+      buildTask({ notification_id: 2, message_link: OTHER_MESSAGE_LINK }), {}, hourBefore + 1000,
+    )).toEqual({ status: 'set' });
+    expect(getCalls('fetchMessages').length).toBe(2);
+  });
+
   test('Draws nothing for a message the state does not hold, the reaction is in Telegram all the same', async () => {
     mockApi({ fetchMessages: () => ({ messages: [buildNotification(4700)] }) });
     const stateBefore = mocks.state;

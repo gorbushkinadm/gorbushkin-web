@@ -12,9 +12,15 @@ import { getErrorText } from './errors';
 // Longer than the minute the Telegram client itself waits out on a short flood limit before it repeats a request
 const SEND_TIMEOUT_MS = 90000;
 
+// What Telegram answers to a request it has had already. The app sends a request again when the
+// connection breaks before the answer comes, and this is the answer to the second copy: the first one went
+// through, and the message is with whom it was written to.
+const DUPLICATE_ERROR = 'RANDOM_ID_DUPLICATE';
+
 export type SendTextResult = {
   status: 'sent';
-  message: ApiMessage;
+  // Absent when the message has gone and Telegram has not told what it became (`DUPLICATE_ERROR`)
+  message?: ApiMessage;
 } | {
   status: 'failed';
   // Raw Telegram error text
@@ -62,9 +68,15 @@ export function handleSendUpdate(update: ApiUpdateMessageSendSucceeded | ApiUpda
   const resolve = pendingSends.get(buildSendKey(update.chatId, update.localId));
   if (!resolve) return;
 
-  resolve(update['@type'] === 'updateMessageSendSucceeded'
-    ? { status: 'sent', message: update.message }
-    : { status: 'failed', error: update.error });
+  if (update['@type'] === 'updateMessageSendSucceeded') {
+    resolve({ status: 'sent', message: update.message });
+  } else if (update.error === DUPLICATE_ERROR) {
+    // Reported as a failure, the answer would be written again by whoever takes the request next, and
+    // the buyer would get it twice
+    resolve({ status: 'sent' });
+  } else {
+    resolve({ status: 'failed', error: update.error });
+  }
 }
 
 function waitForSendResult(chatId: string, localId: number) {

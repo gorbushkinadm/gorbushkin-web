@@ -25,7 +25,8 @@ vi.mock('../global', () => ({
 const USER_ID = '1000';
 const OTHER_USER_ID = '2000';
 const FOLDER_ID = 2;
-const FOLDER_KEY = 'gb:folder';
+const FOLDER_KEY = `gb:folder:${USER_ID}`;
+const OTHER_FOLDER_KEY = `gb:folder:${OTHER_USER_ID}`;
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
 const SETTINGS: GbClientSettings = {
   autoreply_enabled: true,
@@ -59,10 +60,11 @@ async function load() {
   return { ...storage, ...folderView };
 }
 
-// What another tab of the browser does when it writes the view
+// What another tab of the browser does when it writes the view of its account
 function writeFromAnotherTab(userId: string, folderId: number, extraChatIds: string[]) {
-  localStorage.setItem(FOLDER_KEY, JSON.stringify({ userId, folderId, extraChatIds }));
-  window.dispatchEvent(new StorageEvent('storage', { key: FOLDER_KEY }));
+  const key = `gb:folder:${userId}`;
+  localStorage.setItem(key, JSON.stringify({ userId, folderId, extraChatIds }));
+  window.dispatchEvent(new StorageEvent('storage', { key }));
 }
 
 beforeEach(() => {
@@ -122,14 +124,14 @@ describe('Chats of a folder', () => {
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701', '702']);
   });
 
-  test('Never come from what was kept for another account', async () => {
-    localStorage.setItem(FOLDER_KEY, JSON.stringify({
-      userId: OTHER_USER_ID, folderId: FOLDER_ID, extraChatIds: ['702'],
-    }));
+  test('Never come from what was kept for another account, which keeps it', async () => {
+    const stored = JSON.stringify({ userId: OTHER_USER_ID, folderId: FOLDER_ID, extraChatIds: ['702'] });
+    localStorage.setItem(OTHER_FOLDER_KEY, stored);
     const { addGbFolderChats } = await load();
 
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701']);
-    expect(localStorage.getItem(FOLDER_KEY)).toBeNull();
+    // A tab of this account used to drop what the other one had kept
+    expect(localStorage.getItem(OTHER_FOLDER_KEY)).toBe(stored);
   });
 
   test('Are none before the login', async () => {
@@ -197,6 +199,17 @@ describe('New list of the dialogs', () => {
 
     expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701', '702']);
     expect(mocks.setGlobal).toHaveBeenCalledTimes(1);
+  });
+
+  test('Is none of this tab\'s when a tab of another account has written its own', async () => {
+    const { addGbFolderChats, setGbFolderView } = await load();
+    setGbFolderView(USER_ID, { folderId: FOLDER_ID, extraChatIds: ['702'] });
+    mocks.setGlobal.mockClear();
+
+    writeFromAnotherTab(OTHER_USER_ID, FOLDER_ID, ['801']);
+
+    expect(addGbFolderChats(FOLDER_ID, ['701'])).toEqual(['701', '702']);
+    expect(mocks.setGlobal).not.toHaveBeenCalled();
   });
 });
 

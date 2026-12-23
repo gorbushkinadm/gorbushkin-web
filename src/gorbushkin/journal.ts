@@ -88,6 +88,25 @@ export async function getJournalEntries(userId: string, limit: number) {
   }
 }
 
+// The account has signed out of Telegram in this browser. What it did here is not left for whoever opens
+// the browser next.
+export async function clearJournal(userId: string) {
+  try {
+    const stored = await entries<string, unknown>(getStore());
+    const ownKeys = stored
+      .filter(([, value]) => isJournalEntry(value) && value.userId === userId)
+      .map(([key]) => key);
+    if (!ownKeys.length) return;
+
+    await delMany(ownKeys, getStore());
+  } catch (err) {
+    logGb('Journal clear failed', err);
+    return;
+  }
+
+  listeners.forEach((listener) => listener());
+}
+
 async function trimJournal() {
   const storedKeys = await keys<string>(getStore());
   if (storedKeys.length <= ENTRY_LIMIT) return;

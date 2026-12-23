@@ -31,9 +31,10 @@ const READY = {
 
 type LockCallback = () => Promise<void>;
 
-// Grants the lock to one holder at a time, in the order of the requests, as the browser does
+// Grants a lock to one holder at a time, in the order of the requests, as the browser does. Locks of
+// different names are held side by side.
 function createLocks() {
-  let tail = Promise.resolve();
+  const tails = new Map<string, Promise<void>>();
 
   return {
     request: (name: string, { signal }: { signal: AbortSignal }, callback: LockCallback) => (
@@ -43,16 +44,28 @@ function createLocks() {
           if (!isGranted) reject(new DOMException('The request was aborted', 'AbortError'));
         });
 
-        tail = tail.then(async () => {
+        tails.set(name, (tails.get(name) || Promise.resolve()).then(async () => {
           if (signal.aborted) return;
 
           isGranted = true;
           await callback();
           resolve();
-        });
+        }));
       })
     ),
   };
+}
+
+// Another tab of the browser runs the service under this lock, until the answer is called
+function holdLock(name: string) {
+  let letGo!: () => void;
+  void navigator.locks.request(name, { signal: new AbortController().signal }, () => (
+    new Promise<void>((resolve) => {
+      letGo = resolve;
+    })
+  ));
+
+  return () => letGo();
 }
 
 function setState(overrides: Record<string, unknown> = {}) {
@@ -153,15 +166,37 @@ describe('Start', () => {
     expect(getIsServiceActive()).toBe(true);
   });
 
-  test('Waits for a tab that still holds the lock', async () => {
-    let letGo!: () => void;
-    void navigator.locks.request('gb-service', { signal: new AbortController().signal }, () => (
-      new Promise<void>((resolve) => {
-        letGo = resolve;
-      })
-    ));
+  test('Waits for a tab of the same account that still holds the lock', async () => {
+    const letGo = holdLock('gb-service:1000');
     const { getIsServiceActive } = await init();
 
+    await wait(10000);
+    expect(getIsServiceActive()).toBe(false);
+
+    letGo();
+    await wait(0);
+    expect(getIsServiceActive()).toBe(true);
+  });
+
+  // A browser holds several accounts, each in tabs of its own. Under one lock for all of them only one
+  // account of the browser had its answers sent.
+  test('Does not wait for a tab of another account: each account has a service of its own', async () => {
+    holdLock('gb-service:2000');
+    const { getIsServiceActive } = await init();
+
+    await wait();
+
+    expect(getIsServiceActive()).toBe(true);
+  });
+
+  test('Takes the lock of the account that has come, and leaves the one that has left', async () => {
+    const letGo = holdLock('gb-service:2000');
+    const { getIsServiceActive } = await init();
+    await wait();
+    expect(getIsServiceActive()).toBe(true);
+
+    // Another account is opened in this tab, and a tab of that account runs the service already
+    setState({ currentUserId: '2000' });
     await wait(10000);
     expect(getIsServiceActive()).toBe(false);
 

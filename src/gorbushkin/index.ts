@@ -3,10 +3,10 @@ import { addActionHandler } from '../global';
 import type { ApiMessage } from '../api/types';
 import type { ActionReturnType } from '../global/types';
 
-import { startAutoBinding, stopAutoBinding } from './autoBinding';
+import { awaitRebinding, startAutoBinding, stopAutoBinding } from './autoBinding';
 import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
-import { bindToBot, handleBindingMessage } from './binding';
+import { handleBindingMessage } from './binding';
 import { exchangeDevAuthToken } from './devAuth';
 import {
   handleFolderUpdate, noteNewMessage, startFolder, stopFolder,
@@ -15,6 +15,7 @@ import { initFolderDefault } from './folderDefault';
 import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
+import { handleServiceStart, handleServiceStop, handleSignOut } from './signOut';
 import { handleSendUpdate } from './telegram';
 
 // Telegram updates reach only the master tab, and every `apiUpdate` handler runs for every update,
@@ -45,7 +46,14 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
   }
 });
 
-setRebindHandler(async () => (await bindToBot()).isBound);
+// The account signs out of Telegram in this browser (`signOut.ts`). The app runs every handler of an
+// action with the state as it is when the action is taken up, and its own handler changes nothing in it
+// before it has asked Telegram: the account is still named here.
+addActionHandler('signOut', (global): ActionReturnType => {
+  handleSignOut(global.currentUserId);
+});
+
+setRebindHandler(awaitRebinding);
 addServiceListener(handleServiceChange);
 initLifecycle();
 // Every tab opens with the folder of the answers, the one of the service or not
@@ -59,6 +67,7 @@ void import('./ui/statusBarRoot').then(({ mountStatusBar }) => {
 
 function handleServiceChange() {
   if (getIsServiceActive()) {
+    handleServiceStart();
     startServerState();
     startAutoReply();
     startIngest();
@@ -71,6 +80,7 @@ function handleServiceChange() {
     stopIngest();
     stopAutoReply();
     stopServerState();
+    handleServiceStop();
   }
 }
 

@@ -11,7 +11,7 @@ type TestGlobal = {
 
 const mocks = vi.hoisted(() => ({
   globalCallbacks: [] as ((global: unknown) => void)[],
-  storageListeners: [] as (() => void)[],
+  storageListeners: [] as ((userId?: string) => void)[],
   state: undefined as unknown as TestGlobal,
   settings: undefined as { folder_enabled?: boolean | 'unasked' } | undefined,
   folderId: undefined as number | undefined,
@@ -39,7 +39,7 @@ vi.mock('../global/selectors/limits', () => ({ selectCurrentLimit: () => mocks.l
 vi.mock('../util/establishMultitabRole', () => ({ getCurrentTabId: () => 1 }));
 vi.mock('./folderView', () => ({ getGbFolderId: () => mocks.folderId }));
 vi.mock('./storage', () => ({
-  addFolderViewStorageListener: (listener: () => void) => {
+  addFolderViewStorageListener: (listener: (userId?: string) => void) => {
     mocks.storageListeners.push(listener);
   },
   getCachedSettings: mocks.getCachedSettings,
@@ -67,8 +67,9 @@ function setState(state: TestGlobal) {
   [...mocks.globalCallbacks].forEach((cb) => cb(mocks.state));
 }
 
-function writeStorage() {
-  mocks.storageListeners.forEach((listener) => listener());
+// A write of the account of the tab, unless another one is named
+function writeStorage(userId = USER_ID) {
+  mocks.storageListeners.forEach((listener) => listener(userId));
 }
 
 async function init(state = buildState()) {
@@ -180,6 +181,16 @@ describe('The folder a tab opens with', () => {
     for (let i = 0; i < 20; i++) setState({ ...mocks.state });
 
     expect(mocks.getCachedSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test('What a tab of another account writes is not this account\'s: nothing is read again', async () => {
+    await init();
+
+    writeStorage('2000');
+    expect(mocks.getCachedSettings).toHaveBeenCalledTimes(1);
+
+    writeStorage();
+    expect(mocks.getCachedSettings).toHaveBeenCalledTimes(2);
   });
 });
 

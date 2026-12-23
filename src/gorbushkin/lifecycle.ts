@@ -11,8 +11,10 @@ import { logGb } from './log';
 // A fresh tab considers itself the master one for about 100 ms before it hears from the real master,
 // so the service waits for the roles to settle
 const START_DELAY_MS = 1500;
-// One service per browser profile: the lock covers the moments when two tabs both believe they are the master
-const LOCK_NAME = 'gb-service';
+// One service per account: the lock covers the moments when two tabs both believe they are the master.
+// The name of the lock ends with the account, as the app has one master tab per account: a browser holds
+// several of them, each in tabs of its own, and each has its own answers to send.
+const LOCK_PREFIX = 'gb-service:';
 
 const serviceListeners = new Set<NoneToVoidFunction>();
 const onlineListeners = new Set<NoneToVoidFunction>();
@@ -63,13 +65,15 @@ function handleGlobalChange(global: GlobalState) {
   const userId = selectServiceUserId(global);
   const isNowOnline = Boolean(global.isSynced && global.connectionState === 'connectionStateReady');
 
-  // The only reasons to stop: another tab has become the master, the account has logged out or is another one
+  // The reasons to stop: another tab has become the master, the account has signed out or is another
+  // one, or the app has been locked with its passcode. A lock empties the state of the app down to the
+  // lock screen, so there is no account to act for until it is unlocked, and the service starts anew then.
   if (serviceUserId !== undefined && userId !== serviceUserId) stopService();
 
   // A start needs everything at once, the connection included
   if (serviceUserId === undefined && userId !== undefined && isNowOnline) {
     serviceUserId = userId;
-    startTimeout = window.setTimeout(requestLock, START_DELAY_MS);
+    startTimeout = window.setTimeout(() => requestLock(userId), START_DELAY_MS);
   }
 
   if (isNowOnline !== isOnline) {
@@ -88,7 +92,7 @@ function selectServiceUserId(global: GlobalState) {
   return isMasterTab && global.auth.state === 'authorizationStateReady' ? global.currentUserId : undefined;
 }
 
-async function requestLock() {
+async function requestLock(userId: string) {
   startTimeout = undefined;
 
   const currentStartId = startId;
@@ -96,7 +100,7 @@ async function requestLock() {
   lockRequestController = controller;
 
   try {
-    await navigator.locks.request(LOCK_NAME, { signal: controller.signal }, async () => {
+    await navigator.locks.request(`${LOCK_PREFIX}${userId}`, { signal: controller.signal }, async () => {
       // The right to run may have lapsed at the very moment another tab let the lock go
       if (currentStartId !== startId) return;
 

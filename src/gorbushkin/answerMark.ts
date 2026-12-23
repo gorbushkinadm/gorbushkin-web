@@ -14,6 +14,7 @@ import {
 import { callApi } from '../api/gramjs';
 import { parseBotMessage } from './botMessage';
 import { selectIsGbBot } from './bots';
+import { getElapsed } from './elapsed';
 import { getErrorText } from './errors';
 import { normalizeText } from './text';
 
@@ -253,7 +254,11 @@ async function fetchHistory(chatId: string, claimedAt: number) {
   // A notification is older than the claim of its task, so a history read after the claim has it. One
   // read a moment before has it too, unless the notification has come since, and then it is in the state.
   const known = histories.get(key);
-  if (known && (known.fetchedAt >= claimedAt || Date.now() - known.fetchedAt < HISTORY_FRESH_MS)) {
+  // A read "from the future" was made before the clock of the device was set back. How it stands to the
+  // claim cannot be told any more, and trusting it would leave the answers without marks for as long as
+  // the clock was moved by: the history is read again.
+  const sinceRead = known ? getElapsed(known.fetchedAt) : Infinity;
+  if (known && Number.isFinite(sinceRead) && (known.fetchedAt >= claimedAt || sinceRead < HISTORY_FRESH_MS)) {
     return known.messages;
   }
 

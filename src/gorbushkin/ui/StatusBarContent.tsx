@@ -8,6 +8,7 @@ import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
 import {
   addAutoReplyListener, answerMissed, checkSpamNow, declineMissed, getAutoReplyState,
 } from '../autoReply';
+import { addServerSilenceListener, getIsServerSilent } from '../backend';
 import { CAN_BIND_SILENTLY } from '../binding';
 import { getServerNow } from '../clock';
 import {
@@ -55,6 +56,11 @@ const LINE_LENGTH = 30;
 // The hours of the answers open and close on a minute
 const CLOCK_INTERVAL_MS = 10000;
 
+// How long the line says what a failed press came to before it says the state of the answers again. The
+// line is the only place the bar has for either, and an error that stayed until the next press hid for
+// hours whether the answers were working.
+const ERROR_SHOWN_MS = 8000;
+
 const SITE_LABEL = GB_SITE_URL ? getSiteLabel(GB_SITE_URL) : '';
 
 // The end of the client's own attempt to bind the account and the token it gave reach the bar in one
@@ -83,9 +89,11 @@ const StatusBarContent = () => {
   const [{
     config, settings, keptConfig, keptSettings, isBound, isAutoBindingAhead,
   }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
-  const [
-    { pausedUntil, missed, isCheckingSpam }, refreshAutoReplyState,
-  ] = useModuleValue(addAutoReplyListener, getAutoReplyState);
+  const [{
+    pausedUntil, pausedBy, waitUntil, missed, isCheckingSpam,
+  }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
+  // Counted by the requests of this tab, whether or not the service runs in it
+  const [isServerSilent] = useModuleValue(addServerSilenceListener, getIsServerSilent);
   // The clock is read whenever the bar is drawn, and the bar is drawn again as time passes. The clock of
   // the server comes with its config, and what is drawn then already goes by it.
   const forceUpdate = useForceUpdate();
@@ -113,6 +121,7 @@ const StatusBarContent = () => {
   useInterval(forceUpdate, CLOCK_INTERVAL_MS, true);
 
   useRefreshAt(pausedUntil, refreshAutoReplyState);
+  useRefreshAt(waitUntil, refreshAutoReplyState);
 
   const handleSave = useLastCallback(async (nextSettings: GbClientSettings) => {
     markSaving();
@@ -124,8 +133,18 @@ const StatusBarContent = () => {
   });
 
   const {
-    error, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
+    error, clearError, switchAutoReply, isConsentOpen, folderOption, handleConsent, closeConsent,
   } = useAutoReplySwitch(settings, handleSave);
+
+  useEffect(() => {
+    if (!error) return undefined;
+
+    const timeout = window.setTimeout(clearError, ERROR_SHOWN_MS);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [error, clearError]);
 
   // Until the server has answered, the line says what it said last: after a reload the settings would
   // otherwise be "not received yet" for a moment, every time. The two are taken together or not at all.
@@ -133,17 +152,14 @@ const StatusBarContent = () => {
   const shownConfig = isKept ? keptConfig : config;
   const shownSettings = isKept ? keptSettings : settings;
 
+  // The press is kept for as long as the answer takes. It used to be dropped when the server had not
+  // answered within a few seconds, and the seller, who had pressed the button, saw nothing come of it.
   useEffect(() => {
-    if (wantedSwitch === undefined) return;
+    if (wantedSwitch === undefined || !settings) return;
 
-    if (settings) {
-      setWantedSwitch(undefined);
-      switchAutoReply(wantedSwitch);
-    } else if (!isKept) {
-      // The server has not answered: there is nothing to change, and the line says so
-      setWantedSwitch(undefined);
-    }
-  }, [wantedSwitch, settings, isKept, switchAutoReply]);
+    setWantedSwitch(undefined);
+    switchAutoReply(wantedSwitch);
+  }, [wantedSwitch, settings, switchAutoReply]);
 
   const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
   const {
@@ -157,7 +173,10 @@ const StatusBarContent = () => {
     config: shownConfig,
     settings: shownSettings,
     serviceStatus,
+    isServerSilent,
     pausedUntil,
+    pausedBy,
+    waitUntil,
     isScheduleOpen: shownSettings
       ? getIsScheduleOpen(shownSettings.schedule, SCHEDULE_TIMEZONE, now) : true,
     now,

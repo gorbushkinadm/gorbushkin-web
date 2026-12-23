@@ -42,7 +42,10 @@ export function initFolderDefault() {
   update(getGlobal());
 }
 
-function handleStorageChange() {
+function handleStorageChange(userId?: string) {
+  // Another account of this browser keeps settings of its own
+  if (userId && userId !== getGlobal().currentUserId) return;
+
   switchOf = undefined;
   update(getGlobal());
 }

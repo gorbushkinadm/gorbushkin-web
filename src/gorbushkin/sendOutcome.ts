@@ -9,7 +9,9 @@ const REFUSALS = new Set([
   'PRIVACY_PREMIUM_REQUIRED',
   'INPUT_USER_DEACTIVATED',
 ]);
-const REFUSAL_PREFIXES = ['ALLOW_PAYMENT_REQUIRED', 'USER_DEACTIVATED'];
+// `USER_DEACTIVATED` and `USER_DEACTIVATED_BAN` are not here: Telegram says them of the account that
+// asks, the seller's own. The buyer whose account is gone is `INPUT_USER_DEACTIVATED`.
+const REFUSAL_PREFIXES = ['ALLOW_PAYMENT_REQUIRED'];
 const NOT_FOUND_ERRORS = new Set(['PEER_ID_INVALID', 'USER_ID_INVALID']);
 
 export type TaskOutcome = {

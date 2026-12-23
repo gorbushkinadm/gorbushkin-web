@@ -5,6 +5,7 @@ import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
 import type {
   GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
+  GbPauseCause,
 } from '../types';
 import { GB_MANUAL_CHECK_PROTOCOL } from '../types';
 
@@ -232,7 +233,8 @@ export function getServiceStatus({
 // by the client here: the bar stays on the screen all day, and the last answer of the server may be
 // hours old.
 export function getStatusBarStatus({
-  isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, pausedUntil, isScheduleOpen, timeZone, now,
+  isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, isServerSilent, pausedUntil, pausedBy,
+  waitUntil, isScheduleOpen, now,
 }: {
   isConfigured: boolean;
   isBound: boolean;
@@ -241,9 +243,13 @@ export function getStatusBarStatus({
   config?: GbClientConfig;
   settings?: GbClientSettings;
   serviceStatus: ServiceStatus;
+  // The requests of this tab have had no answer of the server for a while
+  isServerSilent?: boolean;
+  // The end of a pause, and of what this client waits out for Telegram: server time in milliseconds
   pausedUntil?: number;
+  pausedBy?: GbPauseCause;
+  waitUntil?: number;
   isScheduleOpen: boolean;
-  timeZone?: string;
   // The moment the hours were counted at, by the clock of the server and in milliseconds
   now?: number;
 }): StatusBarStatus {
@@ -254,7 +260,12 @@ export function getStatusBarStatus({
       ? { tone: 'waiting', text: 'Бот подключается' }
       : { tone: 'problem', text: 'Бот не подключён', action: 'connect' };
   }
-  if (!config || !settings) return { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
+  if (!config || !settings) {
+    // "Not yet" is said of an answer that is on its way, and not of a server that gives none
+    return isServerSilent
+      ? { tone: 'problem', text: 'Сервер автоответов не отвечает' }
+      : { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
+  }
   // Before the server's own switch: the config of such a seller says "off" as well, and the reason is theirs
   if (config.autoreply.denied) return { tone: 'paused', text: AUTOREPLY_DENIED_TEXT };
   if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
@@ -266,8 +277,21 @@ export function getStatusBarStatus({
   const action = 'pause';
   if (serviceStatus === 'starting') return { tone: 'waiting', text: 'Автоматические ответы подключаются', action };
   if (serviceStatus === 'offline') return { tone: 'problem', text: 'Нет связи с Telegram, ответы ждут', action };
+  // Nothing is handed out by a server that is not there, and what the client knows of a pause or of the
+  // hours is what the server said before it went silent. The line used to say that the answers worked.
+  if (isServerSilent) return { tone: 'problem', text: 'Сервер автоответов не отвечает, ответы ждут', action };
+  // Telegram has named the time itself: the client waits it out, and a server that knows of it keeps
+  // it as a pause of that kind. @SpamBot knows nothing of such a wait, so there is nobody to ask. A pause
+  // after the refusals of Telegram is told first, by its own line: it is the one that can be asked about.
+  const floodPauseUntil = pausedBy === 'flood_wait' ? pausedUntil : undefined;
+  const waitEnd = floodPauseUntil || !pausedUntil ? Math.max(floodPauseUntil ?? 0, waitUntil ?? 0) : 0;
+  if (waitEnd) {
+    return {
+      tone: 'paused', text: `Telegram просит подождать до ${formatMoscowTime(waitEnd)} мск, ответы ждут`, action,
+    };
+  }
   if (pausedUntil) {
-    const text = `Пауза до ${formatDateTime(pausedUntil, timeZone)} после ограничения Telegram`;
+    const text = `Пауза до ${formatMoscowTime(pausedUntil)} мск после ограничения Telegram`;
 
     // The end of the pause is what Telegram named when it was asked, or a guess. It may have lifted the
     // limit since, and the seller can have it asked again without waiting: in the tab that sends the
@@ -459,6 +483,8 @@ export function formatJournalTime(moment: number) {
   return formatMoscowTime(moment, true);
 }
 
+// Every time the module names is a time of Moscow, as the hours of the answers are, and says so next to
+// it ("мск"): the seller may be in another zone, and the bot names the same moments by that clock.
 function formatMoscowTime(moment: number, withSeconds = false) {
   try {
     return formatDateTime(moment, SCHEDULE_TIMEZONE, withSeconds);
@@ -534,11 +560,11 @@ export function formatDateTime(date: number, timeZone?: string, withSeconds = fa
 
 // What "Check" of the bar came to, when it is something the bar itself does not show. A limit that is
 // gone needs no words: the line of the bar changes.
-export function getSpamCheckLabel(outcome: SpamCheckOutcome, timeZone?: string) {
+export function getSpamCheckLabel(outcome: SpamCheckOutcome) {
   switch (outcome.status) {
     case 'limited': {
       const text = 'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует '
-        + `до ${formatDateTime(outcome.until, timeZone)}.`;
+        + `до ${formatMoscowTime(outcome.until)} мск.`;
       if (!outcome.isProbing) return `${text} Пауза продлится до этого времени.`;
 
       return `${text} С Telegram Premium обращение к боту иногда снимает ограничение раньше срока, поэтому `
@@ -573,7 +599,7 @@ export function getMissedLabels({
   const minutes = Math.max(Math.ceil(Math.min(sinceSeconds, windowSeconds) / SECONDS_IN_MINUTE), 1);
   const period = `${pluralize(minutes, 'последнюю', 'последние', 'последние')} ${minutes} `
     + pluralize(minutes, 'минуту', 'минуты', 'минут');
-  const start = `Автоответов не было с ${formatSince(Date.parse(since))}`;
+  const start = `Автоответов не было с ${formatSince(Date.parse(since))} мск`;
   const count = isShort ? recent : total;
   const missed = `${pluralize(count, 'пропущен', 'пропущено', 'пропущено')} ${count} `
     + pluralize(count, 'автоответ', 'автоответа', 'автоответов');
@@ -586,14 +612,23 @@ export function getMissedLabels({
   };
 }
 
-// "13:05 9 декабря", by the clock of the device
+// "13:05 9 декабря", by the clock of Moscow. A browser that does not know the zone shows its own.
 function formatSince(date: number) {
+  try {
+    return formatSinceIn(date, SCHEDULE_TIMEZONE);
+  } catch {
+    return formatSinceIn(date);
+  }
+}
+
+function formatSinceIn(date: number, timeZone?: string) {
   const parts = new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric',
     month: 'long',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
+    timeZone,
   }).formatToParts(date);
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
 

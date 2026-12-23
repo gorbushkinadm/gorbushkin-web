@@ -28,9 +28,12 @@ export async function reportResult(result: GbAutoreplyResult) {
   const { currentUserId } = getGlobal();
   if (!currentUserId) return;
 
+  // The wait Telegram asked for is told only at once: the server counts it from the moment it hears of
+  // it, and a report that gets through an hour later would start a wait that is long over
+  const keptReport: GbAutoreplyResult = { ...report, wait_seconds: undefined };
   const otherReports = getPendingReports(currentUserId)
     .filter((item) => item.notification_id !== report.notification_id);
-  setPendingReports(currentUserId, [...otherReports, report].slice(-PENDING_LIMIT));
+  setPendingReports(currentUserId, [...otherReports, keptReport].slice(-PENDING_LIMIT));
 }
 
 export async function flushPendingReports() {

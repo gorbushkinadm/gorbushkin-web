@@ -193,6 +193,17 @@ describe('Folder parsing', () => {
     expect(parseFolder(raw)).toEqual({ folder_id: 2, chats: [CHAT, { ...CHAT, chat_id: 702, in_telegram: false }] });
   });
 
+  // The seller puts what he likes into the folder by hand, and the server keeps it. A folder with one
+  // group in it used to be refused whole, and with it everything else the folder had.
+  test.each([
+    ['a group', -4123456789],
+    ['a supergroup or a channel', -1001993415687],
+  ])('Keeps %s the seller has put into the folder', (_, chatId) => {
+    const chats = [CHAT, { ...CHAT, chat_id: chatId, in_telegram: true }];
+
+    expect(parseFolder({ folder_id: 2, chats })).toEqual({ folder_id: 2, chats });
+  });
+
   test('Has no id while no client has made the folder', () => {
     const raw: unknown = JSON.parse('{"folder_id":null,"chats":[]}');
     const parsed = parseFolder(raw);
@@ -208,8 +219,9 @@ describe('Folder parsing', () => {
     ['a folder id as text', { folder_id: '2', chats: [] }],
     ['no folder id at all', { chats: [] }],
     ['no list of the dialogs', { folder_id: 2 }],
-    ['a group among the dialogs', { folder_id: 2, chats: [{ ...CHAT, chat_id: -1001993415687 }] }],
     ['a dialog without an id', { folder_id: 2, chats: [{ ...CHAT, chat_id: 0 }] }],
+    ['a dialog with a fractional id', { folder_id: 2, chats: [{ ...CHAT, chat_id: 701.5 }] }],
+    ['a dialog with an id as text', { folder_id: 2, chats: [{ ...CHAT, chat_id: '701' }] }],
     ['a dialog without the mark', { folder_id: 2, chats: [{ ...CHAT, in_telegram: undefined }] }],
     ['a dialog without the time', { folder_id: 2, chats: [{ ...CHAT, added_at: '2026-12-07' }] }],
     ['a dialog that is not an object', { folder_id: 2, chats: [701] }],
@@ -239,6 +251,22 @@ describe('Client config parsing', () => {
 
   test.each([0, -5, 1.5, '1797591427', undefined])('Reads a clock of %j as none', (serverTime) => {
     expect(parseClientConfig({ ...CONFIG, server_time: serverTime })).toEqual(CONFIG);
+  });
+
+  // By it the client knows a server that gives a new token in place of one that is in use
+  test('Keeps how long the server lets a token live', () => {
+    const config = { ...CONFIG, session: { lifetime_days: 180 } };
+
+    expect(parseClientConfig(config)).toEqual(config);
+    // What else the server may say there is not the client's to keep
+    expect(parseClientConfig({ ...CONFIG, session: { lifetime_days: 180, renew_after_days: 1 } })).toEqual(config);
+  });
+
+  test.each([
+    undefined, 180, 'yes', {}, { lifetime_days: 0 }, { lifetime_days: -1 }, { lifetime_days: '180' },
+    { lifetime_days: 1.5 },
+  ])('Reads a session of %j as a server that renews no tokens', (session) => {
+    expect(parseClientConfig({ ...CONFIG, session })).toEqual(CONFIG);
   });
 
   test('Keeps what the server says of this seller: denied the answers, or let to answer with one text', () => {

@@ -66,7 +66,9 @@ const FINDERS: [string, Finder][] = [
   ['search', findBySearch],
 ];
 
-// Until when Telegram asked not to be asked about usernames, on the device clock, and how it put it
+// Until when Telegram asked not to be asked about usernames, and how it put it. Counted by the clock of
+// the page (`performance.now()`), which nobody moves: by the clock of the device, a clock set back an hour
+// would make the wait an hour longer.
 let usernameFloodUntil = 0;
 let usernameFloodDetail = '';
 
@@ -214,7 +216,7 @@ async function findBySearch(task: GbAutoreplyTask) {
 // The only place that asks Telegram whose a username is. What comes back is kept in the state at once,
 // so that no username is asked about twice, and a request to wait is remembered until its time is up.
 async function resolveUsername(username: string) {
-  if (Date.now() < usernameFloodUntil) throw new UsernameFloodError(usernameFloodDetail);
+  if (performance.now() < usernameFloodUntil) throw new UsernameFloodError(usernameFloodDetail);
 
   let result;
   try {
@@ -224,7 +226,7 @@ async function resolveUsername(username: string) {
     const waitSeconds = getWaitSeconds(detail);
     if (waitSeconds === undefined) throw err;
 
-    usernameFloodUntil = Date.now() + waitSeconds * SECOND_MS;
+    usernameFloodUntil = performance.now() + waitSeconds * SECOND_MS;
     usernameFloodDetail = detail;
     throw new UsernameFloodError(detail);
   }

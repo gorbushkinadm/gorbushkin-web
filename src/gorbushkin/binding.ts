@@ -153,8 +153,12 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
       };
     }
 
-    const token = await waitForAuthToken(activeCollector, sendResult.message.id)
-      || await fetchAuthTokenFromHistory(chat, sendResult.message.id);
+    // Telegram may say that `/login` went without telling which message it became. What the bot sends
+    // from then on is its answer all the same; the history is not searched, since nothing in it tells a
+    // link that answers this `/login` from one that is used up.
+    const sentMessageId = sendResult.message?.id;
+    const token = await waitForAuthToken(activeCollector, sentMessageId ?? 0)
+      || (sentMessageId !== undefined ? await fetchAuthTokenFromHistory(chat, sentMessageId) : undefined);
     if (!token) return { isBound: false, error: 'noLink' };
 
     return await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired');

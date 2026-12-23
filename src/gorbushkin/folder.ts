@@ -106,7 +106,10 @@ addOnlineListener(() => {
 });
 // The seller changes the folder by hand in any tab (`folderEdit.ts`), and that tab writes what the server
 // has answered. What this one has read before is behind by that change.
-addFolderViewRemoteListener(() => {
+addFolderViewRemoteListener((userId) => {
+  // Another account of this browser has a folder of its own
+  if (userId && userId !== getGlobal().currentUserId) return;
+
   if (isRunning) requestSync();
 });
 

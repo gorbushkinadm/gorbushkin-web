@@ -2,7 +2,7 @@ import {
   beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import { askSpamBot, getHasPremium } from './spamBot';
+import { askSpamBot, getHasPremium, noteSpamAnswerTold } from './spamBot';
 
 const mocks = vi.hoisted(() => {
   const users: Record<string, { id: string; type: string; isPremium?: boolean }> = {};
@@ -49,6 +49,11 @@ function buildReply(id: number, text: string, secondsAgo = 0) {
   };
 }
 
+// What the seller, or the client, has written to the bot
+function buildOutgoing(id: number, text = '/start', secondsAgo = 0) {
+  return { ...buildReply(id, text, secondsAgo), isOutgoing: true };
+}
+
 function setHistory(...histories: unknown[][]) {
   mocks.callApi.mockReset();
   histories.forEach((messages) => mocks.callApi.mockResolvedValueOnce({ messages }));
@@ -66,6 +71,8 @@ async function ask() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: NOW });
   vi.resetAllMocks();
+  // The answers the server has been told of are kept in the browser, by the real storage
+  localStorage.clear();
   Object.keys(mocks.users).forEach((id) => delete mocks.users[id]);
   mocks.users[SPAM_BOT_CHAT.id] = { id: SPAM_BOT_CHAT.id, type: 'userTypeBot' };
   mocks.users['1000'] = { id: '1000', type: 'userTypeRegular' };
@@ -98,8 +105,8 @@ describe('Asking @SpamBot', () => {
     expect(await ask()).toEqual({ status: 'open', text: FREE_TEXT, replyId: START_ID + 1 });
   });
 
-  test('Reads an answer of the bot that is fresh instead of writing to it again', async () => {
-    setHistory([buildReply(8, LIMITED_TEXT, 119), buildReply(6, FREE_TEXT, 500)]);
+  test('Reads a fresh answer of the bot to a /start instead of writing to it again', async () => {
+    setHistory([buildReply(8, LIMITED_TEXT, 119), buildOutgoing(7, '/start', 120), buildReply(6, FREE_TEXT, 500)]);
 
     const answer = await ask();
 
@@ -110,30 +117,60 @@ describe('Asking @SpamBot', () => {
     expect(mocks.callApi).toHaveBeenCalledTimes(1);
   });
 
-  test('Writes to the bot anew when its fresh answer is the one the last question ended with', async () => {
-    const told = buildReply(8, LIMITED_TEXT, 30);
-    setHistory([told], [buildReply(START_ID + 1, FREE_TEXT), told]);
+  test('Writes to the bot anew when its fresh answer is one the server has been told', async () => {
+    const before = [buildReply(8, LIMITED_TEXT, 30), buildOutgoing(7, '/start', 31)];
+    setHistory(before, [buildReply(START_ID + 1, FREE_TEXT), ...before]);
+    noteSpamAnswerTold(8);
 
-    const promise = askSpamBot(8);
+    const answer = await ask();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(answer).toEqual({ status: 'open', text: FREE_TEXT, replyId: START_ID + 1 });
+  });
+
+  // The tab that takes the service over, or the page opened again, would read as news what the server has
+  test('What the server has been told is remembered by the browser, and not by the tab', async () => {
+    const before = [buildReply(8, LIMITED_TEXT, 30), buildOutgoing(7, '/start', 31)];
+    setHistory(before, [buildReply(START_ID + 1, FREE_TEXT), ...before]);
+    noteSpamAnswerTold(8);
+
+    vi.resetModules();
+    const reopened = await import('./spamBot');
+    const promise = reopened.askSpamBot();
     await vi.advanceTimersByTimeAsync(TIMEOUT_MS + POLL_MS);
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(await promise).toEqual({ status: 'open', text: FREE_TEXT, replyId: START_ID + 1 });
   });
 
-  test('Reads a fresh answer that is not the one the last question ended with', async () => {
-    setHistory([buildReply(9, FREE_TEXT, 30), buildReply(8, LIMITED_TEXT, 60)]);
+  // One id in memory forgot the answer before the last one
+  test('Every answer the server has been told lately is remembered, and not the last one alone', async () => {
+    const before = [buildReply(8, LIMITED_TEXT, 30), buildOutgoing(7, '/start', 31)];
+    setHistory(before, [buildReply(START_ID + 1, FREE_TEXT), ...before]);
+    noteSpamAnswerTold(8);
+    noteSpamAnswerTold(5);
 
-    const promise = askSpamBot(8);
-    await vi.advanceTimersByTimeAsync(TIMEOUT_MS + POLL_MS);
+    await ask();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('Reads a fresh answer that is not one the server has been told', async () => {
+    setHistory([
+      buildReply(11, FREE_TEXT, 30), buildOutgoing(10, '/start', 31),
+      buildReply(8, LIMITED_TEXT, 60), buildOutgoing(7, '/start', 61),
+    ]);
+    noteSpamAnswerTold(8);
+
+    const answer = await ask();
 
     expect(mocks.sendText).not.toHaveBeenCalled();
-    expect(await promise).toEqual({ status: 'open', text: FREE_TEXT, replyId: 9 });
+    expect(answer).toEqual({ status: 'open', text: FREE_TEXT, replyId: 11 });
   });
 
   test('An answer that is not fresh is no answer to this question', async () => {
-    const old = buildReply(8, FREE_TEXT, 120);
-    setHistory([old], [buildReply(START_ID + 1, LIMITED_TEXT), old]);
+    const before = [buildReply(8, FREE_TEXT, 120), buildOutgoing(7, '/start', 121)];
+    setHistory(before, [buildReply(START_ID + 1, LIMITED_TEXT), ...before]);
 
     const answer = await ask();
 
@@ -141,6 +178,51 @@ describe('Asking @SpamBot', () => {
     expect(answer).toEqual({
       status: 'limited', limitedUntil: LIMITED_UNTIL, text: LIMITED_TEXT, replyId: START_ID + 1,
     });
+  });
+
+  // The seller talks to the bot too. What it says to a button of his names no date, and would be read
+  // as "no limit" while the account is limited.
+  test.each([
+    ['says to something else than /start', [
+      buildReply(9, 'You can ask the moderators to lift the limit.', 20), buildOutgoing(8, 'But I can’t message', 21),
+      buildReply(7, LIMITED_TEXT, 40), buildOutgoing(6, '/start', 41),
+    ]],
+    ['said before the seller wrote to it again', [
+      buildOutgoing(9, 'This is a mistake', 10), buildReply(8, LIMITED_TEXT, 30), buildOutgoing(7, '/start', 31),
+    ]],
+    ['says with no /start before it', [buildReply(8, FREE_TEXT, 30), buildReply(7, LIMITED_TEXT, 31)]],
+  ])('What the bot %s is not its word about the account: it is asked anew', async (_, before) => {
+    const start = buildOutgoing(START_ID);
+    setHistory(before, [start, ...before], [buildReply(START_ID + 1, LIMITED_TEXT), start, ...before]);
+
+    const answer = await ask();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(answer).toEqual({
+      status: 'limited', limitedUntil: LIMITED_UNTIL, text: LIMITED_TEXT, replyId: START_ID + 1,
+    });
+  });
+
+  // Telegram answers a request it has had already with a refusal that names it a copy: the first one went
+  test('A /start Telegram says it has had is answered all the same, and the answer is found', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent' });
+    const start = buildOutgoing(START_ID);
+    setHistory([], [start], [buildReply(START_ID + 1, LIMITED_TEXT), start]);
+
+    const answer = await ask();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(answer).toEqual({
+      status: 'limited', limitedUntil: LIMITED_UNTIL, text: LIMITED_TEXT, replyId: START_ID + 1,
+    });
+  });
+
+  test('With no /start to tell the answer by, what the bot said before is not taken for it', async () => {
+    mocks.sendText.mockResolvedValue({ status: 'sent' });
+    const before = [buildReply(8, FREE_TEXT, 300), buildOutgoing(7, '/start', 301)];
+    setHistory(before);
+
+    expect(await ask()).toEqual({ status: 'failed', detail: 'NO_ANSWER' });
   });
 
   test('Takes neither its own message nor an earlier one of the bot for the answer', async () => {

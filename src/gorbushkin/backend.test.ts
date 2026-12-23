@@ -44,11 +44,15 @@ function getSent() {
 }
 
 beforeEach(() => {
+  // A server that fails is asked again some seconds later (`backendSilence.test.ts`). No case here waits
+  // that long, and none is to be asked after it has ended.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -163,6 +167,37 @@ describe('Answers of the server about the requests', () => {
       },
     });
     expect(response.tasks).toEqual([TASK]);
+  });
+
+  // The server refuses a claim that names more, and the requests of that message would never be asked for
+  test('A claim names no more links than the server takes: the first thirty-two', async () => {
+    answerWith(JSON.stringify({ tasks: [], reason: '' }));
+    const { claimAutoreply } = await import('./backend');
+    const links = Array.from({ length: 40 }, (_, i) => `https://t.me/c/1993415687/${i + 1}`);
+
+    await claimAutoreply({ bot_message_id: 4821, links });
+
+    expect(getSent().body?.links).toEqual(links.slice(0, 32));
+  });
+
+  test('A pause comes with its cause when it is the wait Telegram has named', async () => {
+    const paused = { reason: 'paused', paused_until: '2026-12-23T10:05:00Z', paused_by: 'flood_wait' };
+    const { claimAutoreply, keepWatch, reportSpamCheck } = await import('./backend');
+
+    answerWith(JSON.stringify({ tasks: [], ...paused }));
+    expect((await claimAutoreply({})).paused_by).toBe('flood_wait');
+
+    answerWith(JSON.stringify({ live: 0, ...paused }));
+    expect((await keepWatch()).paused_by).toBe('flood_wait');
+
+    answerWith(JSON.stringify({ tasks: [], retry: 0, ...paused }));
+    expect((await reportSpamCheck({ status: 'open', premium: false }))?.paused_by).toBe('flood_wait');
+
+    // A cause this client does not know is the pause it knows
+    answerWith(JSON.stringify({ live: 0, ...paused, paused_by: 'moderation' }));
+    expect((await keepWatch()).paused_by).toBeUndefined();
+    answerWith(JSON.stringify({ live: 0, reason: 'paused', paused_until: paused.paused_until }));
+    expect((await keepWatch()).paused_by).toBeUndefined();
   });
 
   test('A claim for what came while nobody was answering names the watch the seller agreed in', async () => {
@@ -325,6 +360,48 @@ describe('Answers of the server about the requests', () => {
     await reportAutoreplyResult({ notification_id: 1, status: 'sent', attempt: 2 });
 
     expect(getSent().body).toEqual({ notification_id: 1, status: 'sent', attempt: 2 });
+  });
+
+  test('A report of a wait Telegram has asked for names how long this client holds its answers', async () => {
+    answerWith(JSON.stringify({ ok: true }));
+    const { reportAutoreplyResult } = await import('./backend');
+
+    await reportAutoreplyResult({
+      notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_300', attempt: 2, wait_seconds: 300,
+    });
+
+    expect(getSent().body).toEqual({
+      notification_id: 1, status: 'flood_wait', detail: 'FLOOD_WAIT_300', attempt: 2, wait_seconds: 300,
+    });
+  });
+});
+
+describe('A token in place of the one that is kept', () => {
+  test('Is asked for with that token, and with nothing else', async () => {
+    answerWith(JSON.stringify({ token: 'fresh', telegram_user_id: 1000 }));
+    const { renewAuthToken } = await import('./backend');
+
+    expect(await renewAuthToken()).toEqual({ token: 'fresh', telegram_user_id: 1000 });
+
+    const [url, init] = fetchMock.mock.lastCall!;
+    expect(url).toBe('https://api.example/api/client/auth/renew');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt');
+  });
+
+  test.each([404, 405])('A server that renews none answers %i, a failure of this request alone', async (status) => {
+    answerWith(JSON.stringify({ error: 'not found' }), status);
+    const { renewAuthToken } = await import('./backend');
+
+    await expect(renewAuthToken()).rejects.toMatchObject({ status });
+  });
+
+  test('An answer that is no token is none', async () => {
+    answerWith(JSON.stringify({ ok: true }));
+    const { renewAuthToken } = await import('./backend');
+
+    await expect(renewAuthToken()).rejects.toMatchObject({ status: 0 });
   });
 });
 

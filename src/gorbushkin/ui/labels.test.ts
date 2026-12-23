@@ -72,15 +72,16 @@ describe('Service state', () => {
 });
 
 describe('Question about what came while nobody was answering', () => {
-  // 13:05 of the device, whatever its time zone
-  const SINCE = new Date(2026, 11, 9, 13, 5).toISOString();
+  // 13:05 in Moscow, whatever the zone of the device: the seller reads every time of the module by that
+  // clock, and the bot names the same moment by it
+  const SINCE = '2026-12-09T10:05:00Z';
   const MISSED = {
     watch: 7, since: SINCE, since_seconds: 3600, total: 1238, recent: 42, window_seconds: 900,
   };
 
   test('Says since when there were no answers, how many were missed and how many can still be answered', () => {
     expect(getMissedLabels(MISSED)).toEqual({
-      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 1238 автоответов, '
+      text: 'Автоответов не было с 13:05 9 декабря мск. За это время пропущено 1238 автоответов, '
         + 'за последние 15 минут — 42.',
       button: 'Автоответить на 42 запроса за последние 15 минут',
     });
@@ -90,7 +91,7 @@ describe('Question about what came while nobody was answering', () => {
     expect(getMissedLabels({
       ...MISSED, since_seconds: 400, total: 5, recent: 5,
     })).toEqual({
-      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 5 автоответов.',
+      text: 'Автоответов не было с 13:05 9 декабря мск. За это время пропущено 5 автоответов.',
       button: 'Автоответить на 5 запросов за последние 7 минут',
     });
   });
@@ -100,7 +101,7 @@ describe('Question about what came while nobody was answering', () => {
     expect(getMissedLabels({
       ...MISSED, since_seconds: 899, total: 4, recent: 3,
     })).toEqual({
-      text: 'Автоответов не было с 13:05 9 декабря. За это время пропущено 3 автоответа.',
+      text: 'Автоответов не было с 13:05 9 декабря мск. За это время пропущено 3 автоответа.',
       button: 'Автоответить на 3 запроса за последние 15 минут',
     });
   });
@@ -450,7 +451,6 @@ describe('Bar over the page', () => {
     settings: SETTINGS,
     serviceStatus: 'active' as ServiceStatus,
     isScheduleOpen: true,
-    timeZone: 'Europe/Moscow',
   };
   const OFF_ON_SERVER = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false } };
   const PAUSED_BY_SELLER = { ...SETTINGS, autoreply_enabled: false };
@@ -473,7 +473,7 @@ describe('Bar over the page', () => {
     ['is starting', { serviceStatus: 'starting' }, 'waiting', 'Автоматические ответы подключаются', 'pause'],
     ['has lost Telegram', { serviceStatus: 'offline' }, 'problem', 'Нет связи с Telegram, ответы ждут', 'pause'],
     ['sits out a limit of Telegram', { pausedUntil: PAUSED_UNTIL }, 'paused',
-      'Пауза до 21:30 27.11 после ограничения Telegram', 'pause'],
+      'Пауза до 21:30 27.11 мск после ограничения Telegram', 'pause'],
     ['has lost Telegram outside the hours', { serviceStatus: 'offline', isScheduleOpen: false }, 'problem',
       'Нет связи с Telegram, ответы ждут', 'pause'],
     ['has no settings yet', { settings: undefined }, 'waiting', 'Настройки ещё не получены с сервера', undefined],
@@ -505,16 +505,16 @@ describe('Bar over the page', () => {
     ['a tab that does not send the answers', { serviceStatus: 'otherTab' as ServiceStatus }],
   ])('Tells of a limit of Telegram with no button to ask about it for %s', (_, change) => {
     expect(getStatusBarStatus({ ...KNOWN, pausedUntil: PAUSED_UNTIL, ...change }))
-      .toEqual({ tone: 'paused', text: 'Пауза до 21:30 27.11 после ограничения Telegram', action: 'pause' });
+      .toEqual({ tone: 'paused', text: 'Пауза до 21:30 27.11 мск после ограничения Telegram', action: 'pause' });
   });
 
   test.each([
     ['the bot names a limit that holds', { status: 'limited', until: PAUSED_UNTIL, isProbing: false },
-      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11. '
+      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11 мск. '
       + 'Пауза продлится до этого времени.'],
     ['the bot names a limit, and the answers are tried all the same',
       { status: 'limited', until: PAUSED_UNTIL, isProbing: true },
-      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11. '
+      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11 мск. '
       + 'С Telegram Premium обращение к боту иногда снимает ограничение раньше срока, поэтому клиент попробует '
       + 'ответить на следующие заявки. Если Telegram снова откажет, пауза вернётся.'],
     ['the bot did not answer', { status: 'failed', detail: 'NO_ANSWER' },
@@ -534,7 +534,62 @@ describe('Bar over the page', () => {
       '@SpamBot только что спрашивали. Telegram считает каждое обращение к нему, '
       + 'поэтому спросить снова можно через минуту.'],
   ] as const)('Tells what the check of the limit came to when %s', (_, outcome, text) => {
-    expect(getSpamCheckLabel(outcome, 'Europe/Moscow')).toBe(text);
+    expect(getSpamCheckLabel(outcome)).toBe(text);
+  });
+
+  // The line said that the answers were working for as long as the server was down
+  test.each([
+    ['in the tab that sends the answers', {}],
+    ['in a tab that does not send them', { serviceStatus: 'otherTab' as ServiceStatus }],
+    ['whatever was known of a pause', { pausedUntil: PAUSED_UNTIL }],
+    ['whatever was known of a wait', { waitUntil: PAUSED_UNTIL }],
+    ['whatever the hours are', { isScheduleOpen: false }],
+  ])('Says that the server gives no answer and the answers wait, %s', (_, change) => {
+    expect(getStatusBarStatus({ ...KNOWN, isServerSilent: true, ...change })).toEqual({
+      tone: 'problem', text: 'Сервер автоответов не отвечает, ответы ждут', action: 'pause',
+    });
+  });
+
+  test('Says that the server gives no answer, and not that its answer is on the way, when nothing is known', () => {
+    expect(getStatusBarStatus({ ...KNOWN, isServerSilent: true, settings: undefined }))
+      .toEqual({ tone: 'problem', text: 'Сервер автоответов не отвечает' });
+  });
+
+  test.each([
+    ['the answers the seller holds back', { settings: PAUSED_BY_SELLER }, 'Автоматические ответы на паузе'],
+    ['an account that is not bound', { isBound: false }, 'Бот не подключён'],
+    ['a service that has lost Telegram', { serviceStatus: 'offline' as ServiceStatus },
+      'Нет связи с Telegram, ответы ждут'],
+  ])('A silent server changes nothing in the line about %s', (_, change, text) => {
+    expect(getStatusBarStatus({ ...KNOWN, isServerSilent: true, ...change }).text).toBe(text);
+  });
+
+  // Telegram names the time itself, and @SpamBot knows nothing of it: there is nobody to ask
+  test.each([
+    ['this client waits it out', { waitUntil: PAUSED_UNTIL }],
+    ['the server keeps it as a pause', { pausedUntil: PAUSED_UNTIL, pausedBy: 'flood_wait' as const }],
+    ['both do, and the server ends it sooner',
+      { pausedUntil: PAUSED_UNTIL - 30000, pausedBy: 'flood_wait' as const, waitUntil: PAUSED_UNTIL }],
+    ['both do, and the client ends it sooner',
+      { pausedUntil: PAUSED_UNTIL, pausedBy: 'flood_wait' as const, waitUntil: PAUSED_UNTIL - 30000 }],
+  ])('Says until when Telegram has asked to wait, with no button to ask about it, when %s', (_, change) => {
+    expect(getStatusBarStatus({ ...KNOWN, ...change })).toEqual({
+      tone: 'paused', text: 'Telegram просит подождать до 21:30 27.11 мск, ответы ждут', action: 'pause',
+    });
+  });
+
+  test('A pause after the refusals of Telegram is told first, with its button, whatever is waited out', () => {
+    expect(getStatusBarStatus({ ...KNOWN, pausedUntil: PAUSED_UNTIL, waitUntil: PAUSED_UNTIL + 60000 })).toEqual({
+      tone: 'paused',
+      text: 'Пауза до 21:30 27.11 мск после ограничения Telegram',
+      action: 'pause',
+      extraAction: 'check',
+    });
+  });
+
+  test('A wait outside the hours of the answers is still what the line tells', () => {
+    expect(getStatusBarStatus({ ...KNOWN, waitUntil: PAUSED_UNTIL, isScheduleOpen: false }).text)
+      .toBe('Telegram просит подождать до 21:30 27.11 мск, ответы ждут');
   });
 
   test.each([

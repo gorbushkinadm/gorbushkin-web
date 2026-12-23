@@ -31,6 +31,11 @@ export type GbClientConfig = {
     max_batch: number;
     resync_seconds: number;
   };
+  // Present when the server gives a new token in place of one that is in use (`session.ts`)
+  session?: {
+    // How long a token lasts
+    lifetime_days: number;
+  };
 };
 
 // The way of asking (`autoreply.protocol` of the config) from which the server takes a word of @SpamBot
@@ -164,12 +169,17 @@ export type GbMissedRequests = {
   window_seconds: number;
 };
 
+// What a pause is for, when it is not the one after the refusals of Telegram: `flood_wait` is the time
+// Telegram itself has asked this account to wait, which no asking of @SpamBot shortens
+export type GbPauseCause = 'flood_wait';
+
 // The answer to the sign of life the client sends once a minute while it can answer
 export type GbWatchResponse = {
   // Why answers do not go out now, as in a claim; empty when they do
   reason: GbClaimReason;
   // RFC 3339, sent with the `paused` reason
   paused_until?: string;
+  paused_by?: GbPauseCause;
   // The requests that wait untaken since the watch began
   live: number;
   // Present while the seller has not said what to do with them
@@ -181,6 +191,7 @@ export type GbClaimResponse = {
   reason: GbClaimReason;
   // RFC 3339, sent with the `paused` reason
   paused_until?: string;
+  paused_by?: GbPauseCause;
 };
 
 // What @SpamBot said, as the client tells it to the server
@@ -204,6 +215,7 @@ export type GbSpamCheckResponse = {
   reason: GbClaimReason;
   // RFC 3339, sent with the `paused` reason
   paused_until?: string;
+  paused_by?: GbPauseCause;
   // How many refused answers wait to be tried again. They are given like any request that waits.
   retry: number;
 };
@@ -222,6 +234,10 @@ export type GbAutoreplyResult = {
   detail?: string;
   // The taking the report is about, as the task named it
   attempt?: number;
+  // With `flood_wait`: for how long Telegram has told the account to wait, when this client holds all its
+  // answers for that long. Told only at once: a report that reaches the server later goes without it,
+  // since the server counts the wait from the moment it hears of it.
+  wait_seconds?: number;
 };
 
 // How many answers of the seller went out, as the server has counted them from every browser of his

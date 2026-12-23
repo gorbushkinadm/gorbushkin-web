@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { type ApiKeyboardButton, type ApiMessage, ApiMessageEntityTypes } from '../api/types';
 
-import { findAuthToken } from './authLink';
+import { findAuthToken, getIsAuthLink } from './authLink';
 
 type MessagePart = Pick<ApiMessage, 'content' | 'inlineButtons'>;
 
@@ -81,5 +81,27 @@ describe('Auth link search', () => {
 
   test('Finds nothing in a message without text', () => {
     expect(findAuthToken({ content: {} })).toBeUndefined();
+  });
+});
+
+describe('Login link among the links of a message', () => {
+  test.each([
+    AUTH_URL,
+    `${AUTH_URL}?mobile=1`,
+    'http://localhost:8080/auth/abc',
+  ])('Is told by its shape: %s', (link) => {
+    expect(getIsAuthLink(link)).toBe(true);
+  });
+
+  // The server finds a request by the link to its message, and a chat may be named "auth"
+  test.each([
+    'https://t.me/c/1993415687/55',
+    'https://t.me/auth/55',
+    'https://telegram.me/auth/19119129',
+    'https://www.t.me/auth/55',
+    'https://gorbushkinbot.ru/authors',
+    'https://gorbushkinbot.ru/',
+  ])('Is not a link to a message or to anything else: %s', (link) => {
+    expect(getIsAuthLink(link)).toBe(false);
   });
 });
