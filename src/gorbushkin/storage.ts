@@ -48,6 +48,9 @@ type StoredJwt = {
   token?: string;
   // Device clock in milliseconds: when the server gave the token. Absent from a token an older build kept.
   issuedAt?: number;
+  // The token came by a link of `/login`. Such a one is the site's and lasts a month, where the client's
+  // own lasts half a year: the client asks for one of its own in its place at once (`session.ts`).
+  isOfLink?: true;
 };
 
 type StoredSettings = {
@@ -129,8 +132,16 @@ export function getIsJwtLost(userId: string) {
   return Boolean(stored) && !getJwt(userId);
 }
 
-export function setJwt(userId: string, token: string) {
-  writeAccountJson('jwt', userId, { userId, token, issuedAt: Date.now() } satisfies StoredJwt);
+// Whether the token is the one a link of `/login` has given, and no token of the client's has replaced
+// it. A token that is refused takes the word with it (`clearJwt`).
+export function getIsJwtOfLink(userId: string) {
+  return readAccountJson<Partial<StoredJwt>>('jwt', userId)?.isOfLink === true;
+}
+
+export function setJwt(userId: string, token: string, isOfLink = false) {
+  writeAccountJson('jwt', userId, {
+    userId, token, issuedAt: Date.now(), ...(isOfLink && { isOfLink: true as const }),
+  } satisfies StoredJwt);
   notify(jwtListeners, userId);
 }
 

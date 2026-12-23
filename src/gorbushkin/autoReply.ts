@@ -100,6 +100,13 @@ const RESUME_MARGIN_MS = 1000;
 // clocks are a moment apart. It is asked again this much later, and so many times at most.
 const EARLY_RETRY_MS = 2000;
 const EARLY_RETRY_LIMIT = 5;
+// While another device of the seller is at @SpamBot the server tells this one to ask again in seconds,
+// 15 at a time (`clientSpamCheckWait` of the server), as a pause without a cause that ends that soon:
+// nothing else in the answer tells it from the pause after the refusals of Telegram. It is none. The
+// server keeps the watch through it and tells the seller of no pause, as while this device itself is at
+// the bot, so the client keeps the question about what was missed and tells of no pause either. A pause
+// after the refusals that ends this soon is as good as over, and loses nothing by being taken for one.
+const BOT_WAIT_MS = 20000;
 
 // A message of the bot the server has not been asked about yet
 type WaitingMessage = {
@@ -216,6 +223,8 @@ let holdUntil: number | undefined;
 let cooldownUntil: number | undefined;
 let pausedUntil: number | undefined;
 let pausedBy: GbPauseCause | undefined;
+// The pause the server has named last is the wait for another device that is at @SpamBot (`BOT_WAIT_MS`)
+let isBotWait = false;
 // Server time in milliseconds until which Telegram has told this account to wait. Kept by the clock that
 // goes on while the computer sleeps: the bar names the moment, and a wait that was slept through is over.
 let floodWaitUntil: number | undefined;
@@ -298,6 +307,7 @@ export function stopAutoReply() {
   // the end it knows of.
   pausedUntil = undefined;
   pausedBy = undefined;
+  isBotWait = false;
   // A wait Telegram has asked for is the account's, and the next start may be for another one
   holdUntil = undefined;
   floodWaitUntil = undefined;
@@ -328,9 +338,10 @@ export function getAutoReplyState(): AutoReplyState {
     isEnabled: getIsEnabled(),
     queueLength: messages.length,
     lastEmptyReason,
-    // A pause that has run out is over, even while no claim has confirmed it yet
-    pausedUntil: getIsPaused() ? pausedUntil : undefined,
-    pausedBy: getIsPaused() ? pausedBy : undefined,
+    // A pause that has run out is over, even while no claim has confirmed it yet. The seconds this
+    // device waits for another one that is at @SpamBot are no pause to tell the seller of.
+    pausedUntil: getIsPaused() && !isBotWait ? pausedUntil : undefined,
+    pausedBy: getIsPaused() && !isBotWait ? pausedBy : undefined,
     waitUntil: getIsWaiting() ? floodWaitUntil : undefined,
     missed,
     isCheckingSpam,
@@ -421,8 +432,9 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
   if (!isRunning) return { status: 'failed', detail: 'NOT_RUNNING' };
   if (!getIsOnline()) return { status: 'failed', detail: 'OFFLINE' };
   if (isCheckingSpam || !getIsPaused()) return { status: 'idle' };
-  // A wait Telegram has named itself is not the bot's to tell of, and no asking shortens it
-  if (pausedBy === 'flood_wait') return { status: 'idle' };
+  // A wait Telegram has named itself is not the bot's to tell of, and no asking shortens it. And while
+  // another device is at the bot, its word is on the way.
+  if (pausedBy === 'flood_wait' || isBotWait) return { status: 'idle' };
   if ((getServerConfig()?.autoreply.protocol ?? 0) < GB_MANUAL_CHECK_PROTOCOL) return { status: 'idle' };
   if (lastManualCheckAt !== undefined && getElapsed(lastManualCheckAt) < MANUAL_CHECK_GAP_MS) {
     return { status: 'tooSoon' };
@@ -710,12 +722,13 @@ function forgetMissed() {
 }
 
 // A refusal ends the watch on the server, and with it the question about what was missed and the seller's
-// answer to it. Two do not: the server waits for the word of @SpamBot, or for the end of a wait Telegram
-// has named, and goes on with the same watch after either.
+// answer to it. Three do not: the server waits for the word of @SpamBot, from this device or from another
+// one, or for the end of a wait Telegram has named, and goes on with the same watch after each. Asked
+// right after `noteReason` has taken the answer in.
 function getEndsWatch(reason: GbClaimReason, pausedByCause?: GbPauseCause) {
   if (!reason || reason === 'spam_check') return false;
 
-  return !(reason === 'paused' && pausedByCause === 'flood_wait');
+  return !(reason === 'paused' && (pausedByCause === 'flood_wait' || isBotWait));
 }
 
 function forgetSpamCheck() {
@@ -774,8 +787,10 @@ function pickJob(): Job | undefined {
     const hadMessages = messages.length > 0;
     messages = [];
     isSweepWanted = false;
-    // A wait Telegram has named leaves the watch as it was, and what the seller has agreed to with it
-    if (!(getIsEnabled() && getIsPaused() && pausedBy === 'flood_wait')) agreedWatch = undefined;
+    // A wait Telegram has named leaves the watch as it was, and what the seller has agreed to with it.
+    // So does the wait for another device that is at @SpamBot.
+    const isWatchKept = getIsEnabled() && getIsPaused() && (pausedBy === 'flood_wait' || isBotWait);
+    if (!isWatchKept) agreedWatch = undefined;
     forgetSpamCheck();
     if (hadMessages) notifyListeners();
 
@@ -910,8 +925,10 @@ async function ask({ message, missedWatch, isSpamCheck }: Job) {
       void keepWatching();
     }
   } else if (missedWatch !== undefined) {
-    // Nothing of what the seller has agreed to is left
-    if (agreedWatch === missedWatch) agreedWatch = undefined;
+    // Nothing of what the seller has agreed to is left. A wait that leaves the watch as it was says no
+    // such thing: what he agreed to is taken when it is over.
+    const isWaitInWatch = reason === 'paused' && !getEndsWatch(reason, response.paused_by);
+    if (agreedWatch === missedWatch && !isWaitInWatch) agreedWatch = undefined;
     // Another watch has begun since. What its gap has added the seller was not asked about.
     if (reason === 'missed') void keepWatching(true);
   } else {
@@ -1255,6 +1272,7 @@ function finishTask(
 function noteReason(reason: GbClaimReason, pausedUntilText?: string, pausedByCause?: GbPauseCause) {
   // The server has let the request through, so whatever it refused before is over
   cooldownUntil = undefined;
+  isBotWait = false;
   if (reason !== 'paused') {
     pausedUntil = undefined;
     pausedBy = undefined;
@@ -1270,6 +1288,7 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string, pausedByCau
     const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;
     pausedUntil = Number.isNaN(until) ? undefined : until;
     pausedBy = pausedUntil ? pausedByCause : undefined;
+    isBotWait = pausedUntil !== undefined && !pausedBy && pausedUntil - getServerNow() <= BOT_WAIT_MS;
     if (!pausedUntil) cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
   }
 

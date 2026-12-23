@@ -2250,6 +2250,21 @@ describe('Check of the bar during a pause', () => {
     expect(getAutoReplyState().pausedUntil).toBe(serverUntil);
   });
 
+  // Another device of the seller is at the bot already, and its word is on the way: the server tells
+  // this one to wait for it some seconds at a time
+  test('The bot is not asked while another device of the seller is at it', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({
+      reason: 'paused', live: 0, paused_until: new Date(Date.now() + 15000).toISOString(),
+    });
+    const { checkSpamNow, getAutoReplyState } = await start({ isFirstKept: true });
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
+
+    expect(await checkSpamNow()).toEqual({ status: 'idle' });
+
+    expect(mocks.askSpamBot).not.toHaveBeenCalled();
+    expect(mocks.reportSpamCheck).not.toHaveBeenCalled();
+  });
+
   test('A server older than the button is not told, and the bot is not written to for nothing', async () => {
     mocks.getServerConfig.mockReturnValue({ autoreply: { ...CONFIG.autoreply, protocol: 3 } });
     const until = Date.now() + HOUR_MS;
@@ -2598,6 +2613,52 @@ describe('A wait Telegram has named', () => {
     expect(getClaims()).toEqual([{ missed_watch: 7 }, { missed_watch: 7 }]);
   });
 
+  // Another device of the seller was told to wait, and this one learns of it from its own claim
+  test('Told by a claim for what the seller has agreed to, leaves his yes as it was', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+    const { answerMissed, getAutoReplyState } = await start({ isFirstKept: true });
+    mocks.keepWatch.mockClear();
+    mocks.claimAutoreply.mockClear();
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: getIso(Date.now() + 40000), paused_by: 'flood_wait',
+    });
+
+    answerMissed();
+    await drain();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+    expect(getAutoReplyState().pausedBy).toBe('flood_wait');
+
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: MISSED });
+    claimWith(buildTask(2));
+    await advance(41000);
+
+    expect(getAutoReplyState().missed).toBeUndefined();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }, { missed_watch: 7 }]);
+  });
+
+  // The server has ended the watch with such a pause, and the yes was given in that watch
+  test('A pause after the refusals of Telegram ends the yes a claim for it is answered with', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+    const { answerMissed, getAutoReplyState } = await start({ isFirstKept: true });
+    mocks.keepWatch.mockClear();
+    mocks.claimAutoreply.mockClear();
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: getIso(Date.now() + 2 * MINUTE_MS),
+    });
+
+    answerMissed();
+    await drain();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+
+    // The new watch has a question of its own, and the seller is asked it
+    const next = { ...MISSED, watch: 8 };
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: next });
+    await advance(2 * MINUTE_MS + 1000);
+
+    expect(getAutoReplyState().missed).toEqual(next);
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+  });
+
   test('A pause after the refusals of Telegram still ends the question about what was missed', async () => {
     mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
     const { getAutoReplyState } = await start({ isFirstKept: true });
@@ -2726,7 +2787,8 @@ describe('The first minute after a pause, and after the hours have opened', () =
     });
     handleAutoReplyMessage(buildBotMessage(1));
     await drain();
-    expect(getAutoReplyState().pausedUntil).toBeDefined();
+    // The server tells the seller of no pause for it, and neither does the bar
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
 
     mocks.keepWatch.mockResolvedValueOnce({
       reason: 'paused', live: 0, paused_until: getIso(Date.now() + 11000 + 10000),
@@ -2734,11 +2796,79 @@ describe('The first minute after a pause, and after the hours have opened', () =
     mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 1 });
     claimWith(buildTask(1));
 
-    await advance(11000);
+    // Nothing is asked for while the wait lasts
+    await advance(10999);
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    await advance(1);
     expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
     await advance(11000);
     expect(mocks.keepWatch).toHaveBeenCalledTimes(2);
     expect(getReports()).toEqual([expect.objectContaining({ notification_id: 1, status: 'sent' })]);
+  });
+
+  // The 15 seconds of the server at their longest, and a pause that is no such wait right past them
+  test.each([
+    [15000, false],
+    [20000, false],
+    [20001, true],
+    [60 * MINUTE_MS, true],
+  ])('A pause without a cause that ends in %i ms is told to the seller: %j', async (ahead, isTold) => {
+    const until = Date.now() + ahead;
+    mocks.keepWatch.mockResolvedValueOnce({ reason: 'paused', live: 0, paused_until: getIso(until) });
+    const { getAutoReplyState } = await start({ isFirstKept: true });
+
+    expect(getAutoReplyState().pausedUntil).toBe(isTold ? until : undefined);
+  });
+
+  // A wait Telegram has named is told whatever its length: it has a line of its own
+  test('A wait Telegram has named is told however soon it ends', async () => {
+    const until = Date.now() + 5000;
+    mocks.keepWatch.mockResolvedValueOnce({
+      reason: 'paused', live: 0, paused_until: getIso(until), paused_by: 'flood_wait',
+    });
+    const { getAutoReplyState } = await start({ isFirstKept: true });
+
+    expect(getAutoReplyState().pausedUntil).toBe(until);
+    expect(getAutoReplyState().pausedBy).toBe('flood_wait');
+  });
+
+  // The watch goes on through such a wait, as while this device itself is at the bot
+  test('A short wait for another device keeps the question about what was missed', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+    const { getAutoReplyState } = await start({ isFirstKept: true });
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+
+    mocks.keepWatch.mockResolvedValueOnce({
+      reason: 'paused', live: 0, paused_until: getIso(Date.now() + MINUTE_MS + 15000),
+    });
+    await advance(MINUTE_MS);
+
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+  });
+
+  test('A short wait for another device leaves the seller\'s yes to what was missed as it was', async () => {
+    mocks.keepWatch.mockResolvedValueOnce({ reason: '', live: 0, missed: MISSED });
+    const { answerMissed, getAutoReplyState } = await start({ isFirstKept: true });
+    mocks.keepWatch.mockClear();
+    mocks.claimAutoreply.mockClear();
+    // The first of what he agreed to is answered with the wait
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: getIso(Date.now() + 15000),
+    });
+
+    answerMissed();
+    await drain();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }]);
+
+    mocks.keepWatch.mockResolvedValue({ reason: '', live: 0, missed: MISSED });
+    claimWith(buildTask(2));
+    await advance(16000);
+
+    // The seller is not asked a second time, and what he agreed to is taken
+    expect(getAutoReplyState().missed).toBeUndefined();
+    expect(getClaims()).toEqual([{ missed_watch: 7 }, { missed_watch: 7 }]);
+    expect(getReports()).toEqual([expect.objectContaining({ notification_id: 2, status: 'sent' })]);
   });
 
   // The client reckons the clock of the server to the second, and its sign of life may come a moment early

@@ -104,7 +104,8 @@ describe('Binding by the launch data of the Mini App', () => {
     expect(getLaunchCalls()).toEqual([['fetchGbBotAppLaunchUrl', { bot: BOT, appName: APP_NAME }]]);
     // The string goes to the server as Telegram signed it
     expect(mocks.exchangeLaunchData).toHaveBeenCalledWith(LAUNCH_DATA);
-    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt');
+    // A token of the client's own: nothing says that it came by a link
+    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt', false);
     expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.addJournalEntry).toHaveBeenCalledWith(USER_ID, expect.objectContaining({ type: 'bound' }));
@@ -296,6 +297,20 @@ describe('An attempt the seller asked for', () => {
   });
 });
 
+// A development build takes the token of a link from the address
+describe('A token of a link that came another way', () => {
+  test('Is exchanged and kept as the token of a link', async () => {
+    mocks.exchangeAuthToken.mockResolvedValue({ token: 'jwt', telegram_user_id: Number(USER_ID) });
+    const { bindWithToken } = await load('');
+
+    expect(await bindWithToken('one-time')).toEqual({ isBound: true });
+
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
+    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt', true);
+    expect(mocks.refreshServerState).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('The answer of the bot to /login', () => {
   const LOGIN_ID = 100;
   const REPLY_TIMEOUT_MS = 15000;
@@ -329,7 +344,8 @@ describe('The answer of the bot to /login', () => {
 
     expect(await promise).toEqual({ isBound: true });
     expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
-    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt');
+    // The token of a link is the site's and lasts a month: kept as such, it is renewed at once
+    expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt', true);
   });
 
   test('Is looked for in the chat when no update has brought it', async () => {

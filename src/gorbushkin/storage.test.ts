@@ -86,6 +86,33 @@ describe('Token of the bot', () => {
     expect(getStored(`gb:jwt:${USER_ID}`)).toEqual({ userId: USER_ID, token: 'jwt', issuedAt: NOW });
   });
 
+  // The site gives its tokens for a month, and the client asks for one of its own in place of such a one
+  test('Is known as the one a link of /login has given until another replaces it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    const {
+      clearJwt, getIsJwtOfLink, getJwt, setJwt,
+    } = await load();
+    expect(getIsJwtOfLink(USER_ID)).toBe(false);
+
+    setJwt(USER_ID, 'site', true);
+    expect(getJwt(USER_ID)).toBe('site');
+    expect(getIsJwtOfLink(USER_ID)).toBe(true);
+    expect(getStored(`gb:jwt:${USER_ID}`)).toEqual({
+      userId: USER_ID, token: 'site', issuedAt: NOW, isOfLink: true,
+    });
+    // Another account of the browser is not told the same
+    expect(getIsJwtOfLink(OTHER_USER_ID)).toBe(false);
+
+    // The token the renewal has answered with
+    setJwt(USER_ID, 'client');
+    expect(getIsJwtOfLink(USER_ID)).toBe(false);
+    expect(getStored(`gb:jwt:${USER_ID}`)).toEqual({ userId: USER_ID, token: 'client', issuedAt: NOW });
+
+    setJwt(USER_ID, 'site', true);
+    clearJwt(USER_ID);
+    expect(getIsJwtOfLink(USER_ID)).toBe(false);
+  });
+
   // A browser holds several accounts, each in tabs of its own. Under one key for all of them every tab
   // dropped the token of the other account as it looked for its own, and neither stayed bound.
   test('Two accounts of one browser keep a token each, and neither drops the other one’s', async () => {

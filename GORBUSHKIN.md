@@ -47,9 +47,13 @@ the client asks for nothing after a refusal). A sign of life that still comes a 
 with the same refusal: the client then waits for the end the server names, and when that end is over by
 its own reckoning it asks again two seconds later, five times at the most, before it falls back to the
 minute. The same serves a device that waits while another device of the seller is at `@SpamBot`: the
-server gives it a pause of some seconds at a time, and it asks again as each of them ends. Nothing in
-the answer tells such a wait from a pause, so for those seconds the bar of that device names a pause,
-and the client drops the question about what was missed as it does for any pause.
+server gives it a pause of 15 seconds at a time, and it asks again as each of them ends. Such a pause
+is none: the server keeps the watch through it and tells the seller of nothing, as while this device
+itself is at the bot. Only its nearness tells it from the pause after the refusals of Telegram, so a
+pause without a cause that ends within 20 seconds is taken for it (`BOT_WAIT_MS`, `isBotWait`): the bar
+names no pause and has no "Проверить", and the question about what was missed and the seller's yes to
+it stay as they were. A pause after the refusals that ends that soon is as good as over, and loses
+nothing by being taken for one.
 
 The sign of life also tells the server what kind of client this is: `mobile`, a page in a phone's browser
 (`IS_MOBILE`), and `hidden`, a page that is off the screen at that moment. The server uses them for what
@@ -442,8 +446,10 @@ time it was given at): the binding ends only when the client was not opened for 
 lasts. The new token replaces the one it was asked with and nothing else: a binding made anew meanwhile
 is the newer of the two. A renewal that fails changes nothing and is asked for again an hour later at
 the soonest; the server refuses it for an account that was deleted. A token that came by the link of
-`/login` lasts 30 days, and becomes one of the client's with its first renewal. A server that names no
-`session` is not asked.
+`/login` is the site's and lasts 30 days. The storage keeps it as such (`isOfLink` of the record), and
+it is renewed right after the sign-in, however new it is: the renewal answers with a token of the
+client's, and a seller who binds this way and closes the page within the day is not left with a month.
+A server that names no `session` is not asked.
 
 What the module keeps in the browser is kept for the account (`storage.ts`). One browser holds several
 accounts of Telegram, each in tabs of its own, so every key ends with the account: `gb:jwt:<id>`,

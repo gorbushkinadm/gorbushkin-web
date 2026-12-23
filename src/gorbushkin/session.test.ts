@@ -13,6 +13,7 @@ type State = {
   currentUserId?: string;
   jwt?: string;
   issuedAt?: number;
+  isOfLink?: boolean;
 };
 
 const mocks = vi.hoisted(() => {
@@ -25,6 +26,7 @@ vi.mock('../global', () => ({ getGlobal: () => ({ currentUserId: mocks.state.cur
 vi.mock('./backend', () => ({ renewAuthToken: mocks.renewAuthToken }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./storage', () => ({
+  getIsJwtOfLink: () => Boolean(mocks.state.isOfLink),
   getJwt: () => mocks.state.jwt,
   getJwtIssuedAt: () => mocks.state.issuedAt,
   setJwt: mocks.setJwt,
@@ -52,6 +54,7 @@ beforeEach(async () => {
   mocks.state.currentUserId = USER_ID;
   mocks.state.jwt = 'jwt';
   mocks.state.issuedAt = NOW - DAY_MS;
+  mocks.state.isOfLink = false;
   mocks.renewAuthToken.mockResolvedValue({ token: 'fresh', telegram_user_id: Number(USER_ID) });
 });
 
@@ -74,6 +77,32 @@ describe('The token of a client that is in use', () => {
     await renewSession(RENEWING_CONFIG);
 
     expect(mocks.renewAuthToken).not.toHaveBeenCalled();
+  });
+
+  // The site gives its tokens for a month. Left to the next day, a seller who binds by `/login` and
+  // closes the page within the day would lose the binding a month later.
+  test('Is replaced at once when it came by a link of /login, however new it is', async () => {
+    mocks.state.issuedAt = NOW;
+    mocks.state.isOfLink = true;
+
+    await renewSession(RENEWING_CONFIG);
+
+    expect(mocks.renewAuthToken).toHaveBeenCalledTimes(1);
+    expect(mocks.setJwt.mock.calls).toEqual([[USER_ID, 'fresh']]);
+  });
+
+  test('That came by a link is not asked about again within the hour after a refusal', async () => {
+    mocks.state.issuedAt = NOW;
+    mocks.state.isOfLink = true;
+    mocks.renewAuthToken.mockRejectedValue(new Error('Bad Gateway'));
+
+    await renewSession(RENEWING_CONFIG);
+    await renewSession(RENEWING_CONFIG);
+    expect(mocks.renewAuthToken).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(HOUR_MS);
+    await renewSession(RENEWING_CONFIG);
+    expect(mocks.renewAuthToken).toHaveBeenCalledTimes(2);
   });
 
   // An older build kept the token alone, and it may be about to run out

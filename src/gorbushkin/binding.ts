@@ -84,7 +84,7 @@ export async function bindWithToken(token: string): Promise<BindingResult> {
   const { currentUserId } = getGlobal();
   if (!IS_GB_CONFIGURED || !currentUserId) return { isBound: false, error: 'notReady' };
 
-  const result = await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired');
+  const result = await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired', true);
   if (result.isBound) void refreshServerState();
 
   return result;
@@ -161,7 +161,7 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
       || (sentMessageId !== undefined ? await fetchAuthTokenFromHistory(chat, sentMessageId) : undefined);
     if (!token) return { isBound: false, error: 'noLink' };
 
-    return await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired');
+    return await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired', true);
   } finally {
     collector = undefined;
   }
@@ -201,8 +201,13 @@ async function requestJwtByLaunchData(bot: ApiUser | undefined, userId: string):
   return exchangeForJwt(() => exchangeLaunchData(launchData), userId);
 }
 
+// `isOfLink` for the token of a link of `/login`, which is the site's and does not last as the client's
+// own does: the storage is told, and the token is renewed at once (`session.ts`)
 async function exchangeForJwt(
-  exchange: () => Promise<GbAuthResponse>, userId: string, notFoundError: BindingError = 'serverUnavailable',
+  exchange: () => Promise<GbAuthResponse>,
+  userId: string,
+  notFoundError: BindingError = 'serverUnavailable',
+  isOfLink = false,
 ): Promise<BindingResult> {
   try {
     const auth = await exchange();
@@ -211,7 +216,7 @@ async function exchangeForJwt(
       return { isBound: false, error: 'accountMismatch' };
     }
 
-    setJwt(userId, auth.token);
+    setJwt(userId, auth.token, isOfLink);
     return { isBound: true };
   } catch (err) {
     if (!(err instanceof GbApiError)) throw err;

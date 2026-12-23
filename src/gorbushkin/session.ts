@@ -5,7 +5,9 @@ import type { GbClientConfig } from './types';
 import { renewAuthToken } from './backend';
 import { getElapsed } from './elapsed';
 import { logGb } from './log';
-import { getJwt, getJwtIssuedAt, setJwt } from './storage';
+import {
+  getIsJwtOfLink, getJwt, getJwtIssuedAt, setJwt,
+} from './storage';
 
 // How long the binding to the bot lasts.
 //
@@ -14,6 +16,11 @@ import { getJwt, getJwtIssuedAt, setJwt } from './storage';
 // without a visit. So a server that renews tokens (it names `session` in its config) is asked for a new
 // one once a day, by the tab of the service: the binding then ends only when the client has not been
 // opened for as long as a token lasts.
+//
+// A token that came by a link of `/login` is the site's, and the site gives its tokens for a month. The
+// renewal answers with a token of the client's whatever it was asked with, so such a token is renewed
+// right after the sign-in: left to the next day, a seller who binds this way and closes the page within
+// the day would be bound for a month.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A renewal that failed is asked for again after this long, and not with every config the tab reads,
@@ -36,7 +43,8 @@ export async function renewSession(config: GbClientConfig) {
 
   // A token an older build has kept came without the time it was given at, and may be about to run out
   const issuedAt = getJwtIssuedAt(currentUserId);
-  if (issuedAt !== undefined && getElapsed(issuedAt) < DAY_MS) return;
+  const isFresh = issuedAt !== undefined && getElapsed(issuedAt) < DAY_MS;
+  if (isFresh && !getIsJwtOfLink(currentUserId)) return;
   if (retryAt !== undefined && performance.now() < retryAt) return;
 
   isRenewing = true;
