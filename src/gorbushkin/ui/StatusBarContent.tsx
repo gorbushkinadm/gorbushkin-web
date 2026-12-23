@@ -6,7 +6,7 @@ import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
 import buildClassName from '../../util/buildClassName';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
 import {
-  addAutoReplyListener, answerMissed, declineMissed, getAutoReplyState,
+  addAutoReplyListener, answerMissed, checkSpamNow, declineMissed, getAutoReplyState,
 } from '../autoReply';
 import { CAN_BIND_SILENTLY } from '../binding';
 import { getServerNow } from '../clock';
@@ -18,11 +18,14 @@ import { addServerStateListener, refreshServerState, watchServerState } from '..
 import {
   getServiceStatus,
   getSiteLabel,
+  getSpamCheckLabel,
   getStatusBarStatus,
   MODULE_VIEW_LABELS,
   type ModuleView,
   SITE_SHORT_LABEL,
   STATUS_BAR_ACTION_LABELS,
+  STATUS_BAR_CHECK_LABEL,
+  STATUS_BAR_CHECKING_LABEL,
   STATUS_BAR_LABEL,
 } from './labels';
 import { getServerSnapshot, selectCurrentUserId, selectIsMasterTab } from './moduleState';
@@ -40,6 +43,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 import AutoReplyConsent from './AutoReplyConsent';
 import GorbushkinModal from './GorbushkinModal';
 import MissedDialog from './MissedDialog';
+import SpamCheckDialog from './SpamCheckDialog';
 import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
@@ -79,7 +83,9 @@ const StatusBarContent = () => {
   const [{
     config, settings, keptConfig, keptSettings, isBound, isAutoBindingAhead,
   }, refreshServerSnapshot] = useModuleValue(addBindingListener, getBindingSnapshot);
-  const [{ pausedUntil, missed }, refreshAutoReplyState] = useModuleValue(addAutoReplyListener, getAutoReplyState);
+  const [
+    { pausedUntil, missed, isCheckingSpam }, refreshAutoReplyState,
+  ] = useModuleValue(addAutoReplyListener, getAutoReplyState);
   // The clock is read whenever the bar is drawn, and the bar is drawn again as time passes. The clock of
   // the server comes with its config, and what is drawn then already goes by it.
   const forceUpdate = useForceUpdate();
@@ -93,6 +99,8 @@ const StatusBarContent = () => {
   const [view, setView] = useState<ModuleView>('settings');
   const [isModalOpen, openModal, closeModal] = useFlag();
   const [isSaving, markSaving, unmarkSaving] = useFlag();
+  // What "Check" came to, when the bar itself does not show it
+  const [checkNotice, setCheckNotice] = useState<string | undefined>();
 
   useEffect(watchServerState, []);
 
@@ -139,7 +147,7 @@ const StatusBarContent = () => {
 
   const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
   const {
-    tone, text, note, link, action,
+    tone, text, note, link, action, extraAction,
   } = getStatusBarStatus({
     isConfigured: IS_GB_CONFIGURED,
     isBound,
@@ -171,6 +179,13 @@ const StatusBarContent = () => {
   const handleTextLinkClick = useLastCallback(() => {
     if (link) openView(link.view);
   });
+
+  const handleCheck = useLastCallback(async () => {
+    setCheckNotice(getSpamCheckLabel(await checkSpamNow()));
+    refreshAutoReplyState();
+  });
+
+  const closeCheckNotice = useLastCallback(() => setCheckNotice(undefined));
 
   const handleAction = useLastCallback(() => {
     if (action === 'connect') {
@@ -221,7 +236,7 @@ const StatusBarContent = () => {
 
   return (
     <div
-      className={buildClassName(styles.root, isModalOpen && styles.raised)}
+      className={buildClassName(styles.root, isModalOpen && styles.raised, extraAction && styles.twoActions)}
       style={`--gb-status-chars: ${lineLength}`}
       role="region"
       aria-label={STATUS_BAR_LABEL}
@@ -231,15 +246,29 @@ const StatusBarContent = () => {
         <span className={buildClassName(styles.text, error && styles.failure)} title={error || text}>
           {renderText()}
         </span>
-        {action && (
-          <button
-            type="button"
-            className={styles.action}
-            disabled={isSaving || wantedSwitch !== undefined}
-            onClick={handleAction}
-          >
-            {STATUS_BAR_ACTION_LABELS[action]}
-          </button>
+        {(action || extraAction) && (
+          <div className={styles.actions}>
+            {extraAction === 'check' && (
+              <button
+                type="button"
+                className={styles.action}
+                disabled={isCheckingSpam}
+                onClick={handleCheck}
+              >
+                {isCheckingSpam ? STATUS_BAR_CHECKING_LABEL : STATUS_BAR_CHECK_LABEL}
+              </button>
+            )}
+            {action && (
+              <button
+                type="button"
+                className={styles.action}
+                disabled={isSaving || wantedSwitch !== undefined}
+                onClick={handleAction}
+              >
+                {STATUS_BAR_ACTION_LABELS[action]}
+              </button>
+            )}
+          </div>
         )}
       </div>
       <StatusBarStats note={note} />
@@ -274,6 +303,7 @@ const StatusBarContent = () => {
       />
       {/* Asked only in the tab of the service: no other tab is told what was missed */}
       <MissedDialog missed={missed} onAnswer={answerMissed} onDecline={declineMissed} />
+      <SpamCheckDialog text={checkNotice} onClose={closeCheckNotice} />
     </div>
   );
 };

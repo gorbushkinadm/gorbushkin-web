@@ -58,10 +58,12 @@
   // is how long the line is, set on the bar; 0.5733 of the size is the width of a letter. A line of 30
   // letters, "Автоматические ответы работают", is at its largest from about 875 pixels of width, and a
   // longer one from a wider window.
+  // `--gb-status-room` is what the row holds besides the line: the dot, the button and the gaps.
+  --gb-status-room: 9.5rem;
   --gb-status-text-font:
     clamp(
       0.875rem,
-      calc((100vw - 9.5rem) / (var(--gb-status-chars, 30) * 0.5733)),
+      calc((100vw - var(--gb-status-room)) / (var(--gb-status-chars, 30) * 0.5733)),
       2.625rem
     );
 
@@ -132,6 +134,12 @@
   text-wrap: balance;
 
   background: #c62828;
+}
+
+// A second button stands next to the first: "Проверить" next to "Пауза", while a limit of Telegram holds
+// the answers back. The line gives it the room, and its letters get smaller for that.
+.twoActions {
+  --gb-status-room: 17.5rem;
 }
 
 // The window of the module is open. The bar stays over it, where the app keeps its dialogs, so that its
@@ -281,6 +289,24 @@
   }
 }
 
+// The buttons of the bar, at the end of the line of the state
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+// On a phone the line has two rows, and two buttons stand one over the other next to it, each as tall
+// as a row: side by side they would leave the line no room.
+.twoActions .actions {
+  @media (max-width: 600px) {
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: stretch;
+  }
+}
+
 .action {
   cursor: pointer;
 
@@ -307,6 +333,16 @@
     cursor: default;
     opacity: 0.5;
     background: var(--gb-bar-button);
+  }
+}
+
+// Each is 1.5rem tall there, which a finger still hits: two of them and the gap are the two rows of the
+// line and what the bar has to spare over and under them.
+.twoActions .action {
+  @media (max-width: 600px) {
+    padding: 0.125rem 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
   }
 }
 

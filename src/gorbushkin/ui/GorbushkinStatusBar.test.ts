@@ -76,6 +76,7 @@ const mocks = vi.hoisted(() => ({
   watchAutoReplyStats: vi.fn(),
   answerMissed: vi.fn(),
   declineMissed: vi.fn(),
+  checkSpamNow: vi.fn(),
 }));
 
 type Scene = {
@@ -92,6 +93,10 @@ type Scene = {
   serverTime?: number;
   isMobile?: boolean;
   missed?: GbMissedRequests;
+  // The answers sit out a limit of Telegram until then
+  pausedUntil?: number;
+  // @SpamBot is being asked
+  isCheckingSpam?: boolean;
   // The server has not answered yet: its first answer after a reload is on the way
   isAwaited?: boolean;
   // What the browser keeps of its last answer
@@ -114,6 +119,7 @@ async function render(scene: Scene = {}) {
     settings = SETTINGS, config = CONFIG, isBound = true, isServiceActive = true,
     isAutoBindingAhead = false, canBindSilently = false, isMasterTab = true,
     siteUrl = 'https://gorbushkinbot.ru', serverTime = NOON, isMobile = false, missed, keptConfig, keptSettings,
+    pausedUntil, isCheckingSpam = false,
   } = scene;
   // How the wait for the server stands: its answer is on the way, has come, or never came
   let answerState: 'awaited' | 'answered' | 'none' = scene.isAwaited ? 'awaited' : 'answered';
@@ -134,8 +140,11 @@ async function render(scene: Scene = {}) {
   vi.doMock('../autoReply', () => ({
     addAutoReplyListener: () => () => {},
     answerMissed: mocks.answerMissed,
+    checkSpamNow: mocks.checkSpamNow,
     declineMissed: mocks.declineMissed,
-    getAutoReplyState: () => ({ isEnabled: true, queueLength: 0, missed }),
+    getAutoReplyState: () => ({
+      isEnabled: true, queueLength: 0, missed, pausedUntil, isCheckingSpam,
+    }),
   }));
   // The app tells a phone by what the browser says of itself, once, as its modules are loaded
   if (isMobile) vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(PHONE_USER_AGENT);
@@ -274,6 +283,7 @@ beforeEach(() => {
   mocks.watchAutoReplyStats.mockReturnValue(mocks.stopStatsWatch);
   mocks.saveClientSettings.mockResolvedValue(SETTINGS);
   mocks.refreshServerState.mockResolvedValue(undefined);
+  mocks.checkSpamNow.mockResolvedValue({ status: 'open' });
 });
 
 afterEach(() => {
@@ -734,5 +744,103 @@ describe('Question about what came while nobody was answering', () => {
     container.querySelector<HTMLButtonElement>('.question .close')!.click();
     expect(mocks.declineMissed).toHaveBeenCalledTimes(2);
     expect(mocks.answerMissed).not.toHaveBeenCalled();
+  });
+});
+
+describe('Check of a limit of Telegram', () => {
+  // Three hours after the noon of the scene
+  const PAUSED_UNTIL = (NOON + 3 * 3600) * 1000;
+  const LINE = `Пауза до ${formatByDevice(PAUSED_UNTIL)} после ограничения Telegram`;
+
+  // The bar tells the end of a pause by the clock of the device, whatever zone the tests are run in
+  function formatByDevice(time: number) {
+    const date = new Date(time);
+    const pad = (value: number) => String(value).padStart(2, '0');
+
+    return `${pad(date.getHours())}:${pad(date.getMinutes())} ${pad(date.getDate())}.${pad(date.getMonth() + 1)}`;
+  }
+
+  test('Is offered next to the button of the pause while the answers sit out a limit, and only then', async () => {
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL });
+
+    expect(getBar(container).textContent).toContain(LINE);
+    const buttons = Array.from(getBar(container).querySelectorAll('button')).map((button) => button.textContent);
+    expect(buttons).toEqual(expect.arrayContaining(['Проверить', 'Пауза']));
+    expect(buttons.indexOf('Проверить')).toBeLessThan(buttons.indexOf('Пауза'));
+    expect(mocks.checkSpamNow).not.toHaveBeenCalled();
+
+    const { container: working } = await render();
+    expect(getButton(working, 'Проверить')).toBeUndefined();
+    expect(getButton(working, 'Пауза')).toBeDefined();
+  });
+
+  test('Has the bot asked at the press, and tells in a window that the limit holds, until when', async () => {
+    const until = PAUSED_UNTIL + 3600 * 1000;
+    mocks.checkSpamNow.mockResolvedValue({ status: 'limited', until, isProbing: false });
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL });
+    expect(container.querySelector('.question')).toBeNull();
+
+    getButton(container, 'Проверить')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.question')).not.toBeNull());
+    expect(mocks.checkSpamNow).toHaveBeenCalledTimes(1);
+    const question = container.querySelector('.question')!;
+    expect(question.querySelector('h3')!.textContent).toBe('Ограничение Telegram');
+    expect(question.querySelector('p')!.textContent).toBe(
+      `Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до ${formatByDevice(until)}. `
+      + 'Пауза продлится до этого времени.',
+    );
+    // Switching the answers off is another matter
+    expect(mocks.saveClientSettings).not.toHaveBeenCalled();
+
+    getButton(container, 'Понятно')!.click();
+    await vi.waitFor(() => expect(container.querySelector('.question')).toBeNull());
+  });
+
+  test.each([
+    ['could not be asked', { status: 'failed', detail: 'NO_ANSWER' },
+      '@SpamBot не ответил. Пауза остаётся как была, попробуйте позже.'],
+    ['was asked a moment ago', { status: 'tooSoon' },
+      '@SpamBot только что спрашивали. Telegram считает каждое обращение к нему, '
+      + 'поэтому спросить снова можно через минуту.'],
+  ])('Tells in the window of a bot that %s', async (_, outcome, text) => {
+    mocks.checkSpamNow.mockResolvedValue(outcome);
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL });
+
+    getButton(container, 'Проверить')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.question p')?.textContent).toBe(text));
+  });
+
+  test('Opens no window when the limit is gone: the line of the bar tells it', async () => {
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL });
+
+    getButton(container, 'Проверить')!.click();
+
+    await vi.waitFor(() => expect(mocks.checkSpamNow).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(container.querySelector('.question')).toBeNull();
+  });
+
+  test('Says that the bot is being asked, and takes no press meanwhile', async () => {
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL, isCheckingSpam: true });
+
+    expect(getButton(container, 'Проверить')).toBeUndefined();
+    const button = getButton(container, 'Проверяю…')!;
+    expect(button.disabled).toBe(true);
+
+    button.click();
+    expect(mocks.checkSpamNow).not.toHaveBeenCalled();
+  });
+
+  test('Counts the second button into the room the line is given', async () => {
+    const { container } = await render({ pausedUntil: PAUSED_UNTIL });
+    const { container: working } = await render();
+
+    // The stylesheet takes the room of two buttons from the line by this class
+    expect(getBar(container).className).not.toBe(getBar(working).className);
+    expect(getLineLength(container)).toBe(String(LINE.length));
   });
 });

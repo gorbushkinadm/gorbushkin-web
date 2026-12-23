@@ -26,7 +26,9 @@ import {
 import { flushPendingReports, reportResult } from './reports';
 import { type BuyerHint, findBuyer, resetBuyerSearch } from './resolve';
 import { classifySendError, type TaskOutcome } from './sendOutcome';
-import { addServerStateListener, getServerConfig, getServerSettings } from './serverState';
+import {
+  addServerStateListener, getServerConfig, getServerSettings, refreshServerState,
+} from './serverState';
 import { askSpamBot, getHasPremium } from './spamBot';
 import { getJwt } from './storage';
 import { sendText } from './telegram';
@@ -74,6 +76,9 @@ const WATCH_PROTOCOL = 2;
 const SPAM_REPORT_KEEP_MS = 10 * 60 * 1000;
 const START_TRIES = 2;
 const START_RETRY_DELAY_MS = 2000;
+// How soon the seller may have the bot asked again by the button of the bar. Every `/start` counts with
+// Telegram, and a button pressed over and over would spend them.
+const MANUAL_CHECK_GAP_MS = 60000;
 
 // A message of the bot the server has not been asked about yet
 type WaitingMessage = {
@@ -123,7 +128,26 @@ export type AutoReplyState = {
   pausedUntil?: number;
   // What came while nobody was answering, while the seller has not said what to do with it
   missed?: GbMissedRequests;
+  // @SpamBot is being asked right now
+  isCheckingSpam: boolean;
 };
+
+// What became of "Check" of the bar: the word of @SpamBot the seller sent for during a pause
+export type SpamCheckOutcome =
+  // The bot found no limit, or the one it named is over: nothing is held back for it any more
+  { status: 'open' }
+  // The bot named a limit. `until` is its end, in milliseconds. `isProbing`: the answers go out all the
+  // same, since for an account with Telegram Premium the asking itself may have lifted the limit, and
+  // the next answers show whether it has.
+  | { status: 'limited'; until: number; isProbing: boolean }
+  // The bot could not be asked
+  | { status: 'failed'; detail?: string }
+  // The bot has answered, and the server could not be told what it said
+  | { status: 'unreported' }
+  // Asked a moment ago
+  | { status: 'tooSoon' }
+  // There is no pause to ask about, or the bot is being asked as it is
+  | { status: 'idle' };
 
 export type CheckResult = {
   // The requests that wait for an answer
@@ -157,6 +181,8 @@ let spamReport: SpamReport | undefined;
 // lifts a limit for an account with Telegram Premium, and not that message read once more. Kept over
 // a stop: it is the same account's when the answers start again, as they do when the tab takes over.
 let toldSpamReplyId: number | undefined;
+// Device clock: when the seller last had the bot asked by the button of the bar
+let lastManualCheckAt: number | undefined;
 // Answers Telegram has refused wait to be tried again, and go before anything new
 let isRetryFirst = false;
 let isWorking = false;
@@ -230,6 +256,7 @@ export function stopAutoReply() {
   forgetSpamCheck();
   // What the bot said, it said about this account
   spamReport = undefined;
+  lastManualCheckAt = undefined;
   cooldownUntil = undefined;
   // A wait Telegram has asked for is the account's, and the next start may be for another one
   holdUntil = undefined;
@@ -259,6 +286,7 @@ export function getAutoReplyState(): AutoReplyState {
     // A pause that has run out is over, even while no claim has confirmed it yet
     pausedUntil: getIsPaused() ? pausedUntil : undefined,
     missed,
+    isCheckingSpam,
   };
 }
 
@@ -333,6 +361,85 @@ export async function checkNow(): Promise<CheckResult> {
   if (getIsPaused()) return { taskCount: 0, reason: 'paused' };
 
   return await keepWatching(true) || { taskCount: 0, error: 'NOT_RUNNING' };
+}
+
+// "Check" of the bar, while the answers are on a pause after a limit of Telegram. The seller does not
+// have to wait for the end the pause was given: @SpamBot is asked now, as the server would have it asked,
+// and the server is told what it said. What follows is the server's to decide, as ever: no limit ends
+// the pause, a limit moves its end to the time the bot has named, and for an account with Telegram
+// Premium the next answers are tried first.
+export async function checkSpamNow(): Promise<SpamCheckOutcome> {
+  if (!isRunning) return { status: 'failed', detail: 'NOT_RUNNING' };
+  if (!getIsOnline()) return { status: 'failed', detail: 'OFFLINE' };
+  if (isCheckingSpam || !getIsPaused()) return { status: 'idle' };
+  if (lastManualCheckAt !== undefined && Date.now() - lastManualCheckAt < MANUAL_CHECK_GAP_MS) {
+    return { status: 'tooSoon' };
+  }
+
+  const currentRunId = runId;
+  isCheckingSpam = true;
+  notifyListeners();
+
+  try {
+    const current = await askAboutSpam();
+    if (currentRunId !== runId) return { status: 'failed', detail: 'NOT_RUNNING' };
+
+    noteSpamCheck(current.report);
+    // The bot may have been written to whatever came of it, so the next asking waits
+    lastManualCheckAt = Date.now();
+    // A bot that could not be asked says nothing about the pause, and the server is told nothing
+    if (current.report.status === 'failed') return { status: 'failed', detail: current.report.detail };
+
+    let response;
+    try {
+      response = await reportSpamCheck({ ...current.report, manual: true });
+    } catch (err) {
+      logGb('Spam check not reported', err);
+      // The answer of the bot stays in its chat. Pressed again, the button reads it there and does not
+      // write to the bot once more, so there is nothing to wait for.
+      lastManualCheckAt = undefined;
+
+      return { status: 'unreported' };
+    }
+    if (currentRunId !== runId) return { status: 'failed', detail: 'NOT_RUNNING' };
+
+    toldSpamReplyId = current.replyId ?? toldSpamReplyId;
+    if (!response) {
+      // The server holds nothing back any more, whatever this tab thought: it is asked how things stand
+      pausedUntil = undefined;
+      lastWatchAt = undefined;
+      void keepWatching(true);
+
+      return { status: 'idle' };
+    }
+
+    const { reason, retry } = response;
+    noteReason(reason, response.paused_until);
+    lastEmptyReason = reason || undefined;
+    if (reason) {
+      isSweepWanted = false;
+      // With a pause the server has ended the watch
+      if (reason !== 'spam_check') forgetMissed();
+    } else {
+      // The pause is over, and the server ended the watch when it began: a new one starts here, and
+      // with it the question about what came meanwhile
+      isSweepWanted = true;
+      isRetryFirst = retry > 0;
+      if (retry > 0) noteSpamRetry(retry);
+      lastWatchAt = undefined;
+      void keepWatching(true);
+    }
+
+    const { report } = current;
+    const until = report.limited_until ? Date.parse(report.limited_until) : NaN;
+    if (report.status !== 'limited' || Number.isNaN(until) || until <= getServerNow()) return { status: 'open' };
+
+    return { status: 'limited', until: getIsPaused() && pausedUntil ? pausedUntil : until, isProbing: !reason };
+  } finally {
+    isCheckingSpam = false;
+    notifyListeners();
+    void work();
+  }
 }
 
 function handleMinute() {
@@ -966,6 +1073,10 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string) {
 
   if (reason === 'disabled' || reason === 'server_disabled' || reason === 'denied' || reason === 'schedule') {
     cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
+    // The answers were switched off somewhere else since the settings were read: by the button under a
+    // message of the bot, in another browser, or by the server. The settings are read again now, so the
+    // bar does not go on saying that the answers work.
+    if (reason !== 'schedule' && getIsEnabled()) void refreshServerState();
   } else if (reason === 'paused') {
     const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;
     pausedUntil = Number.isNaN(until) ? undefined : until;

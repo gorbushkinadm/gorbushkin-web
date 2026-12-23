@@ -1,5 +1,5 @@
 import type { ApiUser } from '../../api/types';
-import type { CheckResult } from '../autoReply';
+import type { CheckResult, SpamCheckOutcome } from '../autoReply';
 import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
@@ -28,6 +28,8 @@ export type ServiceStatus = 'active' | 'offline' | 'otherTab' | 'starting';
 export type StatusBarTone = 'working' | 'waiting' | 'paused' | 'problem';
 // What the button of the bar does
 export type StatusBarAction = 'pause' | 'enable' | 'connect';
+// A second button, next to that one: @SpamBot is asked now whether the limit of Telegram still holds
+export type StatusBarExtraAction = 'check';
 
 export type StatusBarStatus = {
   tone: StatusBarTone;
@@ -37,6 +39,7 @@ export type StatusBarStatus = {
   // Words of the text that lead to a window of the module
   link?: { words: string; view: ModuleView };
   action?: StatusBarAction;
+  extraAction?: StatusBarExtraAction;
 };
 
 export const STATUS_BAR_LABEL = 'Автоматические ответы';
@@ -49,6 +52,11 @@ export const STATUS_BAR_ACTION_LABELS: Record<StatusBarAction, string> = {
   enable: 'Включить',
   connect: 'Подключить',
 };
+export const STATUS_BAR_CHECK_LABEL = 'Проверить';
+// While @SpamBot is being asked: it answers in seconds, twenty at the longest
+export const STATUS_BAR_CHECKING_LABEL = 'Проверяю…';
+export const SPAM_CHECK_TITLE = 'Ограничение Telegram';
+export const SPAM_CHECK_CLOSE_LABEL = 'Понятно';
 // The windows of the module, each behind a link of the bar
 export type ModuleView = 'schedule' | 'journal' | 'settings';
 
@@ -260,7 +268,11 @@ export function getStatusBarStatus({
   if (pausedUntil) {
     const text = `Пауза до ${formatDateTime(pausedUntil, timeZone)} после ограничения Telegram`;
 
-    return { tone: 'paused', text, action };
+    // The end of the pause is what Telegram named when it was asked, or a guess. It may have lifted the
+    // limit since, and the seller can have it asked again without waiting.
+    return {
+      tone: 'paused', text, action, extraAction: 'check',
+    };
   }
   if (!isScheduleOpen) {
     // The hours are read by the clock of Moscow, which does not have to be what the device shows: the
@@ -514,6 +526,37 @@ export function formatDateTime(date: number, timeZone?: string, withSeconds = fa
   const time = [get('hour'), get('minute'), withSeconds ? get('second') : undefined].filter(Boolean).join(':');
 
   return `${time} ${get('day')}.${get('month')}`;
+}
+
+// What "Check" of the bar came to, when it is something the bar itself does not show. A limit that is
+// gone needs no words: the line of the bar changes.
+export function getSpamCheckLabel(outcome: SpamCheckOutcome, timeZone?: string) {
+  switch (outcome.status) {
+    case 'limited': {
+      const text = 'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует '
+        + `до ${formatDateTime(outcome.until, timeZone)}.`;
+      if (!outcome.isProbing) return `${text} Пауза продлится до этого времени.`;
+
+      return `${text} С Telegram Premium обращение к боту иногда снимает ограничение раньше срока, поэтому `
+        + 'клиент попробует ответить на следующие заявки. Если Telegram снова откажет, пауза вернётся.';
+    }
+    case 'failed':
+      if (outcome.detail === 'NOT_RUNNING') return 'Служба работает в другой вкладке или ещё подключается.';
+      if (outcome.detail === 'OFFLINE') return 'Нет связи с Telegram. Пауза остаётся как была.';
+      if (outcome.detail === 'NO_ANSWER') return '@SpamBot не ответил. Пауза остаётся как была, попробуйте позже.';
+
+      return outcome.detail
+        ? `Не удалось спросить @SpamBot: ${outcome.detail}. Пауза остаётся как была.`
+        : 'Не удалось спросить @SpamBot. Пауза остаётся как была.';
+    case 'unreported':
+      return '@SpamBot ответил, но передать его ответ на сервер не удалось. Пауза остаётся как была. '
+        + 'Нажмите «Проверить» ещё раз.';
+    case 'tooSoon':
+      return '@SpamBot только что спрашивали. Telegram считает каждое обращение к нему, '
+        + 'поэтому спросить снова можно через минуту.';
+    default:
+      return undefined;
+  }
 }
 
 // The question about what came while nobody was answering, and the button that agrees to answer it.

@@ -33,6 +33,8 @@ const CONFIG = { autoreply: { enabled: true }, ingest: { allowed: true } };
 const AWAIT_MS = 5000;
 const SETTINGS = { autoreply_enabled: true, ingest_enabled: false };
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+// How often the settings are read while the seller keeps the answers switched off
+const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 
 async function load() {
   vi.resetModules();
@@ -77,6 +79,53 @@ describe('Server state', () => {
 
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+
+  test('Reads every minute while the seller keeps the answers off, to hear of a switch turned in the bot', async () => {
+    const { startServerState, getServerSettings } = await load();
+    mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, autoreply_enabled: false });
+    startServerState();
+    await flush();
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS - 1);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+
+    // The seller presses the button under a message of the bot
+    mocks.fetchClientSettings.mockResolvedValue(SETTINGS);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(2);
+    expect(getServerSettings()).toEqual(SETTINGS);
+
+    // With the answers on, the server is asked as seldom as before
+    await vi.advanceTimersByTimeAsync(3 * OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    ['the server has switched the answers off for everybody',
+      { autoreply: { enabled: false }, ingest: { allowed: true } }],
+    ['they are denied to the account', { autoreply: { enabled: false, denied: true }, ingest: { allowed: true } }],
+  ])('Does not read every minute while %s: no button gives them back', async (_, config) => {
+    const { startServerState } = await load();
+    mocks.fetchClientConfig.mockResolvedValue(config);
+    mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, autoreply_enabled: false });
+    startServerState();
+    await flush();
+
+    await vi.advanceTimersByTimeAsync(4 * OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test('Stops reading every minute with the service', async () => {
+    const { startServerState, stopServerState } = await load();
+    mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, autoreply_enabled: false });
+    startServerState();
+    await flush();
+
+    stopServerState();
+    await vi.advanceTimersByTimeAsync(4 * OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
   });
 
   test('Tells the clock of the server on with every config, a server that tells none included', async () => {

@@ -10,6 +10,10 @@ import {
 } from './storage';
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+// While the seller keeps the answers switched off, the settings are read this often. The switch is also
+// turned outside the client, by the button under a message of the bot, and a client that is switched off
+// asks the server for nothing that would tell it so: it would start answering minutes after the press.
+const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 // How long the first answer of the server is waited for before the page says that it has none. Until
 // then the bar says what the server said last (`getServerSnapshot`), so a reload does not flash "no
 // settings" in between; a server that does not answer is not covered up for longer than this.
@@ -20,6 +24,7 @@ const listeners = new Set<NoneToVoidFunction>();
 let config: GbClientConfig | undefined;
 let settings: GbClientSettings | undefined;
 let refreshInterval: number | undefined;
+let offRefreshInterval: number | undefined;
 let refreshId = 0;
 // `performance.now()` since which nothing is known and an answer is waited for
 let awaitedSince: number | undefined = performance.now();
@@ -74,12 +79,23 @@ export function startServerState() {
   resetServerState();
   void refreshServerState();
   refreshInterval = window.setInterval(refreshServerState, REFRESH_INTERVAL_MS);
+  offRefreshInterval = window.setInterval(refreshWhileOff, OFF_REFRESH_INTERVAL_MS);
 }
 
 export function stopServerState() {
   clearInterval(refreshInterval);
   refreshInterval = undefined;
+  clearInterval(offRefreshInterval);
+  offRefreshInterval = undefined;
   resetServerState();
+}
+
+// Only a switch that is the seller's own is watched: answers the server has taken away are not given back
+// by a button, and whoever has them on hears of every change from the requests of the answers themselves.
+function refreshWhileOff() {
+  if (!config?.autoreply.enabled || config.autoreply.denied || !settings || settings.autoreply_enabled) return;
+
+  void refreshServerState();
 }
 
 export async function refreshServerState() {

@@ -27,6 +27,7 @@ import {
   getScheduleClockLabel,
   getServiceStatus,
   getSiteLabel,
+  getSpamCheckLabel,
   getStatsLabel,
   getStatsShortLabel,
   getStatusBarStatus,
@@ -486,7 +487,47 @@ describe('Bar over the page', () => {
     ['is built without a server', { isConfigured: false, isBound: false }, 'problem',
       'Автоматические ответы не настроены', undefined],
   ])('Says that the auto-reply %s', (_, change, tone, text, action) => {
-    expect(getStatusBarStatus({ ...KNOWN, ...change })).toEqual({ tone, text, action });
+    const { extraAction, ...status } = getStatusBarStatus({ ...KNOWN, ...change });
+
+    expect(status).toEqual({ tone, text, action });
+    // @SpamBot can be asked only about a limit of Telegram that holds the answers back
+    expect(extraAction).toBe('pausedUntil' in change ? 'check' : undefined);
+  });
+
+  test.each([
+    ['the bot names a limit that holds', { status: 'limited', until: PAUSED_UNTIL, isProbing: false },
+      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11. '
+      + 'Пауза продлится до этого времени.'],
+    ['the bot names a limit, and the answers are tried all the same',
+      { status: 'limited', until: PAUSED_UNTIL, isProbing: true },
+      'Telegram ещё не снял ограничение: @SpamBot ответил, что оно действует до 21:30 27.11. '
+      + 'С Telegram Premium обращение к боту иногда снимает ограничение раньше срока, поэтому клиент попробует '
+      + 'ответить на следующие заявки. Если Telegram снова откажет, пауза вернётся.'],
+    ['the bot did not answer', { status: 'failed', detail: 'NO_ANSWER' },
+      '@SpamBot не ответил. Пауза остаётся как была, попробуйте позже.'],
+    ['Telegram is not reached', { status: 'failed', detail: 'OFFLINE' },
+      'Нет связи с Telegram. Пауза остаётся как была.'],
+    ['the service runs in another tab', { status: 'failed', detail: 'NOT_RUNNING' },
+      'Служба работает в другой вкладке или ещё подключается.'],
+    ['the bot could not be written to', { status: 'failed', detail: 'PEER_FLOOD' },
+      'Не удалось спросить @SpamBot: PEER_FLOOD. Пауза остаётся как была.'],
+    ['nothing is known of why the bot was not asked', { status: 'failed' },
+      'Не удалось спросить @SpamBot. Пауза остаётся как была.'],
+    ['the server could not be told', { status: 'unreported' },
+      '@SpamBot ответил, но передать его ответ на сервер не удалось. Пауза остаётся как была. '
+      + 'Нажмите «Проверить» ещё раз.'],
+    ['the bot was asked a moment ago', { status: 'tooSoon' },
+      '@SpamBot только что спрашивали. Telegram считает каждое обращение к нему, '
+      + 'поэтому спросить снова можно через минуту.'],
+  ] as const)('Tells what the check of the limit came to when %s', (_, outcome, text) => {
+    expect(getSpamCheckLabel(outcome, 'Europe/Moscow')).toBe(text);
+  });
+
+  test.each([
+    ['is gone', { status: 'open' }],
+    ['was not there to ask about', { status: 'idle' }],
+  ] as const)('Says nothing of a limit that %s: the line of the bar tells it', (_, outcome) => {
+    expect(getSpamCheckLabel(outcome)).toBeUndefined();
   });
 
   test('Says the same of the answers in a tab that does not send them, and names the tab apart', () => {

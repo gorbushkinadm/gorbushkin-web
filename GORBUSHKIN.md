@@ -117,6 +117,22 @@ told. The journal has a line for each asking, "Проверка в @SpamBot", wi
 clock of Moscow and the text of the bot under it, and a line for the answers that go again. None of this
 was tried against the live Telegram: the texts of the bot are the seller's samples.
 
+The end of a pause is what the bot named when it was asked, or the server's guess when it could not be,
+and Telegram may lift a limit sooner. So the seller can have the bot asked without waiting: while the bar
+says "Пауза до … после ограничения Telegram" it has a second button, "Проверить" (`checkSpamNow` in
+`autoReply.ts`). The client asks the bot as it does for the server and sends the word with `manual`,
+which the server takes while it holds the answers back and gives the consequences of a word it sent
+for. No limit: the pause is over, the client starts a watch at once and the bar says that the answers
+work. A limit: the pause lasts until the time the bot names now, the bar shows it, and a window says that
+Telegram has not lifted the limit and until when (`ui/SpamCheckDialog.tsx`, `getSpamCheckLabel` in
+`ui/labels.ts`); for an account with Premium the window says instead that the refused answers are tried
+once more. A bot that could not be asked changes nothing and is not reported, and the window says why.
+While the bot is asked the button reads "Проверяю…" and takes no press. Every `/start` counts with
+Telegram, so the bot is asked once a minute at the most (`MANUAL_CHECK_GAP_MS`), and a press before
+that is answered by the window; a word the server could not be told is told at the next press, from the
+answer that is in the chat already. Only the tab that sends the answers knows of the pause and has the
+button. Not tried against the live Telegram either.
+
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
 
@@ -164,9 +180,18 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   app down by it). A phone stops a page it does not show, and a computer does not, so the line goes by
   the device (`IS_MOBILE` of the app) and not by the width of the window.
 - A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after a consent
-  (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the only switch of the answers, and it
-  is the seller's switch of the server, so it holds for every browser of the seller. "Подключить", shown
-  for an account that is not bound, opens the settings.
+  (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the seller's switch of the server, so
+  it holds for every browser of the seller. "Подключить", shown for an account that is not bound, opens
+  the settings. The same switch is turned by the button under the bot's messages about the answers
+  ("The button under a message" in `docs/client-api.md` of the bot), with no client involved, and the
+  client learns of it within a minute: one whose answers are on is told `disabled` by its next request
+  and reads the settings at once (`noteReason` in `autoReply.ts`), and one whose answers are off reads
+  them every minute for as long as they are (`refreshWhileOff` in `serverState.ts`), which a seller
+  the server has taken the answers from is spared.
+- A second button, "Проверить", while a limit of Telegram holds the answers back (`extraAction` of the
+  status; described above). It stands before "Пауза". The line gives it the room and gets smaller
+  letters for that (`twoActions`, `--gb-status-room`); on a phone the two buttons stand one over the
+  other next to the two rows of the line, each 1.5rem tall, and the bar keeps its height.
 - Three links, each to a window of the module: "Расписание", "Журнал" and "Настройки". While a window
   is open the bar stays over it, so another link changes what the window shows without closing it, and
   the link of the open window is marked. Its own link, clicked again, leaves the window as it is.
@@ -580,7 +605,7 @@ real bot.
 
    | Command | What it does |
    | --- | --- |
-   | `live.py switch-on <id>` | Turns the auto-reply on, round the clock, as "Включить" of the bar does. The client learns it when the schedule or the settings are opened, when the page is reloaded, or within five minutes. It sets `ingest_enabled` too, which the client does not look at: who forwards is `CLIENT_INGEST_MODE` of the server |
+   | `live.py switch-on <id>` | Turns the auto-reply on, round the clock, as "Включить" of the bar does. The client learns it when the schedule or the settings are opened, when the page is reloaded, or within a minute. It sets `ingest_enabled` too, which the client does not look at: who forwards is `CLIENT_INGEST_MODE` of the server |
    | `live.py notify <id> --to <username> [--to-id <id>] [--wrong-fingerprint]` | Stores a notification about a request of that user. The client answers it by itself within a minute, and at once on "Проверить сейчас" in its journal; the notification is good for 15 minutes. With `--to-id` the fingerprint is the real one; with `--wrong-fingerprint` it is somebody else's, and the client has to refuse to write |
    | `live.py approve <chat id>` | Approves a group for forwarding, by its bare id as in `t.me/c/<id>/<message>` |
    | `live.py status` | Shows what the client reported and what it sent into the queue |

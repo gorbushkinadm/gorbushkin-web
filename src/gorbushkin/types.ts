@@ -188,6 +188,9 @@ export type GbSpamCheckReport = {
   premium: boolean;
   // What the bot said, or why it could not be asked
   detail?: string;
+  // The seller had the bot asked himself, while the answers were on a pause: the server did not send for
+  // this word, and takes it while it holds anything back
+  manual?: boolean;
 };
 
 export type GbSpamCheckResponse = {
