@@ -4,6 +4,7 @@ import type { ApiMessage } from '../api/types';
 import type {
   GbAutoreplyTask, GbClaimReason, GbClaimRequest, GbMissedRequests, GbSpamCheckReport, GbStartOutcome,
 } from './types';
+import { GB_MANUAL_CHECK_PROTOCOL } from './types';
 
 import { IS_MOBILE } from '../util/browser/windowEnvironment';
 import { pause } from '../util/schedulers';
@@ -258,6 +259,10 @@ export function stopAutoReply() {
   spamReport = undefined;
   lastManualCheckAt = undefined;
   cooldownUntil = undefined;
+  // A pause is the server's to tell, and the next start asks it. Kept, it would be the account's of the
+  // run before, or one that another tab has had lifted since: a paused client asks for nothing until
+  // the end it knows of.
+  pausedUntil = undefined;
   // A wait Telegram has asked for is the account's, and the next start may be for another one
   holdUntil = undefined;
   clearInterval(watchInterval);
@@ -372,6 +377,7 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
   if (!isRunning) return { status: 'failed', detail: 'NOT_RUNNING' };
   if (!getIsOnline()) return { status: 'failed', detail: 'OFFLINE' };
   if (isCheckingSpam || !getIsPaused()) return { status: 'idle' };
+  if ((getServerConfig()?.autoreply.protocol ?? 0) < GB_MANUAL_CHECK_PROTOCOL) return { status: 'idle' };
   if (lastManualCheckAt !== undefined && Date.now() - lastManualCheckAt < MANUAL_CHECK_GAP_MS) {
     return { status: 'tooSoon' };
   }
@@ -413,9 +419,17 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
       return { status: 'idle' };
     }
 
+    const { report } = current;
+    const until = report.limited_until ? Date.parse(report.limited_until) : NaN;
+    const isLimited = report.status === 'limited' && !Number.isNaN(until) && until > getServerNow();
+
     const { reason, retry } = response;
     noteReason(reason, response.paused_until);
     lastEmptyReason = reason || undefined;
+    // Outside the hours the server names the hours and not the pause, which holds all the same: it
+    // has taken the word of the bot, and without Premium that is a pause until the time the bot named.
+    // The bar goes on telling the pause, as it did before the button was pressed, now with that time.
+    if (reason === 'schedule' && isLimited && !report.premium) pausedUntil = until;
     if (reason) {
       isSweepWanted = false;
       // With a pause the server has ended the watch
@@ -430,11 +444,15 @@ export async function checkSpamNow(): Promise<SpamCheckOutcome> {
       void keepWatching(true);
     }
 
-    const { report } = current;
-    const until = report.limited_until ? Date.parse(report.limited_until) : NaN;
-    if (report.status !== 'limited' || Number.isNaN(until) || until <= getServerNow()) return { status: 'open' };
+    if (!isLimited) return { status: 'open' };
 
-    return { status: 'limited', until: getIsPaused() && pausedUntil ? pausedUntil : until, isProbing: !reason };
+    // With Premium the server lets the next answer through to see whether the limit holds, whatever
+    // else keeps the answers back at the moment
+    return {
+      status: 'limited',
+      until: getIsPaused() && pausedUntil ? pausedUntil : until,
+      isProbing: Boolean(report.premium),
+    };
   } finally {
     isCheckingSpam = false;
     notifyListeners();

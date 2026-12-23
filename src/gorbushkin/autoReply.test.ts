@@ -2157,6 +2157,11 @@ describe('Check of the bar during a pause', () => {
     return { reason: 'paused', paused_until: new Date(until).toISOString(), retry: 0 };
   }
 
+  // A server that takes a word of the bot it did not send for says so by its way of asking
+  beforeEach(() => {
+    mocks.getServerConfig.mockReturnValue({ autoreply: { ...CONFIG.autoreply, protocol: 4 } });
+  });
+
   // The server has put the answers on a pause, which the client learns from its first sign of life
   async function startPaused(until = Date.now() + HOUR_MS) {
     mocks.keepWatch.mockResolvedValueOnce({ reason: 'paused', live: 0, paused_until: new Date(until).toISOString() });
@@ -2225,7 +2230,84 @@ describe('Check of the bar during a pause', () => {
     expect(getAutoReplyState().pausedUntil).toBe(serverUntil);
   });
 
-  test('With Telegram Premium the refused answers go again, though the bot has named a limit', async () => {
+  test('A server older than the button is not told, and the bot is not written to for nothing', async () => {
+    mocks.getServerConfig.mockReturnValue({ autoreply: { ...CONFIG.autoreply, protocol: 3 } });
+    const until = Date.now() + HOUR_MS;
+    const { checkSpamNow, getAutoReplyState } = await startPaused(until);
+
+    expect(await checkSpamNow()).toEqual({ status: 'idle' });
+
+    expect(mocks.askSpamBot).not.toHaveBeenCalled();
+    expect(mocks.reportSpamCheck).not.toHaveBeenCalled();
+    expect(getAutoReplyState().pausedUntil).toBe(until);
+  });
+
+  test('Outside the hours the pause stays on the bar, with the time the bot has named', async () => {
+    const { checkSpamNow, getAutoReplyState } = await startPaused();
+    const limitedUntil = Date.now() + 5 * HOUR_MS;
+    mocks.askSpamBot.mockResolvedValueOnce({
+      status: 'limited', limitedUntil, text: BOT_LIMITED_TEXT, replyId: 31,
+    });
+    // The server names the hours before the pause, which it has set all the same
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: 'schedule', retry: 0 });
+
+    expect(await checkSpamNow()).toEqual({ status: 'limited', until: limitedUntil, isProbing: false });
+    expect(getAutoReplyState().pausedUntil).toBe(limitedUntil);
+
+    await advance(5 * MINUTE_MS);
+    expect(mocks.keepWatch).not.toHaveBeenCalled();
+    expect(mocks.claimAutoreply).not.toHaveBeenCalled();
+  });
+
+  test('Outside the hours a limit the bot has lifted leaves no pause', async () => {
+    const { checkSpamNow, getAutoReplyState } = await startPaused();
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: 'schedule', retry: 0 });
+
+    expect(await checkSpamNow()).toEqual({ status: 'open' });
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
+  });
+
+  test('With Telegram Premium the next answers are tried, outside the hours too, and no pause is kept', async () => {
+    const { checkSpamNow, getAutoReplyState } = await startPaused();
+    const limitedUntil = Date.now() + 5 * HOUR_MS;
+    mocks.getHasPremium.mockReturnValue(true);
+    mocks.askSpamBot.mockResolvedValue({
+      status: 'limited', limitedUntil, text: BOT_LIMITED_TEXT, replyId: 31,
+    });
+    // After a pause the server gives nothing back: the next answer that goes out is the one it tries
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: '', retry: 0 });
+
+    expect(await checkSpamNow()).toEqual({ status: 'limited', until: limitedUntil, isProbing: true });
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+    expect(getJournal('spamCheck')).toEqual([expect.objectContaining({ status: 'limited', until: limitedUntil })]);
+
+    // The same word outside the hours: what the window says holds once they open
+    mocks.keepWatch.mockResolvedValue({
+      reason: 'paused', live: 0, paused_until: new Date(limitedUntil).toISOString(),
+    });
+    await advance(2 * MINUTE_MS);
+    expect(getAutoReplyState().pausedUntil).toBe(limitedUntil);
+    mocks.reportSpamCheck.mockResolvedValueOnce({ reason: 'schedule', retry: 0 });
+    expect(await checkSpamNow()).toEqual({ status: 'limited', until: limitedUntil, isProbing: true });
+    expect(getAutoReplyState().pausedUntil).toBeUndefined();
+  });
+
+  test('A stop forgets the pause, and the next start asks the server how things stand', async () => {
+    const autoReply = await startPaused();
+
+    autoReply.stopAutoReply();
+    expect(autoReply.getAutoReplyState().pausedUntil).toBeUndefined();
+
+    // Another tab, or another browser, may have had the pause lifted meanwhile
+    autoReply.startAutoReply();
+    await drain();
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+    expect(autoReply.getAutoReplyState().pausedUntil).toBeUndefined();
+  });
+
+  test('With Telegram Premium the answers the server gives back go again, whatever limit the bot names', async () => {
     const { checkSpamNow, getAutoReplyState } = await startPaused();
     const limitedUntil = Date.now() + 5 * HOUR_MS;
     mocks.getHasPremium.mockReturnValue(true);

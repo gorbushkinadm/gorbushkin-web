@@ -13,6 +13,7 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 // While the seller keeps the answers switched off, the settings are read this often. The switch is also
 // turned outside the client, by the button under a message of the bot, and a client that is switched off
 // asks the server for nothing that would tell it so: it would start answering minutes after the press.
+// A client on a pause of Telegram is as silent, and hears of a switch turned off within the five minutes.
 const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 // How long the first answer of the server is waited for before the page says that it has none. Until
 // then the bar says what the server said last (`getServerSnapshot`), so a reload does not flash "no
@@ -79,7 +80,9 @@ export function startServerState() {
   resetServerState();
   void refreshServerState();
   refreshInterval = window.setInterval(refreshServerState, REFRESH_INTERVAL_MS);
-  offRefreshInterval = window.setInterval(refreshWhileOff, OFF_REFRESH_INTERVAL_MS);
+  offRefreshInterval = window.setInterval(() => {
+    void refreshWhileOff();
+  }, OFF_REFRESH_INTERVAL_MS);
 }
 
 export function stopServerState() {
@@ -92,9 +95,23 @@ export function stopServerState() {
 
 // Only a switch that is the seller's own is watched: answers the server has taken away are not given back
 // by a button, and whoever has them on hears of every change from the requests of the answers themselves.
-function refreshWhileOff() {
+// The settings alone are read, and nobody is told while the switch stays off: a refresh tells every
+// listener, and the folder of the answers then asks the server and Telegram about itself, once a minute
+// for as long as the page of a seller who answers nobody stays open.
+async function refreshWhileOff() {
   if (!config?.autoreply.enabled || config.autoreply.denied || !settings || settings.autoreply_enabled) return;
 
+  const currentRefreshId = refreshId;
+  try {
+    const fresh = await fetchClientSettings();
+    // A refresh has told what there is to tell meanwhile, or the service has stopped
+    if (currentRefreshId !== refreshId || !fresh.autoreply_enabled) return;
+  } catch (err) {
+    logGb('Settings read failed', err);
+    return;
+  }
+
+  // The switch has turned: everything is read anew, and everybody is told
   void refreshServerState();
 }
 

@@ -125,13 +125,23 @@ which the server takes while it holds the answers back and gives the consequence
 for. No limit: the pause is over, the client starts a watch at once and the bar says that the answers
 work. A limit: the pause lasts until the time the bot names now, the bar shows it, and a window says that
 Telegram has not lifted the limit and until when (`ui/SpamCheckDialog.tsx`, `getSpamCheckLabel` in
-`ui/labels.ts`); for an account with Premium the window says instead that the refused answers are tried
-once more. A bot that could not be asked changes nothing and is not reported, and the window says why.
+`ui/labels.ts`); for an account with Premium the window says instead that the next requests are tried,
+since the server lets one answer through to see whether the limit holds (it gives nothing back that was
+refused before the pause: the pause ended the watch). Outside the seller's hours the server names the
+hours and not the pause; the client then keeps the pause on the bar with the time the bot named, as the
+bar told it before the press. A bot that could not be asked changes nothing and is not reported, and the
+window says why.
 While the bot is asked the button reads "Проверяю…" and takes no press. Every `/start` counts with
 Telegram, so the bot is asked once a minute at the most (`MANUAL_CHECK_GAP_MS`), and a press before
 that is answered by the window; a word the server could not be told is told at the next press, from the
 answer that is in the chat already. Only the tab that sends the answers knows of the pause and has the
-button. Not tried against the live Telegram either.
+button, and only with a server that takes such a word: one whose config names the way of asking 4
+(`GB_MANUAL_CHECK_PROTOCOL` in `types.ts`). An older server would answer every press with "no such word
+is waited for", each for a message to the bot. A service that stops forgets its pause
+(`stopAutoReply`): the next start asks the server, and a pause that another tab or another browser has
+had lifted meanwhile is not sat out to its old end. A browser that stays paused while the pause is
+lifted in another one learns of it when its own pause runs out, or at a press of its own button. Not
+tried against the live Telegram either.
 
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
@@ -187,7 +197,11 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   client learns of it within a minute: one whose answers are on is told `disabled` by its next request
   and reads the settings at once (`noteReason` in `autoReply.ts`), and one whose answers are off reads
   them every minute for as long as they are (`refreshWhileOff` in `serverState.ts`), which a seller
-  the server has taken the answers from is spared.
+  the server has taken the answers from is spared. That read is of the settings alone and tells
+  nobody while the switch stays off: a full refresh has the folder of the answers ask the server and
+  Telegram about itself. The one client that is slower is one on a pause of Telegram: it asks the
+  server for nothing, and learns that the answers were switched off at the refresh of every five
+  minutes; its answers were not going anyway.
 - A second button, "Проверить", while a limit of Telegram holds the answers back (`extraAction` of the
   status; described above). It stands before "Пауза". The line gives it the room and gets smaller
   letters for that (`twoActions`, `--gb-status-room`); on a phone the two buttons stand one over the

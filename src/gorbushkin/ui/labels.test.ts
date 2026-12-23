@@ -38,7 +38,9 @@ import {
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
 const CONFIG: GbClientConfig = {
-  autoreply: { enabled: true, min_interval_seconds: 3, max_age_seconds: 900 },
+  autoreply: {
+    enabled: true, min_interval_seconds: 3, max_age_seconds: 900, protocol: 4,
+  },
   ingest: {
     allowed: true, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
   },
@@ -492,6 +494,18 @@ describe('Bar over the page', () => {
     expect(status).toEqual({ tone, text, action });
     // @SpamBot can be asked only about a limit of Telegram that holds the answers back
     expect(extraAction).toBe('pausedUntil' in change ? 'check' : undefined);
+  });
+
+  // The button writes to @SpamBot, so it stands only where the press can come to something
+  test.each([
+    ['a server that takes no word it did not ask for',
+      { config: { ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol: 3 } } }],
+    ['a server that names no way of asking',
+      { config: { ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol: undefined } } }],
+    ['a tab that does not send the answers', { serviceStatus: 'otherTab' as ServiceStatus }],
+  ])('Tells of a limit of Telegram with no button to ask about it for %s', (_, change) => {
+    expect(getStatusBarStatus({ ...KNOWN, pausedUntil: PAUSED_UNTIL, ...change }))
+      .toEqual({ tone: 'paused', text: 'Пауза до 21:30 27.11 после ограничения Telegram', action: 'pause' });
   });
 
   test.each([

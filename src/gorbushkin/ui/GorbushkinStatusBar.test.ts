@@ -38,7 +38,9 @@ type ButtonProps = {
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
 const CONFIG: GbClientConfig = {
-  autoreply: { enabled: true, min_interval_seconds: 3, max_age_seconds: 900 },
+  autoreply: {
+    enabled: true, min_interval_seconds: 3, max_age_seconds: 900, protocol: 4,
+  },
   ingest: {
     allowed: false, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
   },

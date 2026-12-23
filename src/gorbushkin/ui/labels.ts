@@ -6,6 +6,7 @@ import type { GbJournalEntry } from '../journal';
 import type {
   GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
 } from '../types';
+import { GB_MANUAL_CHECK_PROTOCOL } from '../types';
 
 import { SCHEDULE_TIMEZONE } from '../schedule';
 
@@ -269,10 +270,13 @@ export function getStatusBarStatus({
     const text = `Пауза до ${formatDateTime(pausedUntil, timeZone)} после ограничения Telegram`;
 
     // The end of the pause is what Telegram named when it was asked, or a guess. It may have lifted the
-    // limit since, and the seller can have it asked again without waiting.
-    return {
+    // limit since, and the seller can have it asked again without waiting: in the tab that sends the
+    // answers, which is the one that knows of the pause, and of a server that takes such a word.
+    const canCheck = serviceStatus === 'active' && (config.autoreply.protocol ?? 0) >= GB_MANUAL_CHECK_PROTOCOL;
+
+    return canCheck ? {
       tone: 'paused', text, action, extraAction: 'check',
-    };
+    } : { tone: 'paused', text, action };
   }
   if (!isScheduleOpen) {
     // The hours are read by the clock of Moscow, which does not have to be what the device shows: the

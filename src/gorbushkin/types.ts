@@ -22,6 +22,7 @@ export type GbClientConfig = {
     // The way of asking the server speaks. From 2 on it keeps a watch (`GbWatchResponse`). Absent from a
     // server older than that, which hands out everything fresh to whoever asks without naming a message.
     // From 3 on it sends the client to @SpamBot when Telegram refuses the answers (`spam_check`).
+    // From 4 on it takes the word of the bot from a seller who had it asked himself (`manual`).
     protocol?: number;
   };
   ingest: {
@@ -31,6 +32,11 @@ export type GbClientConfig = {
     resync_seconds: number;
   };
 };
+
+// The way of asking (`autoreply.protocol` of the config) from which the server takes a word of @SpamBot
+// that it did not send for (`manual`). An older one answers that it waits for no such word, and each
+// asking is a message to the bot for nothing, so the button of the bar is shown from this one on.
+export const GB_MANUAL_CHECK_PROTOCOL = 4;
 
 export const GB_WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type GbWeekday = typeof GB_WEEKDAYS[number];

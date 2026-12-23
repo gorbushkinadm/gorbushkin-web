@@ -82,24 +82,51 @@ describe('Server state', () => {
   });
 
   test('Reads every minute while the seller keeps the answers off, to hear of a switch turned in the bot', async () => {
-    const { startServerState, getServerSettings } = await load();
+    const { startServerState, getServerSettings, listener } = await load();
     mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, autoreply_enabled: false });
     startServerState();
     await flush();
     expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+    listener.mockClear();
 
     await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS - 1);
     expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
 
-    // The seller presses the button under a message of the bot
-    mocks.fetchClientSettings.mockResolvedValue(SETTINGS);
+    // Still off: the settings alone were read, and nobody was told, so nothing else is asked for
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+
+    // The seller presses the button under a message of the bot: everything is read anew, and told
+    mocks.fetchClientSettings.mockResolvedValue(SETTINGS);
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(4);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
     expect(getServerSettings()).toEqual(SETTINGS);
+    expect(listener).toHaveBeenCalled();
 
     // With the answers on, the server is asked as seldom as before
-    await vi.advanceTimersByTimeAsync(3 * OFF_REFRESH_INTERVAL_MS);
-    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2 * OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(4);
+  });
+
+  test('A read of the settings that fails while the answers are off changes nothing', async () => {
+    const { startServerState, getServerSettings, listener } = await load();
+    const off = { ...SETTINGS, autoreply_enabled: false };
+    mocks.fetchClientSettings.mockResolvedValue(off);
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    mocks.fetchClientSettings.mockRejectedValueOnce(new Error('502'));
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(getServerSettings()).toEqual(off);
+    expect(listener).not.toHaveBeenCalled();
+
+    // And the next minute it is read again
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(3);
   });
 
   test.each([
