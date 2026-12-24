@@ -11,12 +11,15 @@ import AnswerModeSection from './AnswerModeSection';
 import BindingSection from './BindingSection';
 import FolderSection from './FolderSection';
 import GorbushkinNotice from './GorbushkinNotice';
+import PasscodeSection from './PasscodeSection';
 
 import styles from './GorbushkinModal.module.scss';
 
 // The settings: the folder of the answers, what an answer is made of for the sellers who may choose, and
 // what the seller is told about the forwarding. An account that is not bound to the bot is bound here
-// first. Mounted while the window is open, so nothing is listened to behind a closed one.
+// first. A seller who keeps a passcode in the app reads first what a lock does to the answers: it stops
+// them, and nothing else on the page says so. Mounted while the window is open, so nothing is listened to
+// behind a closed one.
 const GorbushkinPanel = () => {
   const serviceStatus = useServiceStatus();
   const {
@@ -42,6 +45,7 @@ const GorbushkinPanel = () => {
           <p className={styles.hint}>{NO_SETTINGS_HINT}</p>
         </div>
       )}
+      {isBound && <PasscodeSection />}
       {/* A server that knows no folders says nothing about the switch, and there is nothing to offer */}
       {isBound && settings && settings.folder_enabled !== undefined && (
         <FolderSection

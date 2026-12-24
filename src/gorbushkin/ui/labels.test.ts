@@ -20,6 +20,7 @@ import {
   getJournalEventLabel,
   getJournalOutcomeLabel,
   getMissedLabels,
+  getPasscodeNotice,
   getPeerName,
   getRecipientsLabel,
   getRepeatPeriodOptions,
@@ -431,6 +432,43 @@ describe('Clock of the device against the real time', () => {
     expect(formatClock(now, 'America/New_York')).toBe('05:57');
     expect(formatClock(Date.UTC(2026, 11, 18, 21, 5), 'Europe/Moscow')).toBe('00:05');
     expect(formatClock(now, 'Mars/Olympus')).toBeUndefined();
+  });
+});
+
+describe('Passcode of the app', () => {
+  const MINUTE_MS = 60 * 1000;
+
+  test('Is a note while the app locks only by the hand of the seller', () => {
+    for (const duration of [undefined, 0]) {
+      const { text, isWarning } = getPasscodeNotice(duration);
+
+      expect(isWarning).toBe(false);
+      expect(text).toContain('Пока клиент заблокирован кодом-паролем, автоответы не работают');
+      expect(text).toContain('кнопкой с замком и после перезапуска браузера');
+      expect(text).toContain('Автоблокировка сейчас выключена');
+    }
+  });
+
+  test('Is a warning when the app locks itself, and says after how long and where that is switched off', () => {
+    const { text, isWarning } = getPasscodeNotice(5 * MINUTE_MS);
+
+    expect(isWarning).toBe(true);
+    expect(text).toContain('Включена автоблокировка: через 5 минут без ваших действий клиент заблокируется');
+    expect(text).toContain('автоответы остановятся, пока вы не введёте код-пароль');
+    expect(text).toContain('выключите автоблокировку: Настройки → Конфиденциальность → Код-пароль.');
+  });
+
+  // The times the app offers, and one it does not
+  test.each([
+    [MINUTE_MS, 'через 1 минуту '],
+    [5 * MINUTE_MS, 'через 5 минут '],
+    [30 * MINUTE_MS, 'через 30 минут '],
+    [60 * MINUTE_MS, 'через 1 час '],
+    [120 * MINUTE_MS, 'через 2 часа '],
+    [2 * MINUTE_MS, 'через 2 минуты '],
+    [1000, 'через 1 минуту '],
+  ])('Names the time of %i ms', (duration, words) => {
+    expect(getPasscodeNotice(duration).text).toContain(words);
   });
 });
 

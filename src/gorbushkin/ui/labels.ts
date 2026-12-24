@@ -131,6 +131,43 @@ export const INGEST_NOTICE = 'Клиент может отправлять на 
   + 'сервисом групп, в которых вы состоите: текст сообщения, его номер, а также имя, username и id автора. '
   + 'Личные диалоги и остальные чаты не отправляются. Пересылку включает и выключает сервис.';
 
+// The passcode is the app's own setting. A seller who keeps one is told what a lock does to the answers.
+export const PASSCODE_TITLE = 'Код-пароль';
+const PASSCODE_SETTINGS_PATH = 'Настройки → Конфиденциальность → Код-пароль';
+
+// `autolockDuration` is how long the app waits without a touch of the seller before it locks itself, in
+// milliseconds; none when it never does. With it the page that was left to answer alone locks while the
+// seller is away, which is the very time the answers are for: that is a warning, the rest is a note.
+export function getPasscodeNotice(autolockDuration?: number) {
+  if (!autolockDuration) {
+    return {
+      isWarning: false,
+      text: 'Пока клиент заблокирован кодом-паролем, автоответы не работают: на заявки никто не отвечает. '
+        + 'Клиент блокируется кнопкой с замком и после перезапуска браузера. Автоблокировка сейчас выключена; '
+        + 'не включайте её, если ответы должны идти без вас.',
+    };
+  }
+
+  return {
+    isWarning: true,
+    text: `Включена автоблокировка: через ${formatAutolock(autolockDuration)} без ваших действий клиент `
+      + 'заблокируется, и автоответы остановятся, пока вы не введёте код-пароль. Чтобы ответы шли без вас, '
+      + `выключите автоблокировку: ${PASSCODE_SETTINGS_PATH}.`,
+  };
+}
+
+// As it follows "через": the app offers a minute, five, thirty and an hour
+function formatAutolock(duration: number) {
+  const minutes = Math.max(Math.round(duration / MINUTE_MS), 1);
+  if (minutes % MINUTES_IN_HOUR === 0) {
+    const hours = minutes / MINUTES_IN_HOUR;
+
+    return `${hours} ${pluralize(hours, 'час', 'часа', 'часов')}`;
+  }
+
+  return `${minutes} ${pluralize(minutes, 'минуту', 'минуты', 'минут')}`;
+}
+
 // The main site as its owner writes it. Any other site is named by its host.
 const SITE_LABELS: Record<string, string> = {
   'gorbushkinbot.ru': 'GorbushkinBot.ru',

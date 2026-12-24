@@ -66,6 +66,7 @@ async function render(scene: Scene = {}) {
   vi.doMock('./BindingSection', () => ({ default: () => createElement('div', { className: 'binding' }) }));
   vi.doMock('./FolderSection', () => ({ default: () => createElement('div', { className: 'folder' }) }));
   vi.doMock('./GorbushkinNotice', () => ({ default: () => createElement('div', { className: 'notice' }) }));
+  vi.doMock('./PasscodeSection', () => ({ default: () => createElement('div', { className: 'passcode' }) }));
 
   const { default: GorbushkinPanel } = await import('./GorbushkinPanel');
 
@@ -104,12 +105,23 @@ describe('Settings of the module', () => {
 
     expect(container.firstElementChild!.className).toBe('binding');
     expect(container.querySelector('.folder')).toBeNull();
+    // Nothing answers for an account that is not bound, so a lock stops nothing yet
+    expect(container.querySelector('.passcode')).toBeNull();
     expect(container.textContent).toContain('Пересылка чатов');
+  });
+
+  test('Tell a bound account about the passcode of the app before the settings', async () => {
+    const container = await render();
+
+    // The part itself shows nothing to a seller who keeps no passcode
+    expect(container.firstElementChild!.className).toBe('passcode');
   });
 
   test('Wait for what the server keeps about a bound account', async () => {
     const container = await render({ settings: undefined });
 
+    // A lock stops the answers whatever the server says, so its part does not wait for the settings
+    expect(container.querySelector('.passcode')).not.toBeNull();
     expect(container.textContent).toContain('Настройки ещё не получены с сервера.');
     expect(container.querySelector('.folder')).toBeNull();
     expect(container.querySelector('.binding')).toBeNull();
@@ -155,6 +167,7 @@ describe('Settings of the module', () => {
 
     expect(container.textContent).toContain('Клиент собран без адреса сервера или имени бота.');
     expect(container.querySelector('.binding')).toBeNull();
+    expect(container.querySelector('.passcode')).toBeNull();
     expect(container.querySelector('.notice')).not.toBeNull();
   });
 });

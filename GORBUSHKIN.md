@@ -27,8 +27,13 @@ stop them: while Telegram is out of reach the module only holds its work back, a
 takes the connection over, when the account signs out, and when the app is locked with its passcode
 (`lifecycle.ts`). A lock empties the state of the app down to the lock screen, so there is no account to
 act for until it is unlocked, and the service starts anew then; nothing the module keeps is removed by a
-lock. A browser holds several accounts of Telegram, each in tabs of its own, and each of them has a
-service of its own: the lock that lets one tab run it is named after the account (`gb-service:<id>`).
+lock. Nothing answers under a lock either, and the bar is behind the lock screen, so a seller who keeps a
+passcode is told so in the settings (`ui/PasscodeSection.tsx`): as a warning when the app locks itself
+after a while without a touch (`passcode.autolockDuration`), which is how a page left to answer alone goes
+silent, and as a note otherwise. The bot's message about a client that is gone names the lock among the
+causes (`client_alerts.go` of the server). A browser holds several accounts of Telegram, each in tabs of
+its own, and each of them has a service of its own: the lock that lets one tab run it is named after the
+account (`gb-service:<id>`).
 
 A request is answered when its notification comes to the tab that answers, and nothing is answered behind
 the seller's back (`autoReply.ts`). While the service can answer it tells the server so, the sign of life
