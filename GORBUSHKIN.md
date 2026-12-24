@@ -48,7 +48,11 @@ Telegram has named. The server ends the watch for a pause and outside the hours,
 the next sign of life is "missed": left to the minute that comes round, the requests of the first minute
 went to the question window and not to their buyers. The client counts both moments by the clock of the
 server and looks a second past them. Whatever put the questions off goes at that moment too (the minute
-the client asks for nothing after a refusal). A sign of life that still comes a moment early is answered
+the client asks for nothing after a refusal). A moment further away than a timer of a browser can wait
+for is looked at again on the way to it, a day at a time (`RESUME_MAX_DELAY_MS`, and `ui/useRefreshAt.ts`
+for the bar): a browser keeps the delay of a timer in 32 bits, one of more than 24.8 days fires at once,
+and a pause of a month had the page look at it and the bar draw itself hundreds of times a second for
+as long as the page was open. A sign of life that still comes a moment early is answered
 with the same refusal: the client then waits for the end the server names, and when that end is over by
 its own reckoning it asks again two seconds later, five times at the most, before it falls back to the
 minute. A server that refuses through all five is no moment apart: the client is wrong about its clock,
@@ -106,7 +110,11 @@ What the answer of the server says:
   watch (`missed_watch`), ahead of everything else; his no is told to the server (`dismissMissed`), and
   those requests are not offered again. A window closed any other way is a no. The question is asked in
   the tab that answers; it goes away by itself when nothing of the break is fresh any more, and it is
-  asked anew when another break has added to it. Both words leave a line in the journal.
+  asked anew when another break has added to it. Both words leave a line in the journal. A pause, a
+  switch-off or any other refusal that comes as the answer to a claim ends the watch like one that comes
+  to a sign of life, and the question goes with it (`getEndsWatch`, `forgetMissed`): left on the screen,
+  it took the seller's yes, wrote it into the journal and answered nobody. What a claim is told when
+  there is nothing to give for it (`none`, `not_found`, `missed`) is no refusal and ends nothing.
 
 Nothing is taken ahead: one claim brings one task, and it is written at once. Right before the first
 message the client tells the server that it is writing (`startAutoreply`); a task the server no longer
@@ -117,16 +125,32 @@ that was started is nobody else's: if the page dies between the first message an
 request stays without a known outcome and without a mark, and nobody writes to that buyer again. A task
 that came by a claim without links names no message of the bot. Its notification is looked for among the
 messages of the bots (`findNotification` in `answerMark.ts`), and when it is found the buyer is searched
-for by it, as for a task a message has claimed.
+for by it, as for a task a message has claimed. A search that a stop of the service has ended, as when
+another tab has taken the service over, finds nothing and says nothing about the buyer: the task is left
+alone (`leaveTask`) for whoever answers now. Reported, as it used to be, it closed the request with
+`buyer_not_found`.
 
 An answer is not written late (`getIsLate` in `autoReply.ts`). A computer that falls asleep between the
 word to the server and the message wakes up minutes later with the answer still in hand, and the request
 may be another device's by then, or closed. So the client writes within a minute of that word
 (`START_LEASE_MS`): an answer that comes back from the server later than that is reported `failed` with
-`skipped: late` and nothing is written, and a long text stops before the part the minute has run out at,
-reported `part N/M: skipped: late`, which tells the server that the parts before it are with the buyer.
+`skipped: late` and nothing is written. A text longer than a message of Telegram goes as several, and
+every part has a time of its own (`PART_LEASE_MS`): the next part is written unless the one before it
+began more than two and a half minutes ago, which is the 90 seconds a message is waited for
+(`SEND_TIMEOUT_MS` in `telegram.ts`) and a minute over them, so that only a sleep stops a text halfway.
+A text stopped there is reported `part N/M: skipped: late`, which tells the server that the parts
+before it are with the buyer. The time used to run from the start of the whole answer: a first part
+that Telegram held for more than a minute, which it does to an account that writes a lot, left the
+buyer with the beginning of the prices and no end.
 The server has a limit of its own on the other side: a start that is asked for again more than two
 minutes after the first is refused, and the client leaves such a task alone like any it is refused.
+
+The journal tells an answer the client itself did not write, because it would have come late or because
+the request had grown too old while it waited (`skipped: late`, `skipped: stale`), in the seller's
+words and in the colour of a note: "Не отправлено: заявка устарела, пока ждала своей очереди"
+(`LATE_JOURNAL_LABELS`, `getJournalDetail` in `ui/labels.ts`). Nothing went wrong there and nothing went
+to the buyer, and the line used to read "Ошибка skipped: stale" in red. A text cut short between its
+parts stays a failure: the buyer has its beginning.
 
 Three more things of the same flow:
 
@@ -156,6 +180,14 @@ read "in the future" is read again (`answerMark.ts`).
 A server built before the watch says so in its config (no `autoreply.protocol`). With it the client sends
 no sign of life and looks for nothing by itself: it answers the messages of the bot it sees, as the first
 versions did, and "Проверить сейчас" says that the check comes with an update of the server.
+
+A server newer than the build may refuse with a word the build does not know. Such a word is still a
+refusal and is read as one of its own, `other` (`parseReason` in `parsers.ts`): the client asks for
+nothing for a minute, as after any refusal that will not be over in a moment, goes on sending its sign
+of life, and "Проверить сейчас" says that the page is to be reloaded. The answer used to be taken for
+a broken one, whole, and every claim and every sign of life of such a tab counted as a request that
+failed from then on. `docs/client-api.md` of the bot says what the server owes the open tabs when it
+adds a reason.
 
 An answer Telegram refuses with `PEER_FLOOD` (`spam_limited`) stops nothing by itself: the client waits a
 few seconds for the server to hear of it and goes on with the next buyer. The server counts such refusals
@@ -293,8 +325,16 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   has come; what came meanwhile is handed out then like any request that waits, or put to the seller as
   missed when the wait was longer than the server's grace. `@SpamBot` knows nothing of such a wait, so
   the line has no "Проверить", and the question about what was missed and the seller's yes to it stay as
-  they were (`getEndsWatch`). `wait_seconds` goes only with a report that goes at once: the server counts
-  the wait from the moment it hears of it, and a report kept for later (`reports.ts`) is kept without it.
+  they were (`getEndsWatch`). The server counts the wait from the moment it hears of it, so a report
+  that did not get through is kept with the moment the wait ends (`wait_until` of `GbKeptReport`,
+  `reports.ts`) and names what is left of the wait when it does get through: never more than Telegram
+  has named, whatever the clock of the device shows by then, and nothing of a wait that is over. What is
+  kept goes again by itself, 15 seconds later, then 30, 60, 120 and every five minutes, from the tab
+  that could not send it, whether or not it still runs the service (`planRetry`): an answer that was on
+  its way when another tab took the service over ends in the old tab, after the new one has sent what
+  was kept until then. It used to be kept without the wait and to go with the next
+  report that got through or the next read of the settings: the server, which holds the answers of every
+  device for the wait and has the bot tell the seller, did not hear of it.
   A wait on the question about a username alone holds no other answer: the request that needed the
   username is reported `flood_wait` without `wait_seconds`, and buyers who are found another way are
   written to as before; that wait is counted by the clock of the page (`resolve.ts`). A server built
@@ -304,7 +344,15 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   app down by it). A phone stops a page it does not show, and a computer does not, so the line goes by
   the device (`IS_MOBILE` of the app) and not by the width of the window.
 - A button: "Пауза" turns the auto-reply off at once, "Включить" turns it on after a consent
-  (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). It is the seller's switch of the server, so
+  (`ui/useAutoReplySwitch.ts`, `ui/AutoReplyConsent.tsx`). The consent says whom the client will write
+  to by what the seller's answers are made of (`getConsentText` in `ui/labels.ts`): the authors of the
+  requests he has prices for, or, for a seller of one text, everybody the bot tells him of, a buyer he
+  has no price for included; that seller used to agree to the first and get the second. What the
+  answers are made of is read as the server makes them (`getAnswerMode` in `ui/answerModeForm.ts`), not
+  as the choice is kept: one text is in force only for a seller the server lists, and one taken off the
+  list keeps the choice in his settings and is answered for with his prices. "Проверить сейчас" goes by
+  the same. It is the
+  seller's switch of the server, so
   it holds for every browser of the seller. "Подключить", shown for an account that is not bound, opens
   the settings. The same switch is turned by the button under the bot's messages about the answers
   ("The button under a message" in `docs/client-api.md` of the bot), with no client involved, and the
@@ -365,7 +413,9 @@ which one is shown:
   They are asked for while something shows them, the bar or the journal that is open: at once, after
   each answer of this tab and once a minute. A server that has no such route answers 404,
   and neither place then shows numbers. "Проверить сейчас" sends the sign of life without waiting for
-  the next round and tells how many requests it found; they are answered one by one. The time of a line
+  the next round and tells how many requests it found; they are answered one by one. Nothing found is
+  told in the words of what the seller sends: "Новых заявок, на которые у вас есть цены, нет." or, to a
+  seller of one text, "Новых заявок нет." (`getCheckResultLabel`). The time of a line
   is the time of Moscow, the clock the hours of the answers are read by, and the title over the column
   says so: "Время, мск". The record itself is kept by the clock of the device, in whose order it is
   sorted, and every line keeps how far that clock was ahead of the real time when it was written (`lead`,
@@ -413,6 +463,30 @@ with every answer, is not counted as news. What a save is answered with is shown
 for the other tabs (`noteSavedSettings`, `ui/saveSettings.ts`): the read that follows a save may fail,
 and the page would then show what was there before the save with nothing to say that it went through.
 
+A read that fails while nothing is known of the account is made again 3 seconds later, then 6, 12, 24,
+48 and every minute until the server answers (`planRetry` in `serverState.ts`), in the tab of the
+service and in a tab that shows the settings. With nothing known the client does nothing at all: it
+answers nobody, and the bar has no switch to show. The next read used to come with the five minutes,
+and in a tab without the service not at all, so one request lost while the page was opening cost the
+seller the answers of those minutes.
+
+A tab that does not run the service hears of every change from the one that does, by the storage, what
+the server allows the account among it (`gb:config:<id>`, `addSharedStorageListener`): that is how it
+learns that the server has switched the answers off or has taken them from the seller. Where no tab
+runs the service (Telegram is out of reach, or the tab of the service is of another browser) nothing
+would tell it, so while somebody looks at such a tab it asks the server itself, every five minutes
+(`watchServerState`).
+
+A save names the settings it changes (`only` of `PUT /api/client/settings`, `saveClientSettings` in
+`backend.ts`): the button of the bar names the switch of the answers, and the folder with it when the
+consent asks about the folder; the hours name `schedule` and `timezone` (`SCHEDULE_FIELDS`); the choice
+of what an answer is made of names its three fields (`ANSWER_MODE_FIELDS`); the switch of the folder
+names itself. The page still sends every setting, as it remembers them from a read that may be minutes
+old, and the server takes the named ones and keeps the rest as it has them. Before this a save of the
+hours from a tab that had not heard yet that the answers were switched off, by the button under a
+message of the bot or in another browser, switched them back on behind the seller's back. A server
+built before the list takes the whole body, as it did.
+
 Binding gives the client a token of the backend, which has to know whose account asks (`binding.ts`). There
 are two ways to get one:
 
@@ -446,6 +520,22 @@ that refuses every token it has just given would otherwise have the client write
 loss that was there when the page opened is tried for without a word to the bot. A binding that has
 held for ten minutes was a good one, and the next loss starts from the first attempt again. A build
 without the Mini App has that one `/login` and then leaves the binding to the seller, in the settings.
+
+An account the seller has deleted on the site is not bound again by the client. The server answers
+every request of its token with a 403 that says so (`"reason": "account_deleted"`), and the client then
+drops the token whole (`removeJwt` in `storage.ts`): no note stays that the account was bound, so no
+tab starts the attempts above. Every attempt the client makes by itself says that nobody asked for it
+(`isUnasked` of `bindToBot`). The sign-in by launch data is refused for such an account the same way,
+and a link of a `/login` the client wrote by itself is exchanged with `?unasked=1`, which the server
+refuses without bringing the account back; either refusal ends the attempts (`accountDeleted`). The
+settings then say "Аккаунт удалён на сайте. Чтобы вернуть его, нажмите «Подключить к боту»."
+(`ui/BindingSection.tsx`), and that button, which is the seller's own asking, brings the account back by
+`/login`. Before this the token of a deleted account went on answering for as long as it lasted, and
+when it was refused at last the page wrote `/login` by itself and the link restored the account, within
+the hour and without a word from the seller who had deleted it. The tab that meets the refusal drops
+what the server had told it with the token (`serverState.ts` listens to the token of its own tab), so
+its bar stops saying that the answers work at once and not with the next read of the settings; the
+other tabs hear of the token from the storage.
 
 The token is kept fresh (`session.ts`). The server gives a token of the client for 180 days, which is
 how long Telegram keeps a session nobody uses unless the account is set otherwise, so the binding lasts
@@ -485,8 +575,18 @@ changed for it. The service runs for a moment longer, until the app is done with
 it wrote on its way out is removed once more when it stops. Nobody is bound again after that: no note
 is left that the account was bound. A passcode lock removes nothing. When every account is signed out
 at once (the button of the lock screen, for a passcode that is forgotten) the app clears the whole
-storage, the module's keys with it, and sends no `signOut`; the lines of the journal stay in that case,
-in a store of their own that only the sign-out of an account clears.
+storage, the module's keys with it, and sends no `signOut`. The journal is in a store of its own that
+the app knows nothing of, so the module clears it whole as a handler of that action
+(`signOutAllAccounts`, `handleSignOutAll`): it used to stay, with the names of the buyers and what was
+written to them, for whoever signed in next. The handler is there on a page that opens locked as well:
+upstream ships the lock screen in the bundle of the app itself (`bundles/main.ts`), and this module is
+loaded with it. What a build from before the handler has left is removed when the module is next loaded
+in that browser, before it writes anything (`forgetOrphanJournal`): a browser that keeps no key of the
+module (`getHasStoredValues`) is one it has never been loaded in or one whose storage was cleared, and
+either way no account is left that the lines could be of. The id of the device is made at that very
+moment, so the browser keeps a key from its first load on. It used to be made with the first request
+that names it, which an account that was never bound does not send: in such a browser the journal,
+where a binding that failed says why, was emptied with every reload.
 
 An answered notification gets a mark: the reaction ✍ on the message of the bot, put on the seller's
 behalf (`answerMark.ts`). A reaction is Telegram's own, so every app of the seller shows which requests were
@@ -573,10 +673,31 @@ shapes the rest:
 - The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
   from the browser storage.
 - The apps of Telegram give a new folder the first free id. So the folder under the id the backend keeps
-  is taken for the folder of the answers only while it has the name or the bot, or while the chats the
-  backend keeps are no fewer in it than the chats the backend has not heard of. One chat in common is not
-  enough: a chat the seller cares for may well be in two folders. Any other folder under that id is the
-  seller's own, and the client makes a folder anew.
+  is taken for the folder of the answers only while something tells that it is (`getIsAnswersFolder`).
+  Its name does: the folder is made with it. A folder the seller has renamed is known by its chats: at
+  least half of the chats the backend marks as named by the folder when this client looked at it last
+  (`in_telegram`) are still in it, and the chats the backend keeps are no fewer in it than the chats
+  the backend has not heard of. The bot tells the folder only when the backend marks no chat at all,
+  and only pinned, as this client pins it. Any other folder under that id is the seller's own, and the
+  folder of the answers is taken for removed (below). It used to be enough that a bot of the module was
+  anywhere in the folder, or that the chats the backend keeps, the ones moved out long ago included,
+  were the most of it. A seller who removed the folder in another app while the client was closed and
+  made one of his own, of his bots or of the buyers he deals with, had that folder taken for the folder
+  of the answers: every dialog answered in was put there, and its oldest chats were moved out when it
+  was full. A renamed folder with the bot pinned in it, as this client pins it, and no chat the backend
+  has not heard of beside it is the folder of the answers as well, however few of the marked chats are
+  left: a seller who clears most of his folder in one go, on its own screen here or in another app,
+  leaves it so, and by the count alone it was taken for removed, with the switch of the folder turned
+  off and its whole list forgotten by the backend. The other side of the rule: a renamed folder of the
+  answers that has lost more than half of its marked chats and has the bot unpinned, or a chat of the
+  seller's own added, is taken for removed; and a folder of his own that has the bot pinned and nothing
+  else the backend has not heard of is taken for the folder of the answers.
+- A folder that could not be made is not asked for with every answer (`makeRefusal`, `getIsMakingHeld`).
+  When Telegram has no room for one more, which for a seller without Premium is ten folders, the next
+  try is an hour later; after any other failure (the bot is not found, Telegram refuses) five minutes
+  later, then fifteen, then every thirty. A seller who removes a folder of his own, or who switches the
+  folder off and on, is served at once. Telegram used to be asked for the eleventh folder after every
+  answer and with every read of the settings, all day.
 - A change of the folder that Telegram refuses is told to the seller in the settings and written to the
   journal (`notSaved`); the dialogs stay in the folder as this client shows it and go to Telegram with
   the next change.
@@ -625,6 +746,10 @@ answer, so the module puts such a tab back where it was.
 Turned off, the switch stops new dialogs from being added and leaves the folder alone: the seller removes it
 in Telegram like any other. A folder removed in Telegram while the switch is on turns the switch off, after
 a second look half a minute later, and the client makes no other one until the seller turns it on again.
+The client notes the switch as off the moment the server has taken that (`noteSettingsChange` in
+`serverState.ts`), whatever becomes of the read of the settings that follows: when that read failed,
+the next look found the switch on, as it had been, with no folder kept, and made the folder the seller
+had just removed.
 A server that knows no folders is offered none: the switch and the box are not shown.
 
 The client and the main site of the bot are two sites. On the main site the seller answers by hand; the
