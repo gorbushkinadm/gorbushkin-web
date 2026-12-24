@@ -444,7 +444,8 @@ describe('Passcode of the app', () => {
 
       expect(isWarning).toBe(false);
       expect(text).toContain('Пока клиент заблокирован кодом-паролем, автоответы не работают');
-      expect(text).toContain('кнопкой с замком и после перезапуска браузера');
+      expect(text).toContain('Клиент блокируется кнопкой с замком, а после закрытия вкладки или перезапуска '
+        + 'браузера просит код-пароль при открытии.');
       expect(text).toContain('Автоблокировка сейчас выключена');
     }
   });
@@ -455,7 +456,8 @@ describe('Passcode of the app', () => {
     expect(isWarning).toBe(true);
     expect(text).toContain('Включена автоблокировка: через 5 минут без ваших действий клиент заблокируется');
     expect(text).toContain('автоответы остановятся, пока вы не введёте код-пароль');
-    expect(text).toContain('выключите автоблокировку: Настройки → Конфиденциальность → Код-пароль.');
+    expect(text).toContain('выключите автоблокировку в настройках приложения: главное меню → Настройки → '
+      + 'Конфиденциальность → Код-пароль.');
   });
 
   // The times the app offers, and one it does not

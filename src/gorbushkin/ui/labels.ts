@@ -133,18 +133,25 @@ export const INGEST_NOTICE = 'Клиент может отправлять на 
 
 // The passcode is the app's own setting. A seller who keeps one is told what a lock does to the answers.
 export const PASSCODE_TITLE = 'Код-пароль';
-const PASSCODE_SETTINGS_PATH = 'Настройки → Конфиденциальность → Код-пароль';
+// The way starts at the menu of the app: the window this is read in is called settings too, and has no
+// passcode in it
+const PASSCODE_SETTINGS_PATH = 'главное меню → Настройки → Конфиденциальность → Код-пароль';
 
 // `autolockDuration` is how long the app waits without a touch of the seller before it locks itself, in
 // milliseconds; none when it never does. With it the page that was left to answer alone locks while the
 // seller is away, which is the very time the answers are for: that is a warning, the rest is a note.
+//
+// Without it the app locks by its button, and asks for the passcode when it is opened with no tab of it
+// left: the key of its data outlives a reload of the page by seconds and is handed over by the other tabs,
+// so a reload does not lock and a closed tab or a restarted browser does.
 export function getPasscodeNotice(autolockDuration?: number) {
   if (!autolockDuration) {
     return {
       isWarning: false,
       text: 'Пока клиент заблокирован кодом-паролем, автоответы не работают: на заявки никто не отвечает. '
-        + 'Клиент блокируется кнопкой с замком и после перезапуска браузера. Автоблокировка сейчас выключена; '
-        + 'не включайте её, если ответы должны идти без вас.',
+        + 'Клиент блокируется кнопкой с замком, а после закрытия вкладки или перезапуска браузера просит '
+        + 'код-пароль при открытии. Автоблокировка сейчас выключена; не включайте её, если ответы должны идти '
+        + 'без вас.',
     };
   }
 
@@ -152,7 +159,7 @@ export function getPasscodeNotice(autolockDuration?: number) {
     isWarning: true,
     text: `Включена автоблокировка: через ${formatAutolock(autolockDuration)} без ваших действий клиент `
       + 'заблокируется, и автоответы остановятся, пока вы не введёте код-пароль. Чтобы ответы шли без вас, '
-      + `выключите автоблокировку: ${PASSCODE_SETTINGS_PATH}.`,
+      + `выключите автоблокировку в настройках приложения: ${PASSCODE_SETTINGS_PATH}.`,
   };
 }
 
