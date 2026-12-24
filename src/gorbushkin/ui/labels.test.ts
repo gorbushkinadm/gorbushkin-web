@@ -5,6 +5,7 @@ import type { GbClientConfig, GbClientSettings } from '../types';
 
 import {
   ANSWER_MARK_SIGN,
+  BINDING_ERROR_LABELS,
   FOLDER_CONSENT_HINT,
   FOLDER_HINT,
   FOLDER_TITLE,
@@ -12,11 +13,13 @@ import {
   formatDateTime,
   formatJournalTime,
   getCheckResultLabel,
+  getConsentText,
   getDeviceClockWarning,
   getFolderStatusLabel,
   getIsFolderFailure,
   getIsJournalFailure,
   getIsJournalSkip,
+  getJournalDetail,
   getJournalEventLabel,
   getJournalOutcomeLabel,
   getMissedLabels,
@@ -162,6 +165,20 @@ describe('Answer to a manual check', () => {
     expect(getCheckResultLabel({ taskCount: 0, reason })).toBe(label);
   });
 
+  // A seller who sends one text to everybody has no prices to speak of
+  test.each(['none', '', 'not_found'] as const)('Says nothing of prices to a seller of one text: "%s"', (reason) => {
+    expect(getCheckResultLabel({ taskCount: 0, reason }, 'text')).toBe('Новых заявок нет.');
+    expect(getCheckResultLabel({ taskCount: 0, reason }, 'pricelist'))
+      .toBe('Новых заявок, на которые у вас есть цены, нет.');
+  });
+
+  test('Says of a refusal this build does not know that the page is to be reloaded', () => {
+    const label = 'Сервер сейчас не выдаёт ответы, а почему — эта версия страницы не знает. Обновите страницу.';
+
+    expect(getCheckResultLabel({ taskCount: 0, reason: 'other' })).toBe(label);
+    expect(getCheckResultLabel({ taskCount: 0, reason: 'other' }, 'text')).toBe(label);
+  });
+
   test('Explains what went wrong', () => {
     expect(getCheckResultLabel({ taskCount: 0, error: 'NOT_RUNNING' }))
       .toBe('Служба работает в другой вкладке или ещё подключается.');
@@ -187,13 +204,13 @@ describe('Folder of the answers', () => {
     [
       { status: 'noRoom' },
       'Папка не создана: в Telegram не осталось места для новых папок. Удалите одну из своих, '
-      + 'и через несколько минут клиент попробует снова.',
+      + 'и клиент попробует снова.',
     ],
     [
       { status: 'failed', detail: 'FLOOD_WAIT_30' },
-      'Папка не создана: FLOOD_WAIT_30. Через несколько минут клиент попробует снова.',
+      'Папка не создана: FLOOD_WAIT_30. Клиент попробует снова через несколько минут, потом реже.',
     ],
-    [{ status: 'failed' }, 'Папка не создана. Через несколько минут клиент попробует снова.'],
+    [{ status: 'failed' }, 'Папка не создана. Клиент попробует снова через несколько минут, потом реже.'],
     [
       { status: 'notSaved', detail: 'FILTER_INCLUDE_TOO_MUCH' },
       'Telegram не принял изменение папки: FILTER_INCLUDE_TOO_MUCH. Здесь диалоги в папке есть, '
@@ -695,5 +712,88 @@ describe('Bar over the page', () => {
     ['http://localhost:8080', 'localhost:8080'],
   ])('Names the site %s as %s', (siteUrl, expected) => {
     expect(getSiteLabel(siteUrl)).toBe(expected);
+  });
+});
+
+// The window described the answers of a price list to every seller. One who sends the same text to
+// everybody agreed to "a request you have prices for", and the client wrote to every author the bot told of.
+describe('What the seller agrees to when the answers are turned on', () => {
+  test('Tells a seller of a price list that the buyers he has prices for are written to', () => {
+    for (const text of [getConsentText(), getConsentText('pricelist')]) {
+      expect(text).toContain('о заявке, на которую у вас есть цены');
+      expect(text).toContain('текст с вашими ценами');
+      expect(text).not.toContain('каждому');
+    }
+  });
+
+  test('Tells a seller of one text that everybody the bot tells of is written to', () => {
+    const text = getConsentText('text');
+
+    expect(text).toContain('ваш текст — каждому, о ком сообщит бот');
+    expect(text).toContain('в том числе когда в вашем прайс-листе для него нет цены');
+    expect(text).not.toContain('текст с вашими ценами');
+  });
+
+  test.each(['pricelist', 'text'] as const)('Says the rest the same for "%s"', (mode) => {
+    const text = getConsentText(mode);
+
+    expect(text.startsWith('Клиент будет сам отправлять сообщения от вашего имени. ')).toBe(true);
+    expect(text).toContain(`поставит от вашего имени реакцию ${ANSWER_MARK_SIGN}: так во всех`);
+    expect(text).toContain('Telegram может ограничить аккаунт');
+    expect(text.endsWith('все отправки видны в журнале.')).toBe(true);
+  });
+});
+
+// The journal said "Ошибка skipped: stale" in red of an answer the client itself had not written because
+// the request had grown too old: nothing went wrong, and nothing went to the buyer
+describe('An answer the client did not write because it would have come too late', () => {
+  test.each([
+    ['skipped: stale', 'Не отправлено: заявка устарела, пока ждала своей очереди'],
+    ['skipped: late', 'Не отправлено: ответ опоздал — страница спала или сервер долго не отвечал'],
+  ])('Is told in the seller\'s words, and is no failure: "%s"', (detail, label) => {
+    const entry = { type: 'autoreply', status: 'failed', detail };
+
+    expect(getJournalOutcomeLabel(entry)).toBe(label);
+    expect(getIsJournalSkip(entry)).toBe(true);
+    expect(getIsJournalFailure(entry)).toBe(false);
+    // The word of the code is not said after it
+    expect(getJournalDetail(entry)).toBeUndefined();
+  });
+
+  test('An answer that failed for another reason stays a failure, with what the code says of it', () => {
+    const entry = { type: 'autoreply', status: 'failed', detail: 'CHAT_WRITE_FORBIDDEN' };
+
+    expect(getJournalOutcomeLabel(entry)).toBe('Ошибка');
+    expect(getIsJournalSkip(entry)).toBe(false);
+    expect(getIsJournalFailure(entry)).toBe(true);
+    expect(getJournalDetail(entry)).toBe('CHAT_WRITE_FORBIDDEN');
+  });
+
+  // The buyer has the beginning of the answer, which is a failure
+  test('A long answer that was cut short by the time stays a failure', () => {
+    const entry = { type: 'autoreply', status: 'failed', detail: 'part 2/3: skipped: late' };
+
+    expect(getJournalOutcomeLabel(entry)).toBe('Ошибка');
+    expect(getIsJournalFailure(entry)).toBe(true);
+    expect(getJournalDetail(entry)).toBe('part 2/3: skipped: late');
+  });
+
+  test('The same words mean nothing in a line of another kind', () => {
+    const entry = { type: 'mark', status: 'failed', detail: 'skipped: stale' };
+
+    expect(getIsJournalSkip(entry)).toBe(false);
+    expect(getIsJournalFailure(entry)).toBe(true);
+    expect(getJournalDetail(entry)).toBe('skipped: stale');
+  });
+
+  test('A line without a detail has none to show', () => {
+    expect(getJournalDetail({ type: 'autoreply' })).toBeUndefined();
+  });
+});
+
+describe('An account that was deleted on the site', () => {
+  test('Is told why the bot is not connected, and how to bring the account back', () => {
+    expect(BINDING_ERROR_LABELS.accountDeleted)
+      .toBe('Аккаунт удалён на сайте. Чтобы вернуть его, нажмите «Подключить к боту».');
   });
 });

@@ -2,7 +2,9 @@ import {
   memo, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
 
-import { GB_WEEKDAYS, type GbClientSettings, type GbWeekday } from '../types';
+import {
+  GB_WEEKDAYS, type GbClientSettings, type GbSettingsField, type GbWeekday,
+} from '../types';
 
 import { getDeviceClockLead, getServerNow } from '../clock';
 import { getServerSettings } from '../serverState';
@@ -14,6 +16,7 @@ import {
   getIsScheduleFormChanged,
   getScheduleFormError,
   getScheduleFormWarning,
+  SCHEDULE_FIELDS,
   type ScheduleForm,
   type TimeRangeFields,
 } from './scheduleForm';
@@ -33,7 +36,7 @@ import styles from './GorbushkinModal.module.scss';
 type OwnProps = {
   settings: GbClientSettings;
   isSaving: boolean;
-  onSave: (settings: GbClientSettings) => Promise<string | undefined>;
+  onSave: (settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>;
 };
 
 // The window shows what time it is in Moscow, where the hours are read
@@ -97,7 +100,7 @@ const ScheduleSection = ({ settings, isSaving, onSave }: OwnProps) => {
     setSaveError(undefined);
     unmarkSaved();
 
-    const error = await onSave(applyScheduleForm(settings, form));
+    const error = await onSave(applyScheduleForm(settings, form), SCHEDULE_FIELDS);
     if (error) {
       setSaveError(error);
       return;

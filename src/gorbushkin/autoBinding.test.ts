@@ -8,11 +8,14 @@ const BOUND = { isBound: true };
 const REFUSED = { isBound: false, error: 'serverUnavailable' };
 const NOT_READY = { isBound: false, error: 'notReady' };
 const MINUTE_MS = 60000;
-const QUIET = { canSendLogin: false };
-const WITH_LOGIN = { canSendLogin: true };
+const DELETED = { isBound: false, error: 'accountDeleted' };
+// Every attempt of the client's own says that nobody has asked for it
+const QUIET = { canSendLogin: false, isUnasked: true };
+const WITH_LOGIN = { canSendLogin: true, isUnasked: true };
 
 const mocks = {
   bindToBot: vi.fn(),
+  removeJwt: vi.fn(),
 };
 const onlineListeners = new Set<() => void>();
 const jwtListeners = new Set<(userId?: string) => void>();
@@ -46,6 +49,13 @@ async function load(canBindSilently = true) {
     },
     getIsJwtLost: (userId: string) => userId === USER_ID && isJwtLost,
     getJwt: (userId: string) => (userId === USER_ID ? jwt : undefined),
+    // The record of the account goes, and the listeners hear of it, as in the storage itself
+    removeJwt: (userId: string) => {
+      mocks.removeJwt(userId);
+      jwt = undefined;
+      isJwtLost = false;
+      tellOfToken(userId);
+    },
   }));
 
   return import('./autoBinding');
@@ -108,6 +118,7 @@ beforeEach(() => {
   jwtListeners.clear();
   mocks.bindToBot.mockReset();
   mocks.bindToBot.mockResolvedValue(REFUSED);
+  mocks.removeJwt.mockReset();
 });
 
 afterEach(() => {
@@ -312,6 +323,54 @@ describe('A binding that was lost', () => {
     expect(getCallCount()).toBe(11);
     // Only the first attempt may write `/login`, as the seller would
     expect(mocks.bindToBot.mock.calls.slice(1).every(([options]) => options.canSendLogin === false)).toBe(true);
+  });
+
+  // The seller has deleted the account on the site. No attempt of the client's own brings it back, and the
+  // attempts went on every ten minutes for as long as the page was open.
+  test('Is given up when the server says the account was deleted, and the loss is forgotten', async () => {
+    const { getIsAutoBindingAhead, startAutoBinding } = await load();
+    jwt = 'jwt';
+    startAutoBinding();
+    mocks.bindToBot.mockResolvedValueOnce(DELETED);
+
+    loseToken();
+    await flush();
+
+    expect(mocks.bindToBot.mock.calls).toEqual([[WITH_LOGIN]]);
+    expect(mocks.removeJwt).toHaveBeenCalledWith(USER_ID);
+    expect(getIsAutoBindingAhead()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60 * MINUTE_MS);
+    expect(getCallCount()).toBe(1);
+  });
+
+  test('Found lost at a start and given up as deleted, it is an account that is not bound from then on', async () => {
+    const { startAutoBinding, stopAutoBinding } = await load();
+    isJwtLost = true;
+    mocks.bindToBot.mockResolvedValue(DELETED);
+
+    startAutoBinding();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE_MS);
+    expect(mocks.bindToBot.mock.calls).toEqual([[QUIET]]);
+    expect(mocks.removeJwt).toHaveBeenCalledTimes(1);
+
+    // The next start has its one quiet try, as for any account that is not bound, and no more
+    stopAutoBinding();
+    startAutoBinding();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE_MS);
+    expect(mocks.bindToBot.mock.calls).toEqual([[QUIET], [QUIET]]);
+  });
+
+  test('An account that is not bound and is deleted has its one try, and nothing is forgotten for it', async () => {
+    const { getIsAutoBindingAhead, startAutoBinding } = await load();
+    mocks.bindToBot.mockResolvedValue(DELETED);
+
+    startAutoBinding();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE_MS);
+
+    expect(mocks.bindToBot.mock.calls).toEqual([[QUIET]]);
+    expect(mocks.removeJwt).not.toHaveBeenCalled();
+    expect(getIsAutoBindingAhead()).toBe(false);
   });
 
   test('Is tried for no more once it is back, whoever has brought it', async () => {

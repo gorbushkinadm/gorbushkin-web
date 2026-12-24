@@ -1,8 +1,17 @@
 import {
-  GB_WEEKDAYS, type GbClientSettings, type GbSchedule, type GbTimeRange, type GbWeekday,
+  GB_WEEKDAYS,
+  type GbClientSettings,
+  type GbSchedule,
+  type GbSettingsField,
+  type GbTimeRange,
+  type GbWeekday,
 } from '../types';
 
 import { SCHEDULE_TIMEZONE } from '../schedule';
+
+// What a save of this form changes of the seller's settings: the hours, and the zone they are read in.
+// The switches are not the form's to touch, though it sends them with the rest (`applyScheduleForm`).
+export const SCHEDULE_FIELDS: GbSettingsField[] = ['schedule', 'timezone'];
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_LENGTH = 5;

@@ -2,7 +2,9 @@ import { getGlobal } from '../global';
 
 import { bindToBot, CAN_BIND_SILENTLY } from './binding';
 import { addOnlineListener, getIsOnline } from './lifecycle';
-import { addJwtListener, getIsJwtLost, getJwt } from './storage';
+import {
+  addJwtListener, getIsJwtLost, getJwt, removeJwt,
+} from './storage';
 
 // Keeps the account bound to the bot while the service runs for it.
 //
@@ -16,6 +18,10 @@ import { addJwtListener, getIsJwtLost, getJwt } from './storage';
 // request would ever bring the binding back, and the seller, who had the answers on, would learn of it by
 // the answers that never went. So the binding is tried for again and again: at once, then after a minute,
 // after five, after ten, and every ten minutes for as long as the service runs.
+//
+// Unless the server says that the account was deleted on the site. That is the seller's own doing, and no
+// attempt will bring the binding back but one he asks for: the note that the account was bound is dropped,
+// and with it the attempts.
 
 const MINUTE_MS = 60000;
 // How long each attempt to get a lost binding back waits; after the last of them, that long every time
@@ -191,7 +197,8 @@ function tryBinding() {
   if (isCounted) step++;
 
   const currentRunId = runId;
-  attempt = bindToBot({ canSendLogin }).catch(() => undefined).then((result) => {
+  const { currentUserId } = getGlobal();
+  attempt = bindToBot({ canSendLogin, isUnasked: true }).catch(() => undefined).then((result) => {
     if (currentRunId !== runId) return false;
 
     attempt = undefined;
@@ -202,7 +209,14 @@ function tryBinding() {
       return true;
     }
 
-    if (result && !result.isBound && result.error === 'notReady' && !getIsOnline()) {
+    if (result && !result.isBound && result.error === 'accountDeleted') {
+      // Nothing is left that says the account was bound: the next start of the service makes its one
+      // quiet try, as for any account that is not bound, and writes nothing to the bot
+      isSeries = false;
+      if (currentUserId && getGlobal().currentUserId === currentUserId && getIsJwtLost(currentUserId)) {
+        removeJwt(currentUserId);
+      }
+    } else if (result && !result.isBound && result.error === 'notReady' && !getIsOnline()) {
       // The connection was lost under the attempt, so it has not had its try: it goes again once
       // Telegram is back, and counts for nothing
       if (isCounted) step--;

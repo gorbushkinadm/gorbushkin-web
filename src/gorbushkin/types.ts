@@ -87,6 +87,10 @@ export type GbClientSettings = {
   schedule: GbSchedule;
 };
 
+// A setting by its name on the wire. A save names the ones it changes (`only` of the request), and
+// the server takes those and nothing else of what the page sends.
+export type GbSettingsField = keyof GbClientSettings;
+
 export type GbFolderChat = {
   // The buyer's Telegram id, which is also the id of the dialog with them
   chat_id: number;
@@ -141,10 +145,15 @@ export type GbAutoreplyTask = {
 // can arrive before the server has stored the notification. `missed` is a request that came while nobody
 // was answering: the seller has to say first.
 // `spam_check` is no refusal: Telegram has refused several answers in a row, and the server waits to be
-// told what @SpamBot says about the account (`GbSpamCheckReport`)
+// told what @SpamBot says about the account (`GbSpamCheckReport`).
+//
+// `other` is not a word of the server: it stands for one this build does not know, of a server newer
+// than it. Such a word is a refusal like any other, with nothing for the client to act on but to ask
+// less often. A build that took it for a broken answer counted every claim and every sign of life as a
+// failure of the server from then on.
 export type GbClaimReason =
   '' | 'server_disabled' | 'denied' | 'disabled' | 'schedule' | 'paused' | 'none' | 'not_found' | 'missed'
-  | 'spam_check';
+  | 'spam_check' | 'other';
 
 export type GbClaimRequest = {
   bot_message_id?: number;
@@ -235,9 +244,15 @@ export type GbAutoreplyResult = {
   // The taking the report is about, as the task named it
   attempt?: number;
   // With `flood_wait`: for how long Telegram has told the account to wait, when this client holds all its
-  // answers for that long. Told only at once: a report that reaches the server later goes without it,
-  // since the server counts the wait from the moment it hears of it.
+  // answers for that long. The server counts the wait from the moment it hears of it, so a report that
+  // reaches it later names what is left of the wait by then (`GbKeptReport`).
   wait_seconds?: number;
+};
+
+// A report the server has not confirmed, as the browser keeps it until it has
+export type GbKeptReport = GbAutoreplyResult & {
+  // Device clock in milliseconds: when the wait of `wait_seconds` is over
+  wait_until?: number;
 };
 
 // How many answers of the seller went out, as the server has counted them from every browser of his

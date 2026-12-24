@@ -20,6 +20,7 @@ type WindowProps = {
 
 type ConsentProps = {
   isOpen: boolean;
+  text: string;
   option?: { label: string };
   onConfirm: () => void;
 };
@@ -45,6 +46,8 @@ const CONFIG: GbClientConfig = {
     allowed: false, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
   },
 };
+// What a press of the bar names as changed by the seller: the rest is the server's to keep as it has it
+const SWITCH_ALONE = ['autoreply_enabled'];
 const SETTINGS: GbClientSettings = {
   autoreply_enabled: true,
   ingest_enabled: false,
@@ -229,9 +232,12 @@ async function render(scene: Scene = {}) {
     ),
   }));
   vi.doMock('./ConsentDialog', () => ({
-    default: ({ isOpen, option, onConfirm }: ConsentProps) => (isOpen ? createElement(
+    default: ({
+      isOpen, text, option, onConfirm,
+    }: ConsentProps) => (isOpen ? createElement(
       'div',
       { className: 'consent' },
+      createElement('p', { className: 'consent-text' }, text),
       option?.label,
       createElement('button', { type: 'button', className: 'agree', onClick: onConfirm }, 'Включить'),
     ) : undefined),
@@ -454,7 +460,7 @@ describe('Bar over the page', () => {
     getButton(container, 'Пауза')!.click();
 
     await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
-    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: false });
+    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: false }, SWITCH_ALONE);
     expect(container.querySelector('.consent')).toBeNull();
     // What the server has kept is read back for every place that shows it
     await vi.waitFor(() => expect(mocks.refreshServerState).toHaveBeenCalledTimes(1));
@@ -497,8 +503,31 @@ describe('Bar over the page', () => {
     container.querySelector<HTMLButtonElement>('.agree')!.click();
 
     await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
-    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: true });
+    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: true }, SWITCH_ALONE);
     await vi.waitFor(() => expect(container.querySelector('.consent')).toBeNull());
+  });
+
+  // The window told every seller of the buyers he has prices for. One who sends the same text to
+  // everybody agreed to that, and the client wrote to every author the bot told of.
+  //
+  // The choice of one text stays in the settings of a seller the server lists no more, and his answers
+  // are made of his prices: he is asked to agree to that, not to what he once chose.
+  test.each([
+    ['a price list', undefined, true, 'о заявке, на которую у вас есть цены'],
+    ['a price list', 'pricelist' as const, true, 'о заявке, на которую у вас есть цены'],
+    ['one text for everybody', 'text' as const, true, 'ваш текст — каждому, о ком сообщит бот'],
+    ['one text that is in force no more', 'text' as const, false, 'о заявке, на которую у вас есть цены'],
+  ])('Asks a seller of %s to agree to what the client will do for him (mode: %s)', async (_, mode, isListed, words) => {
+    const settings: GbClientSettings = { ...SETTINGS, autoreply_enabled: false, autoreply_mode: mode };
+    const config: GbClientConfig = {
+      ...CONFIG, autoreply: { ...CONFIG.autoreply, ...(isListed && { one_text_allowed: true }) },
+    };
+    const { container } = await render({ settings, config });
+
+    getButton(container, 'Включить')!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.consent-text')).not.toBeNull());
+    expect(container.querySelector('.consent-text')!.textContent).toContain(words);
   });
 
   test('Offers the folder with the consent while the seller has not been asked about it', async () => {
@@ -514,7 +543,7 @@ describe('Bar over the page', () => {
     await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
     expect(mocks.saveClientSettings).toHaveBeenCalledWith({
       ...settings, autoreply_enabled: true, folder_enabled: true,
-    });
+    }, ['autoreply_enabled', 'folder_enabled']);
   });
 
   test('Tells what went wrong with a change, in place of the state', async () => {
@@ -742,7 +771,7 @@ describe('Bar over the page', () => {
     await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
     expect(mocks.saveClientSettings).toHaveBeenCalledWith({
       ...SETTINGS, folder_enabled: true, autoreply_enabled: false,
-    });
+    }, SWITCH_ALONE);
   });
 
   // The press used to be dropped when the first answer of the server did not come in a few seconds, and
@@ -760,7 +789,7 @@ describe('Bar over the page', () => {
     endWait(true);
 
     await vi.waitFor(() => expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1));
-    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: false });
+    expect(mocks.saveClientSettings).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: false }, SWITCH_ALONE);
     // And once only: the press is done with
     await vi.waitFor(() => expect(getButton(container, 'Пауза')!.disabled).toBe(false));
     expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1);

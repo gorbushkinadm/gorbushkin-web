@@ -2,7 +2,7 @@ import {
   afterEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 type ButtonProps = {
   children: string;
@@ -57,7 +57,9 @@ let keptSettings: GbClientSettings | undefined;
 // How the save ends: with nothing, or with what went wrong in the seller's words
 let saveOutcome: Promise<string | undefined>;
 
-const onSave = vi.fn<(settings: GbClientSettings) => Promise<string | undefined>>();
+const onSave = vi.fn<(settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>>();
+// What the section names as changed by its save: the rest is the server's to keep as it has it
+const MODE_FIELDS = ['autoreply_mode', 'autoreply_text', 'autoreply_text_repeat_hours'];
 
 // The section is drawn by the copy of the renderer it was built with, so every case loads all anew
 async function render(settings = SETTINGS) {
@@ -203,7 +205,7 @@ describe('What an answer is made of, in the settings', () => {
 
     await vi.waitFor(() => expect(getButton().textContent).toBe('Сохранено'));
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledWith({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: TEXT });
+    expect(onSave).toHaveBeenCalledWith({ ...SETTINGS, autoreply_mode: 'text', autoreply_text: TEXT }, MODE_FIELDS);
     expect(getButton().dataset).toMatchObject({ color: 'green', message: 'yes' });
     // The text is shown as the server has kept it
     expect(getArea()!.value).toBe(TEXT);
@@ -237,7 +239,7 @@ describe('What an answer is made of, in the settings', () => {
 
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith({
       ...SETTINGS, autoreply_mode: 'pricelist', autoreply_text: TEXT,
-    }));
+    }, MODE_FIELDS));
     await vi.waitFor(() => expect(getButton().textContent).toBe('Сохранено'));
     expect(getArea()).toBeNull();
   });
@@ -341,7 +343,7 @@ describe('How often one buyer gets the one text, in the settings', () => {
 
     await vi.waitFor(() => expect(getButton().textContent).toBe('Сохранено'));
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledWith({ ...LIMITED, autoreply_text_repeat_hours: 24 });
+    expect(onSave).toHaveBeenCalledWith({ ...LIMITED, autoreply_text_repeat_hours: 24 }, MODE_FIELDS);
     expect(getLimit()!.checked).toBe(true);
   });
 
@@ -355,7 +357,7 @@ describe('How often one buyer gets the one text, in the settings', () => {
 
     await vi.waitFor(() => expect(getButton().textContent).toBe('Сохранено'));
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledWith({ ...LIMITED, autoreply_text_repeat_hours: 168 });
+    expect(onSave).toHaveBeenCalledWith({ ...LIMITED, autoreply_text_repeat_hours: 168 }, MODE_FIELDS);
     expect(getLimit()!.checked).toBe(true);
     expect(getPeriods()!.selectedOptions[0].textContent).toBe('неделю');
   });
@@ -372,7 +374,9 @@ describe('How often one buyer gets the one text, in the settings', () => {
     await vi.waitFor(() => expect(getButton().disabled).toBe(false));
     getButton().click();
 
-    await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...LIMITED, autoreply_text_repeat_hours: 0 }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith(
+      { ...LIMITED, autoreply_text_repeat_hours: 0 }, MODE_FIELDS,
+    ));
   });
 
   test('Shows a kept limit that is none of its periods as it is, in hours', async () => {

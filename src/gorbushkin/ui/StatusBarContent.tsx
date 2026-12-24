@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from '../../lib/teact/teact';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
 import buildClassName from '../../util/buildClassName';
@@ -16,6 +16,7 @@ import {
 } from '../lifecycle';
 import { getIsScheduleOpen, SCHEDULE_TIMEZONE } from '../schedule';
 import { addServerStateListener, refreshServerState, watchServerState } from '../serverState';
+import { getAnswerMode } from './answerModeForm';
 import {
   getServiceStatus,
   getSiteLabel,
@@ -123,9 +124,9 @@ const StatusBarContent = () => {
   useRefreshAt(pausedUntil, refreshAutoReplyState);
   useRefreshAt(waitUntil, refreshAutoReplyState);
 
-  const handleSave = useLastCallback(async (nextSettings: GbClientSettings) => {
+  const handleSave = useLastCallback(async (nextSettings: GbClientSettings, fields: GbSettingsField[]) => {
     markSaving();
-    const saveError = await saveSettings(nextSettings);
+    const saveError = await saveSettings(nextSettings, fields);
     unmarkSaving();
     refreshServerSnapshot();
 
@@ -316,6 +317,7 @@ const StatusBarContent = () => {
       <GorbushkinModal isOpen={isModalOpen} view={view} onClose={closeModal} />
       <AutoReplyConsent
         isOpen={isConsentOpen}
+        mode={getAnswerMode(config, settings)}
         option={folderOption}
         onConfirm={handleConsent}
         onClose={closeConsent}

@@ -21,10 +21,18 @@ const LAUNCH_URL = `https://gorbushkinbot.ru/#tgWebAppData=${encodeURIComponent(
 class GbApiError extends Error {
   status: number;
 
-  constructor(status: number, message: string) {
+  reason?: string;
+
+  constructor(status: number, message: string, reason?: string) {
     super(message);
     this.status = status;
+    this.reason = reason;
   }
+}
+
+// What the server answers a seller who has deleted the account on the site
+function buildDeletedError() {
+  return new GbApiError(403, 'the account is deleted', 'account_deleted');
 }
 
 const mocks = {
@@ -56,6 +64,7 @@ async function load(appName: string, appBotUsername = '') {
     exchangeAuthToken: mocks.exchangeAuthToken,
     exchangeLaunchData: mocks.exchangeLaunchData,
     GbApiError,
+    REASON_ACCOUNT_DELETED: 'account_deleted',
   }));
   vi.doMock('./config', () => ({
     GB_BOT_APP: appName,
@@ -196,12 +205,22 @@ describe('A quiet attempt', () => {
   });
 
   test('Writes nothing to the bot when the server refuses the launch data', async () => {
-    mocks.exchangeLaunchData.mockRejectedValue(new GbApiError(403, 'the account is deleted'));
+    mocks.exchangeLaunchData.mockRejectedValue(new GbApiError(403, 'forbidden'));
     const { bindToBot } = await load(APP_NAME);
 
     expect(await bindToBot({ canSendLogin: false })).toEqual({
-      isBound: false, error: 'serverUnavailable', detail: 'the account is deleted',
+      isBound: false, error: 'serverUnavailable', detail: 'forbidden',
     });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.setJwt).not.toHaveBeenCalled();
+    expect(mocks.addJournalEntry).not.toHaveBeenCalled();
+  });
+
+  test('Tells of an account that was deleted on the site, and writes nothing to the bot', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(buildDeletedError());
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'accountDeleted' });
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.setJwt).not.toHaveBeenCalled();
     expect(mocks.addJournalEntry).not.toHaveBeenCalled();
@@ -222,6 +241,94 @@ describe('A quiet attempt', () => {
 
     expect(await bindToBot({ canSendLogin: false })).toEqual({ isBound: false, error: 'notReady' });
     expect(getLaunchCalls()).toEqual([]);
+  });
+});
+
+// The seller who deleted the account on the site comes back by `/login`. The client used to write it by
+// itself once its token was refused, and the account was back within the hour, with nobody having asked.
+describe('An attempt nobody asked for, and an account deleted on the site', () => {
+  const UNASKED = { canSendLogin: true, isUnasked: true };
+
+  test('Stops at the refusal of the launch data: /login is not written', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(buildDeletedError());
+    const { bindToBot } = await load(APP_NAME);
+
+    expect(await bindToBot(UNASKED)).toEqual({ isBound: false, error: 'accountDeleted' });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.exchangeAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('Goes by /login for any other refusal of the launch data, as it did', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(new GbApiError(404, 'Not Found'));
+    const { bindToBot } = await load(APP_NAME);
+
+    await bindToBot(UNASKED);
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
+  });
+
+  test('Tells the server that the link of /login was asked for by nobody, and takes its refusal', async () => {
+    vi.useFakeTimers();
+    mocks.sendText.mockResolvedValue({ status: 'sent', message: { id: 100 } });
+    mocks.findAuthToken.mockReturnValue('one-time');
+    mocks.exchangeAuthToken.mockRejectedValue(buildDeletedError());
+    // A build that names no Mini App has no other way to a token
+    const { bindToBot, handleBindingMessage } = await load('');
+
+    const promise = bindToBot(UNASKED);
+    await vi.advanceTimersByTimeAsync(0);
+    handleBindingMessage({ id: 101, chatId: BOT_CHAT.id, isOutgoing: false, content: {} } as never);
+
+    expect(await promise).toEqual({ isBound: false, error: 'accountDeleted' });
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time', true);
+    expect(mocks.setJwt).not.toHaveBeenCalled();
+  });
+
+  test('The seller who asks gets the account back: /login is written, and its link is his own', async () => {
+    vi.useFakeTimers();
+    mocks.exchangeLaunchData.mockRejectedValue(buildDeletedError());
+    mocks.sendText.mockResolvedValue({ status: 'sent', message: { id: 100 } });
+    mocks.findAuthToken.mockReturnValue('one-time');
+    mocks.exchangeAuthToken.mockResolvedValue({ token: 'jwt', telegram_user_id: Number(USER_ID) });
+    const { bindToBot, handleBindingMessage } = await load(APP_NAME);
+
+    const promise = bindToBot();
+    await vi.advanceTimersByTimeAsync(0);
+    handleBindingMessage({ id: 101, chatId: BOT_CHAT.id, isOutgoing: false, content: {} } as never);
+
+    expect(await promise).toEqual({ isBound: true });
+    expect(mocks.sendText).toHaveBeenCalledWith(BOT_CHAT, '/login');
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time', false);
+  });
+
+  test('The seller who asks does not settle for an attempt nobody asked for, and goes after it', async () => {
+    mocks.exchangeLaunchData.mockRejectedValue(buildDeletedError());
+    const { bindToBot } = await load(APP_NAME);
+
+    const unasked = bindToBot(UNASKED);
+    const asked = bindToBot();
+    expect(asked).not.toBe(unasked);
+
+    expect(await unasked).toEqual({ isBound: false, error: 'accountDeleted' });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    // His own attempt writes `/login`, which the bot does not answer here
+    expect(await asked).toEqual({ isBound: false, error: 'sendFailed', detail: 'PEER_FLOOD' });
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  test('An attempt of the window that writes nothing joins one nobody asked for', async () => {
+    const { bindToBot } = await load(APP_NAME);
+
+    const unasked = bindToBot(UNASKED);
+    expect(bindToBot({ canSendLogin: false })).toBe(unasked);
+    await unasked;
+  });
+
+  test('And one nobody asked for joins the one the seller is waiting for', async () => {
+    const { bindToBot } = await load(APP_NAME);
+
+    const asked = bindToBot();
+    expect(bindToBot(UNASKED)).toBe(asked);
+    await asked;
   });
 });
 
@@ -343,7 +450,7 @@ describe('The answer of the bot to /login', () => {
     handleBindingMessage(buildBotMessage(LINK_MESSAGE_ID) as never);
 
     expect(await promise).toEqual({ isBound: true });
-    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time', false);
     // The token of a link is the site's and lasts a month: kept as such, it is renewed at once
     expect(mocks.setJwt).toHaveBeenCalledWith(USER_ID, 'jwt', true);
   });
@@ -370,7 +477,7 @@ describe('The answer of the bot to /login', () => {
     handleBindingMessage(buildBotMessage(LINK_MESSAGE_ID) as never);
 
     expect(await promise).toEqual({ isBound: true });
-    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time');
+    expect(mocks.exchangeAuthToken).toHaveBeenCalledWith('one-time', false);
   });
 
   // Nothing in the chat tells a link that answers this /login from one that is used up

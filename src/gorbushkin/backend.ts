@@ -6,6 +6,7 @@ import type {
   GbClientSettings,
   GbFolderUpdate,
   GbIngestMessage,
+  GbSettingsField,
   GbSpamCheckReport,
   GbStartOutcome,
 } from './types';
@@ -25,11 +26,14 @@ import {
   parseSpamCheckResponse,
   parseWatchResponse,
 } from './parsers';
-import { clearJwt, getDeviceId, getJwt } from './storage';
+import {
+  clearJwt, getDeviceId, getJwt, removeJwt,
+} from './storage';
 
 const REQUEST_TIMEOUT_MS = 15000;
 const STATUS_NO_ANSWER = 0;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_FORBIDDEN = 403;
 const STATUS_CONFLICT = 409;
 // From here on the status is not the server's word about the request: the server is down, or what stands
 // in front of it could not reach it
@@ -48,6 +52,8 @@ const SILENCE_PROBE_GAP_MS = 60000;
 const CLAIM_LINK_LIMIT = 32;
 // What a refused start says when the buyer has had the seller's one text already
 const REASON_REPEAT = 'repeat';
+// What the server says to every request of an account that was deleted on the site
+export const REASON_ACCOUNT_DELETED = 'account_deleted';
 // The way of asking this client speaks: it keeps a watch, takes one answer at a time, says when it
 // begins to write it, and goes to @SpamBot when it is told to. A server that knows no protocols does not
 // read the number, and one that knows only the watch never sends anybody to the bot.
@@ -109,9 +115,12 @@ export function addServerSilenceListener(listener: NoneToVoidFunction) {
   };
 }
 
-export async function exchangeAuthToken(token: string) {
-  const payload = await request(`/api/auth/${encodeURIComponent(token)}`, { isPublic: true });
-  return ensureParsed(parseAuthResponse(payload));
+// `isUnasked`: the link is of a `/login` the client wrote to the bot by itself, to get back a binding
+// the server had refused. The server is told so: a link the seller asked for brings back an account
+// that was deleted on the site, and one he did not ask for must not.
+export async function exchangeAuthToken(token: string, isUnasked = false) {
+  const path = `/api/auth/${encodeURIComponent(token)}${isUnasked ? '?unasked=1' : ''}`;
+  return ensureParsed(parseAuthResponse(await request(path, { isPublic: true })));
 }
 
 // The launch data of the bot's Mini App, as Telegram signed it for this account
@@ -138,13 +147,20 @@ export async function fetchClientSettings() {
   return ensureParsed(parseClientSettings(await request('/api/client/settings')));
 }
 
-export async function saveClientSettings(settings: GbClientSettings) {
+// `fields` are the settings the seller has changed with this save. The page sends all of them, as it
+// remembers them, and it remembers them from its last reading, up to minutes ago: the answers may have
+// been switched off since, by the button under a message of the bot or in another browser, and a save of
+// the hours from such a page switched them back on behind the seller's back. The server takes the named
+// ones and keeps the rest as it has them. One that knows no such list takes the whole body, as before.
+export async function saveClientSettings(settings: GbClientSettings, fields: GbSettingsField[]) {
   // "Not asked about the folder yet" is not an answer to save. A body without the switch keeps what the
   // server has, which is what a save of the hours or of another switch should do to it.
   const { folder_enabled: isFolderEnabled, ...rest } = settings;
-  const body = typeof isFolderEnabled === 'boolean' ? settings : rest;
+  const kept: Partial<GbClientSettings> = typeof isFolderEnabled === 'boolean' ? settings : rest;
+  // A setting the body does not hold is not named either: named, it would be taken as emptied
+  const only = fields.filter((field) => kept[field] !== undefined);
 
-  const payload = await request('/api/client/settings', { method: 'PUT', body });
+  const payload = await request('/api/client/settings', { method: 'PUT', body: { ...kept, only } });
   return ensureParsed(parseClientSettings(payload));
 }
 
@@ -317,6 +333,12 @@ async function request(path: string, options: RequestOptions = {}, isRetry = fal
 
   if (!response.ok) {
     const { error, retry_after_seconds: retryAfterSeconds, reason } = (payload || {}) as Record<string, unknown>;
+    if (response.status === STATUS_FORBIDDEN && reason === REASON_ACCOUNT_DELETED && jwt && currentUserId) {
+      // The account was deleted on the site, and its token is good for months more. The token goes as it
+      // does when the account signs out: nothing stays that says the account was bound, so no tab binds
+      // it again by itself. It comes back when the seller connects the bot again, which is his to do.
+      if (getJwt(currentUserId) === jwt) removeJwt(currentUserId);
+    }
     throw new GbApiError(
       response.status,
       typeof error === 'string' && error ? error : response.statusText,

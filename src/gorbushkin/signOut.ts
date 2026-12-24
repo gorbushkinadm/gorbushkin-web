@@ -1,6 +1,6 @@
-import { clearJournal } from './journal';
+import { clearJournal, clearWholeJournal } from './journal';
 import { getIsServiceActive } from './lifecycle';
-import { forgetAccount } from './storage';
+import { forgetAccount, getDeviceId, getHasStoredValues } from './storage';
 
 // What the module keeps for an account leaves the browser with the account.
 //
@@ -11,6 +11,11 @@ import { forgetAccount } from './storage';
 // A passcode lock is another thing: the account stays signed in behind the lock screen, the app sends no
 // sign-out, and everything stays as it is. The service stops there because the tab is no longer the one
 // the app works in, not because the account has left.
+//
+// The lock screen has a way out for a passcode that is forgotten: every account is signed out at once.
+// The app clears the whole storage then, the module's keys with it, and sends no `signOut`. The journal
+// is in a store of its own that the app knows nothing of, and it used to stay there, with the names of
+// the buyers and what was written to them, for whoever signed in next.
 
 // The account that is signing out while the service still runs for it in this tab
 let leavingUserId: string | undefined;
@@ -36,6 +41,28 @@ export function handleServiceStop() {
 // The account the service starts for has not left, whatever was noted before
 export function handleServiceStart() {
   leavingUserId = undefined;
+}
+
+// The app has been told to sign every account out. The lock screen comes in the same bundle as the rest
+// of the app, this module with it, so the handler is there on a page that opens locked as well. What a
+// build from before this handler has left is removed when the module is next loaded
+// (`forgetOrphanJournal`).
+export function handleSignOutAll() {
+  leavingUserId = undefined;
+  void clearWholeJournal();
+}
+
+// Called once, when the module is loaded and before it has written anything. A browser where the
+// module keeps no key at all is one it has never been loaded in, or one whose storage the app has cleared
+// since: either way no account is left that the lines of the journal could be of.
+//
+// The id of the device is made right here, so that the browser keeps a key from this load on. It used to
+// be made with the first request that names it, which an account that was never bound does not send:
+// such a browser kept no key, and what the journal said of a binding that failed was gone with every
+// reload of the page.
+export function forgetOrphanJournal() {
+  if (!getHasStoredValues()) void clearWholeJournal();
+  getDeviceId();
 }
 
 function forget(userId: string) {

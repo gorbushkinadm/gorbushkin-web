@@ -2,12 +2,16 @@ import {
   afterEach, beforeEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbAutoreplyStats } from '../types';
+import type { GbAutoreplyMode, GbAutoreplyStats } from '../types';
 import type { ServiceStatus } from './labels';
 
 type Scene = {
   stats?: GbAutoreplyStats;
   serviceStatus?: ServiceStatus;
+  // What the seller's answers are made of, as the settings have it
+  mode?: GbAutoreplyMode;
+  // Whether the server lets this seller answer with one text; it does unless the case says otherwise
+  isOneTextAllowed?: boolean;
 };
 
 type ButtonProps = {
@@ -33,6 +37,10 @@ async function render(scene: Scene = {}) {
   const stats = 'stats' in scene ? scene.stats : STATS;
 
   vi.doMock('../autoReply', () => ({ checkNow: mocks.checkNow }));
+  vi.doMock('../serverState', () => ({
+    getServerConfig: () => ({ autoreply: { enabled: true, one_text_allowed: scene.isOneTextAllowed ?? true } }),
+    getServerSettings: () => ({ autoreply_mode: scene.mode }),
+  }));
   vi.doMock('../stats', () => ({
     addAutoReplyStatsListener: () => () => {},
     getAutoReplyStats: () => stats,
@@ -115,6 +123,31 @@ describe('Window of the journal', () => {
 
     await vi.waitFor(() => expect(container.textContent).toContain('Найдено 2 заявки, ответы уходят по очереди.'));
     expect(mocks.checkNow).toHaveBeenCalledTimes(1);
+  });
+
+  // "No new requests you have prices for" was said to a seller who sends one text to everybody
+  test.each([
+    [undefined, 'Новых заявок, на которые у вас есть цены, нет.'],
+    ['pricelist' as const, 'Новых заявок, на которые у вас есть цены, нет.'],
+    ['text' as const, 'Новых заявок нет.'],
+  ])('Tells that nothing waits in the words of what the seller sends (mode: %s)', async (mode, label) => {
+    mocks.checkNow.mockResolvedValue({ taskCount: 0, reason: 'none' });
+    const { container } = await render({ mode });
+
+    container.querySelector('button')!.click();
+
+    await vi.waitFor(() => expect(container.textContent).toContain(label));
+    if (mode === 'text') expect(container.textContent).not.toContain('цены');
+  });
+
+  // The choice stays in the settings of a seller the server lists no more, and his answers are his prices
+  test('Tells a seller whose one text is in force no more in the words of the prices', async () => {
+    mocks.checkNow.mockResolvedValue({ taskCount: 0, reason: 'none' });
+    const { container } = await render({ mode: 'text', isOneTextAllowed: false });
+
+    container.querySelector('button')!.click();
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Новых заявок, на которые у вас есть цены, нет.'));
   });
 
   test.each<ServiceStatus>(['otherTab', 'starting', 'offline'])(

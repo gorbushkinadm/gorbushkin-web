@@ -5,13 +5,19 @@ import {
 import type { GbClientSettings } from './types';
 
 const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const storage = vi.hoisted(() => ({
+  jwt: 'jwt',
+  clearJwt: vi.fn(),
+  removeJwt: vi.fn(),
+}));
 
 vi.mock('../global', () => ({ getGlobal: () => ({ currentUserId: '1000' }) }));
 vi.mock('./config', () => ({ GB_API_URL: 'https://api.example' }));
 vi.mock('./storage', () => ({
-  clearJwt: () => {},
+  clearJwt: storage.clearJwt,
   getDeviceId: () => 'device',
-  getJwt: () => 'jwt',
+  getJwt: () => storage.jwt,
+  removeJwt: storage.removeJwt,
 }));
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
@@ -49,6 +55,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
+  storage.jwt = 'jwt';
+  storage.clearJwt.mockReset();
+  storage.removeJwt.mockReset();
 });
 
 afterEach(() => {
@@ -62,24 +71,125 @@ describe('Saving the settings', () => {
     const { saveClientSettings } = await import('./backend');
     answerWith(JSON.stringify(SETTINGS).replace('{', '{"folder_enabled":null,'));
 
-    const saved = await saveClientSettings({ ...SETTINGS, folder_enabled: 'unasked' });
+    const saved = await saveClientSettings({ ...SETTINGS, folder_enabled: 'unasked' }, ['schedule', 'timezone']);
 
     const { url, method, body } = getSent();
     expect(url).toBe('https://api.example/api/client/settings');
     expect(method).toBe('PUT');
-    expect(body).toEqual(SETTINGS);
+    expect(body).toEqual({ ...SETTINGS, only: ['schedule', 'timezone'] });
     expect(body && 'folder_enabled' in body).toBe(false);
     expect(saved.folder_enabled).toBe('unasked');
+  });
+
+  // The page sends everything it remembers, and it remembers what it read minutes ago. A save of the
+  // hours from such a page switched the answers back on after the seller had switched them off elsewhere.
+  test('Names what the seller has changed: the server keeps the rest as it has it', async () => {
+    const { saveClientSettings } = await import('./backend');
+    answerWith(JSON.stringify({ ...SETTINGS, autoreply_enabled: false }));
+
+    const saved = await saveClientSettings(SETTINGS, ['schedule', 'timezone']);
+
+    // The switch goes as the page remembers it, for a server that knows no such list, and is not named
+    expect(getSent().body).toEqual({ ...SETTINGS, only: ['schedule', 'timezone'] });
+    expect(saved.autoreply_enabled).toBe(false);
+  });
+
+  // Named without a value, it would be taken as emptied
+  test('Names no setting that the body does not hold', async () => {
+    const { saveClientSettings } = await import('./backend');
+    answerWith(JSON.stringify(SETTINGS));
+
+    await saveClientSettings(
+      { ...SETTINGS, folder_enabled: 'unasked' },
+      ['autoreply_enabled', 'folder_enabled', 'autoreply_mode', 'autoreply_text', 'autoreply_text_repeat_hours'],
+    );
+
+    expect(getSent().body).toEqual({ ...SETTINGS, only: ['autoreply_enabled'] });
   });
 
   test.each([true, false])('Sends the seller’s answer about the folder: %s', async (isFolderEnabled) => {
     const { saveClientSettings } = await import('./backend');
     answerWith(JSON.stringify({ ...SETTINGS, folder_enabled: isFolderEnabled }));
 
-    const saved = await saveClientSettings({ ...SETTINGS, folder_enabled: isFolderEnabled });
+    const saved = await saveClientSettings({ ...SETTINGS, folder_enabled: isFolderEnabled }, ['folder_enabled']);
 
-    expect(getSent().body).toEqual({ ...SETTINGS, folder_enabled: isFolderEnabled });
+    expect(getSent().body).toEqual({ ...SETTINGS, folder_enabled: isFolderEnabled, only: ['folder_enabled'] });
     expect(saved.folder_enabled).toBe(isFolderEnabled);
+  });
+});
+
+// The seller deleted the account on the site, and the client he had left open went on answering buyers
+// with a token that is good for months
+describe('An account that was deleted on the site', () => {
+  const DELETED = '{"error":"the account is deleted","reason":"account_deleted"}';
+
+  test('Has its token dropped at the refusal, with nothing left that says it was bound', async () => {
+    const { fetchClientSettings } = await import('./backend');
+    answerWith(DELETED, 403);
+
+    await expect(fetchClientSettings()).rejects.toMatchObject({
+      status: 403, message: 'the account is deleted', reason: 'account_deleted',
+    });
+
+    expect(storage.removeJwt).toHaveBeenCalledWith('1000');
+    // Not the way a refused token goes: that one is tried for again, and nobody asked for this account
+    expect(storage.clearJwt).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('A token another tab has put in its place meanwhile is left alone', async () => {
+    const { fetchClientSettings } = await import('./backend');
+    fetchMock.mockImplementation(() => {
+      // The seller has connected the bot again in another tab while the request was on its way
+      storage.jwt = 'new-jwt';
+
+      return Promise.resolve(new Response(DELETED, { status: 403 }));
+    });
+
+    await expect(fetchClientSettings()).rejects.toMatchObject({ status: 403 });
+    expect(storage.removeJwt).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another refusal with the same status', '{"error":"forbidden"}', 403],
+    ['the same word with another status', DELETED, 400],
+  ])('The token stays at %s', async (_, body, status) => {
+    const { fetchClientSettings } = await import('./backend');
+    answerWith(body, status);
+
+    await expect(fetchClientSettings()).rejects.toMatchObject({ status });
+    expect(storage.removeJwt).not.toHaveBeenCalled();
+  });
+
+  test('A request that goes with no token drops none', async () => {
+    const { exchangeLaunchData } = await import('./backend');
+    answerWith(DELETED, 403);
+
+    await expect(exchangeLaunchData('launch-data')).rejects.toMatchObject({ status: 403, reason: 'account_deleted' });
+    expect(storage.removeJwt).not.toHaveBeenCalled();
+  });
+});
+
+describe('A link of /login', () => {
+  const TOKEN = '{"token":"jwt","telegram_user_id":1000}';
+
+  test('Is exchanged as the seller\'s own', async () => {
+    const { exchangeAuthToken } = await import('./backend');
+    answerWith(TOKEN);
+
+    await exchangeAuthToken('one time/1');
+
+    expect(getSent().url).toBe('https://api.example/api/auth/one%20time%2F1');
+  });
+
+  // Such a link must not bring back an account that was deleted on the site
+  test('Is told apart when the client wrote /login by itself', async () => {
+    const { exchangeAuthToken } = await import('./backend');
+    answerWith(TOKEN);
+
+    await exchangeAuthToken('one-time', true);
+
+    expect(getSent().url).toBe('https://api.example/api/auth/one-time?unasked=1');
   });
 });
 
@@ -89,9 +199,9 @@ describe('Saving what an answer is made of', () => {
     const settings = { ...SETTINGS, autoreply_mode: 'text' as const, autoreply_text: 'Всё в наличии' };
     answerWith(JSON.stringify(settings));
 
-    const saved = await saveClientSettings(settings);
+    const saved = await saveClientSettings(settings, ['autoreply_mode', 'autoreply_text']);
 
-    expect(getSent().body).toEqual(settings);
+    expect(getSent().body).toEqual({ ...settings, only: ['autoreply_mode', 'autoreply_text'] });
     expect(saved).toEqual(settings);
   });
 
@@ -100,11 +210,12 @@ describe('Saving what an answer is made of', () => {
     const { saveClientSettings } = await import('./backend');
     answerWith(JSON.stringify(SETTINGS));
 
-    await saveClientSettings(SETTINGS);
+    await saveClientSettings(SETTINGS, ['autoreply_mode', 'autoreply_text', 'autoreply_text_repeat_hours']);
 
     const { body } = getSent();
     expect(body && 'autoreply_mode' in body).toBe(false);
     expect(body && 'autoreply_text' in body).toBe(false);
+    expect(body?.only).toEqual([]);
   });
 });
 

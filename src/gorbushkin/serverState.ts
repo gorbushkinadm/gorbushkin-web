@@ -7,7 +7,7 @@ import { noteServerTime } from './clock';
 import { logGb } from './log';
 import { renewSession } from './session';
 import {
-  addSharedStorageListener, getJwt, setCachedConfig, setCachedSettings,
+  addJwtListener, addSharedStorageListener, getIsJwtLost, getJwt, setCachedConfig, setCachedSettings,
 } from './storage';
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
@@ -20,6 +20,13 @@ const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 // then the bar says what the server said last (`getServerSnapshot`), so a reload does not flash "no
 // settings" in between; a server that does not answer is not covered up for longer than this.
 const AWAIT_MS = 5000;
+// How soon the server is asked again after a read that failed while nothing is known of the account, one
+// failure after another; after the last of them, every `RETRY_MAX_DELAY_MS`. With nothing known the client
+// does nothing at all: it answers nobody, and the bar has no switch to show. The next read used to come
+// with the interval, five minutes later, and in a tab that does not run the service not at all: one lost
+// request at the start of the page cost the seller the answers of those minutes.
+const RETRY_DELAYS_MS = [3000, 6000, 12000, 24000, 48000];
+const RETRY_MAX_DELAY_MS = 60 * 1000;
 
 const listeners = new Set<NoneToVoidFunction>();
 
@@ -35,6 +42,10 @@ let awaitedSince: number | undefined = performance.now();
 let giveUpTimeout: number | undefined;
 // What shows the settings in a tab, whether or not the service runs there
 let watcherCount = 0;
+let watchInterval: number | undefined;
+// The read that is made again after a failure, and how many failures in a row it follows
+let retryTimeout: number | undefined;
+let retryCount = 0;
 
 // The settings are changed in any tab. What is saved there, or a token that is received there, has to
 // reach the tab that runs the service, and every tab that shows the settings, without waiting for the
@@ -50,6 +61,19 @@ addSharedStorageListener((userId) => {
   if (userId && userId !== getGlobal().currentUserId) return;
 
   if (refreshInterval !== undefined || watcherCount) void refreshServerState();
+});
+
+// The token of the account is taken away with nothing left in its place: the server has said that the
+// account is deleted (`removeJwt`), or the account has signed out. Another tab hears of it by the storage,
+// above. The tab that met the refusal went on showing what the server had told it before, "the answers
+// work", until its next read found no token to ask with, minutes later. A token that is refused and is
+// being asked for anew (`clearJwt`) is another matter: what is known stays while the account is bound again.
+addJwtListener((userId) => {
+  const { currentUserId } = getGlobal();
+  if (!currentUserId || (userId && userId !== currentUserId)) return;
+  if ((!config && !settings) || getJwt(currentUserId) || getIsJwtLost(currentUserId)) return;
+
+  resetServerState();
 });
 
 // What the server allows and what the seller has turned on. Both are read when the service starts and then
@@ -77,11 +101,25 @@ export function addServerStateListener(listener: NoneToVoidFunction) {
 
 // Called by what keeps the settings on the screen; the answer stops the watch. The settings are read by
 // the caller, this only keeps them fresh in a tab where the service does not run.
+//
+// Such a tab hears of every change from the tab of the service, by the storage. Where no tab runs the
+// service (Telegram is out of reach, or the tab of the service is of another browser) nothing would tell
+// it that the server has switched the answers off or has taken them from the seller, so it also asks by
+// itself, as often as the tab of the service does, while somebody looks at it.
 export function watchServerState() {
   watcherCount++;
+  if (watchInterval === undefined) {
+    watchInterval = window.setInterval(() => {
+      if (refreshInterval === undefined && !document.hidden) void refreshServerState();
+    }, REFRESH_INTERVAL_MS);
+  }
 
   return () => {
     watcherCount--;
+    if (watcherCount) return;
+
+    clearInterval(watchInterval);
+    watchInterval = undefined;
   };
 }
 
@@ -128,6 +166,10 @@ async function refreshWhileOff() {
 
 export async function refreshServerState() {
   const currentRefreshId = ++refreshId;
+  // This read stands for the one that was planned after a failure
+  clearTimeout(retryTimeout);
+  retryTimeout = undefined;
+
   const { currentUserId } = getGlobal();
   if (!currentUserId || !getJwt(currentUserId)) {
     resetServerState();
@@ -154,6 +196,7 @@ export async function refreshServerState() {
     // says what was known is no news to them
     if (areSettingsNew) setCachedSettings(currentUserId, newSettings);
     if (isConfigNew) setCachedConfig(currentUserId, newConfig);
+    retryCount = 0;
     // The token is kept fresh by the tab that works with it all day
     if (refreshInterval !== undefined) void renewSession(newConfig);
   } catch (err) {
@@ -165,6 +208,8 @@ export async function refreshServerState() {
       config = undefined;
       settings = undefined;
       stateUserId = undefined;
+    } else if (!config || !settings) {
+      planRetry();
     }
   }
 
@@ -191,8 +236,31 @@ export function noteSavedSettings(savedSettings: GbClientSettings) {
   notifyListeners();
 }
 
+// What this client has just had the server change in the seller's settings without a save of them: a
+// folder of the answers that is gone from Telegram takes the seller's switch with it. The read that
+// follows such a change may fail, and the client would go on acting on the switch as it was.
+export function noteSettingsChange(change: Partial<GbClientSettings>) {
+  if (settings) noteSavedSettings({ ...settings, ...change });
+}
+
+// Nobody acts on the answer in a tab that neither runs the service nor shows the settings
+function planRetry() {
+  if (refreshInterval === undefined && !watcherCount) return;
+
+  const delay = RETRY_DELAYS_MS[retryCount] ?? RETRY_MAX_DELAY_MS;
+  retryCount++;
+  retryTimeout = window.setTimeout(() => {
+    retryTimeout = undefined;
+    // A save has brought the settings meanwhile, and what the server allows is still not known
+    if (!config || !settings) void refreshServerState();
+  }, delay);
+}
+
 function resetServerState() {
   refreshId++;
+  clearTimeout(retryTimeout);
+  retryTimeout = undefined;
+  retryCount = 0;
   // A server that was just waited for in vain is not waited for anew. The service starts a moment after
   // the bar has asked by itself, and the bar would say what the server said last, then that it has
   // nothing, and then the old again.

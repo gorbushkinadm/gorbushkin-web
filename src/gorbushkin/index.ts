@@ -15,7 +15,9 @@ import { initFolderDefault } from './folderDefault';
 import { handleIngestMessage, startIngest, stopIngest } from './ingest';
 import { addServiceListener, getIsServiceActive, initLifecycle } from './lifecycle';
 import { startServerState, stopServerState } from './serverState';
-import { handleServiceStart, handleServiceStop, handleSignOut } from './signOut';
+import {
+  forgetOrphanJournal, handleServiceStart, handleServiceStop, handleSignOut, handleSignOutAll,
+} from './signOut';
 import { handleSendUpdate } from './telegram';
 
 // Telegram updates reach only the master tab, and every `apiUpdate` handler runs for every update,
@@ -52,6 +54,15 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 addActionHandler('signOut', (global): ActionReturnType => {
   handleSignOut(global.currentUserId);
 });
+
+// Every account signs out at once, by the button of the lock screen. The app's own handler clears the
+// storage and reloads the page after it has asked Telegram, which leaves this one the time it needs.
+addActionHandler('signOutAllAccounts', (): ActionReturnType => {
+  handleSignOutAll();
+});
+
+// Before anything below writes a key of the module
+forgetOrphanJournal();
 
 setRebindHandler(awaitRebinding);
 addServiceListener(handleServiceChange);

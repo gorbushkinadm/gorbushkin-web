@@ -166,6 +166,34 @@ describe('Token of the bot', () => {
     expect(getJwt(USER_ID)).toBe('new');
   });
 
+  // The account was deleted on the site. What a refused token leaves has the tab of the service bind the
+  // account again by itself, which is how a deleted account came back without its owner.
+  test('A token of an account the server serves no more leaves nothing, and whoever listens is told', async () => {
+    const {
+      addJwtListener, getIsJwtLost, getJwt, removeJwt, setJwt,
+    } = await load();
+    setJwt(USER_ID, 'jwt');
+    setJwt(OTHER_USER_ID, 'other');
+    const listener = vi.fn();
+    addJwtListener(listener);
+
+    removeJwt(USER_ID);
+
+    expect(getJwt(USER_ID)).toBeUndefined();
+    expect(getIsJwtLost(USER_ID)).toBe(false);
+    expect(localStorage.getItem(`gb:jwt:${USER_ID}`)).toBeNull();
+    expect(listener.mock.calls).toEqual([[USER_ID]]);
+    expect(getJwt(OTHER_USER_ID)).toBe('other');
+
+    // Also after a refusal has left its word
+    setJwt(USER_ID, 'jwt');
+    const { clearJwt } = await import('./storage');
+    clearJwt(USER_ID);
+    expect(getIsJwtLost(USER_ID)).toBe(true);
+    removeJwt(USER_ID);
+    expect(getIsJwtLost(USER_ID)).toBe(false);
+  });
+
   test.each([
     ['broken JSON', '{"userId":'],
     ['a bare string', '"jwt"'],
@@ -378,8 +406,19 @@ describe('Reports waiting for the server', () => {
     expect(getPendingReports(USER_ID)).toEqual([]);
   });
 
-  // The server counts the wait from the moment it hears of it
-  test('Are kept without the wait Telegram asked for, which is told only at once', async () => {
+  // The server counts the wait from the moment it hears of it, so what is left of it is told then
+  test('Are kept with the wait Telegram asked for and the moment it ends, a reload included', async () => {
+    const report = {
+      notification_id: 1, status: 'flood_wait' as const, wait_seconds: 300, wait_until: NOW + 300000,
+    };
+    const { setPendingReports } = await load();
+    setPendingReports(USER_ID, [report]);
+
+    const { getPendingReports } = await load();
+    expect(getPendingReports(USER_ID)).toEqual([report]);
+  });
+
+  test('A wait whose end is not kept is dropped: nothing tells how much of it is left', async () => {
     const { getPendingReports } = await load();
     localStorage.setItem(`gb:reports:${USER_ID}`, JSON.stringify({
       userId: USER_ID, reports: [{ notification_id: 1, status: 'flood_wait', wait_seconds: 300 }],
@@ -598,6 +637,39 @@ describe('Folder of the answers as the tabs show it', () => {
   });
 });
 
+// The module keeps the journal of an account in a store of its own, which the app does not clear. Whether
+// anything of the module is left in the browser tells whether the app has cleared the rest.
+describe('Whether the module keeps anything in the browser', () => {
+  test('Nothing in a browser it has not worked in, whatever the app keeps there', async () => {
+    const { getHasStoredValues } = await load();
+    localStorage.setItem('tt-global-state', '{}');
+    localStorage.setItem('gbx', '1');
+
+    expect(getHasStoredValues()).toBe(false);
+  });
+
+  test('Something once the id of the device is made, and through a sign-out of the account', async () => {
+    const {
+      forgetAccount, getDeviceId, getHasStoredValues, setJwt,
+    } = await load();
+    getDeviceId();
+    expect(getHasStoredValues()).toBe(true);
+
+    setJwt(USER_ID, 'jwt');
+    forgetAccount(USER_ID);
+    expect(getHasStoredValues()).toBe(true);
+  });
+
+  test('Nothing after the app has cleared the storage whole', async () => {
+    const { getHasStoredValues, setJwt } = await load();
+    setJwt(USER_ID, 'jwt');
+
+    localStorage.clear();
+
+    expect(getHasStoredValues()).toBe(false);
+  });
+});
+
 describe('Changes made in another tab', () => {
   test('Are told about when they touch the token or the settings of an account, and nothing else', async () => {
     const { addSharedStorageListener } = await load();
@@ -607,6 +679,14 @@ describe('Changes made in another tab', () => {
     tellFromAnotherTab(`gb:settings:${USER_ID}`);
     tellFromAnotherTab(`gb:jwt:${OTHER_USER_ID}`);
     expect(listener.mock.calls).toEqual([[USER_ID], [OTHER_USER_ID]]);
+
+    // What the server allows the account: the tab of the service writes it when the answers are switched
+    // off for everybody or taken from the seller, and a tab that only shows them hears of it this way
+    tellFromAnotherTab(`gb:config:${USER_ID}`);
+    expect(listener.mock.calls).toEqual([[USER_ID], [OTHER_USER_ID], [USER_ID]]);
+    listener.mockClear();
+    tellFromAnotherTab(`gb:settings:${USER_ID}`);
+    tellFromAnotherTab(`gb:jwt:${OTHER_USER_ID}`);
 
     tellFromAnotherTab(`gb:reports:${USER_ID}`);
     tellFromAnotherTab('gb:device_id');

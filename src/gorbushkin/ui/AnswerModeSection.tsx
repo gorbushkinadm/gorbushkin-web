@@ -3,10 +3,11 @@ import {
   memo, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 import { getServerSettings } from '../serverState';
 import {
+  ANSWER_MODE_FIELDS,
   type AnswerModeForm,
   applyAnswerModeForm,
   buildAnswerModeForm,
@@ -41,7 +42,7 @@ import styles from './GorbushkinModal.module.scss';
 type OwnProps = {
   settings: GbClientSettings;
   isSaving: boolean;
-  onSave: (settings: GbClientSettings) => Promise<string | undefined>;
+  onSave: (settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>;
 };
 
 const MODE_OPTIONS: IRadioOption[] = [
@@ -99,7 +100,7 @@ const AnswerModeSection = ({ settings, isSaving, onSave }: OwnProps) => {
     unmarkSaved();
     markOwnSaving();
 
-    const error = await onSave(applyAnswerModeForm(settings, form));
+    const error = await onSave(applyAnswerModeForm(settings, form), ANSWER_MODE_FIELDS);
     unmarkOwnSaving();
     if (error) {
       setSaveError(error);

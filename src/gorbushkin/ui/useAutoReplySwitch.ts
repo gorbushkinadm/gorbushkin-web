@@ -1,6 +1,6 @@
 import { useMemo, useState } from '../../lib/teact/teact';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 import type { ConsentOption } from './ConsentDialog';
 
 import { FOLDER_CONSENT_HINT, FOLDER_CONSENT_LABEL } from './labels';
@@ -14,7 +14,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 export default function useAutoReplySwitch(
   settings: GbClientSettings | undefined,
   // Answers with what went wrong, in the seller's words, or with nothing
-  onSave: (settings: GbClientSettings) => Promise<string | undefined>,
+  onSave: (settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>,
 ) {
   const [isConsentOpen, openConsent, closeConsent] = useFlag();
   const [error, setError] = useState<string | undefined>();
@@ -35,12 +35,13 @@ export default function useAutoReplySwitch(
     if (!settings) return;
 
     setError(undefined);
+    // Declined here, the folder is not offered again: a "no" is kept as well as a "yes"
+    const isFolderAnswered = isEnabled && shouldAskAboutFolder;
     setError(await onSave({
       ...settings,
       autoreply_enabled: isEnabled,
-      // Declined here, the folder is not offered again: a "no" is kept as well as a "yes"
-      folder_enabled: isEnabled && shouldAskAboutFolder ? isFolderWanted : settings.folder_enabled,
-    }));
+      folder_enabled: isFolderAnswered ? isFolderWanted : settings.folder_enabled,
+    }, isFolderAnswered ? ['autoreply_enabled', 'folder_enabled'] : ['autoreply_enabled']));
   });
 
   const clearError = useLastCallback(() => setError(undefined));

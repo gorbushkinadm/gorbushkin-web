@@ -10,7 +10,7 @@ import { callApi } from '../api/gramjs';
 import { getErrorText } from './errors';
 
 // Longer than the minute the Telegram client itself waits out on a short flood limit before it repeats a request
-const SEND_TIMEOUT_MS = 90000;
+export const SEND_TIMEOUT_MS = 90000;
 
 // What Telegram answers to a request it has had already. The app sends a request again when the
 // connection breaks before the answer comes, and this is the answer to the second copy: the first one went

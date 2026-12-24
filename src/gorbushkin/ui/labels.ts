@@ -193,8 +193,28 @@ export const BINDING_ERROR_LABELS: Record<BindingError, string> = {
   linkExpired: 'Ссылка для входа истекла или уже использована. Попробуйте ещё раз.',
   serverUnavailable: 'Сервер не ответил. Попробуйте позже.',
   accountMismatch: 'Бот выдал ссылку для другого аккаунта.',
+  // Said of an attempt nobody asked for: one the seller asks for brings the account back
+  accountDeleted: 'Аккаунт удалён на сайте. Чтобы вернуть его, нажмите «Подключить к боту».',
   unexpected: 'Не удалось подключиться.',
 };
+
+// What the seller agrees to when the answers are turned on. Whom the client writes to depends on what
+// an answer is made of, and a seller who sends one text to everybody is told that it goes to everybody.
+const CONSENT_INTRO = 'Клиент будет сам отправлять сообщения от вашего имени. ';
+const CONSENT_ANSWERS: Record<GbAutoreplyMode, string> = {
+  pricelist: 'Когда бот пришлёт уведомление о заявке, на которую у вас есть цены, клиент напишет её автору '
+    + 'в личные сообщения текст с вашими ценами. ',
+  text: 'Когда бот пришлёт уведомление о сообщении, клиент напишет его автору в личные сообщения ваш текст '
+    + '— каждому, о ком сообщит бот, в том числе когда в вашем прайс-листе для него нет цены. ',
+};
+const CONSENT_MARK = 'На уведомление бота, по которому ушёл ответ, клиент поставит от вашего имени реакцию';
+const CONSENT_REST = 'так во всех ваших приложениях Telegram видно, на какие заявки уже отвечено. '
+  + 'Сообщения уходят с вашего аккаунта: если получатели пожалуются на спам, Telegram может ограничить аккаунт. '
+  + 'Выключить автоответ можно здесь в любой момент, все отправки видны в журнале.';
+
+export function getConsentText(mode: GbAutoreplyMode = 'pricelist') {
+  return `${CONSENT_INTRO}${CONSENT_ANSWERS[mode]}${CONSENT_MARK} ${ANSWER_MARK_SIGN}: ${CONSENT_REST}`;
+}
 
 export const AUTOREPLY_STATUS_LABELS: Record<GbAutoreplyStatus, string> = {
   sent: 'Отправлено',
@@ -226,6 +246,13 @@ export const FOLDER_LAST_CHAT = `Это последний чат папки «$
 // An answer the server did not let be written: the buyer has had the seller's one text not long enough ago
 const REPEAT_JOURNAL_STATUS = 'repeat';
 const REPEAT_JOURNAL_LABEL = 'Не отправлено: этот пользователь уже получал текст';
+// An answer the client itself did not write, by its `detail`: it would have come too late to be of use.
+// Nothing went wrong there, and nothing went to the buyer; the journal used to say "error" in red with
+// the word of the code after it.
+const LATE_JOURNAL_LABELS: Record<string, string> = {
+  'skipped: stale': 'Не отправлено: заявка устарела, пока ждала своей очереди',
+  'skipped: late': 'Не отправлено: ответ опоздал — страница спала или сервер долго не отвечал',
+};
 
 // The reaction the client puts on a notification of the bot it has answered
 export const ANSWER_MARK_SIGN = '\u270D';
@@ -386,8 +413,9 @@ export function getSiteLabel(siteUrl: string) {
   return SITE_LABELS[host] || host;
 }
 
-// The answer to "Check now", in the seller's words
-export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
+// The answer to "Check now", in the seller's words. `mode` is what the seller's answers are made of: only
+// one who answers with his prices is answered for the requests he has prices for.
+export function getCheckResultLabel({ taskCount, reason, error }: CheckResult, mode?: GbAutoreplyMode) {
   if (taskCount) {
     const found = pluralize(taskCount, 'Найдена', 'Найдено', 'Найдено');
     const requests = pluralize(taskCount, 'заявка', 'заявки', 'заявок');
@@ -413,8 +441,10 @@ export function getCheckResultLabel({ taskCount, reason, error }: CheckResult) {
       return 'Действует пауза после ограничения Telegram.';
     case 'spam_check':
       return 'Telegram отклонил несколько ответов подряд. Спрашиваем у @SpamBot, ограничен ли аккаунт.';
+    case 'other':
+      return 'Сервер сейчас не выдаёт ответы, а почему — эта версия страницы не знает. Обновите страницу.';
     default:
-      return 'Новых заявок, на которые у вас есть цены, нет.';
+      return mode === 'text' ? 'Новых заявок нет.' : 'Новых заявок, на которые у вас есть цены, нет.';
   }
 }
 
@@ -430,12 +460,12 @@ export function getFolderStatusLabel(state: FolderState, serviceStatus: ServiceS
       return `Папка «${FOLDER_TITLE}» есть в Telegram`;
     case 'noRoom':
       return 'Папка не создана: в Telegram не осталось места для новых папок. Удалите одну из своих, '
-        + 'и через несколько минут клиент попробует снова.';
+        + 'и клиент попробует снова.';
     case 'noBot':
       return 'Папка не создана: бот не найден в Telegram.';
     case 'failed':
       return `Папка не создана${state.detail ? `: ${state.detail}` : ''}. `
-        + 'Через несколько минут клиент попробует снова.';
+        + 'Клиент попробует снова через несколько минут, потом реже.';
     case 'notSaved':
       return `Telegram не принял изменение папки${state.detail ? `: ${state.detail}` : ''}. `
         + 'Здесь диалоги в папке есть, а в Telegram клиент добавит их при следующей попытке.';
@@ -469,7 +499,9 @@ export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
 }
 
 // How it ended
-export function getJournalOutcomeLabel({ type, status, until }: Pick<GbJournalEntry, 'type' | 'status' | 'until'>) {
+export function getJournalOutcomeLabel({
+  type, status, until, detail,
+}: Pick<GbJournalEntry, 'type' | 'status' | 'until' | 'detail'>) {
   if (type === SPAM_CHECK_JOURNAL_TYPE) {
     const label = (status && SPAM_CHECK_JOURNAL_LABELS[status]) || status || '';
 
@@ -480,26 +512,37 @@ export function getJournalOutcomeLabel({ type, status, until }: Pick<GbJournalEn
   if (type === 'folder') return (status && FOLDER_JOURNAL_LABELS[status]) || status || '';
   if (type === 'mark') return (status && MARK_JOURNAL_LABELS[status]) || status || '';
   if (type === 'missed') return (status && MISSED_JOURNAL_LABELS[status]) || status || '';
-  if (getIsJournalSkip({ type, status })) return REPEAT_JOURNAL_LABEL;
+  if (getIsJournalSkip({ type, status, detail })) return getLateLabel({ type, detail }) || REPEAT_JOURNAL_LABEL;
 
   return (status && AUTOREPLY_STATUS_LABELS[status as GbAutoreplyStatus]) || status || '';
 }
 
-// What was not done because the seller's own settings say so, or what is only told: neither a success
-// nor a failure
-export function getIsJournalSkip({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
-  if (type === SPAM_CHECK_JOURNAL_TYPE) return !status || !SPAM_CHECK_FAILURES.has(status);
-
-  return type === 'autoreply' && status === REPEAT_JOURNAL_STATUS;
+// What the journal shows after the outcome, as the code has it. A detail the outcome has put into the
+// seller's words is not said twice.
+export function getJournalDetail({ type, detail }: Pick<GbJournalEntry, 'type' | 'detail'>) {
+  return getLateLabel({ type, detail }) ? undefined : detail;
 }
 
-export function getIsJournalFailure({ type, status }: Pick<GbJournalEntry, 'type' | 'status'>) {
+// What was not done because the seller's own settings say so, or what is only told: neither a success
+// nor a failure
+export function getIsJournalSkip({ type, status, detail }: Pick<GbJournalEntry, 'type' | 'status' | 'detail'>) {
+  if (type === SPAM_CHECK_JOURNAL_TYPE) return !status || !SPAM_CHECK_FAILURES.has(status);
+  if (type !== 'autoreply') return false;
+
+  return status === REPEAT_JOURNAL_STATUS || Boolean(getLateLabel({ type, detail }));
+}
+
+function getLateLabel({ type, detail }: Pick<GbJournalEntry, 'type' | 'detail'>) {
+  return type === 'autoreply' && detail ? LATE_JOURNAL_LABELS[detail] : undefined;
+}
+
+export function getIsJournalFailure({ type, status, detail }: Pick<GbJournalEntry, 'type' | 'status' | 'detail'>) {
   if (type === 'folder') return Boolean(status && FOLDER_FAILURES.has(status));
 
   // What the seller has said about the missed requests is no failure
   if (type === 'missed') return false;
 
-  if (getIsJournalSkip({ type, status })) return false;
+  if (getIsJournalSkip({ type, status, detail })) return false;
   if (type === SPAM_CHECK_JOURNAL_TYPE) return true;
 
   // Only the marks that could not be put get into the journal

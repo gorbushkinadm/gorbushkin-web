@@ -334,12 +334,25 @@ describe('Claim response parsing', () => {
     expect(parseClaimResponse({ tasks: [], reason })?.reason).toBe(reason);
   });
 
-  test('Treats a missing list and an unknown reason as an empty answer', () => {
-    expect(parseClaimResponse({ reason: 'something_new' })).toEqual({
+  test('Treats a missing list as an empty answer', () => {
+    expect(parseClaimResponse({})).toEqual({
       tasks: [],
       reason: '',
       paused_until: undefined,
     });
+  });
+
+  // A newer server may refuse for a reason this build has not heard of. Read as "no reason", it was an
+  // empty answer to ask about again at once; and with a sign of life it was a broken answer, an error at
+  // every one of them.
+  test('Keeps a reason it does not know as a refusal, without its name', () => {
+    expect(parseClaimResponse({ tasks: [], reason: 'something_new' })).toEqual({
+      tasks: [],
+      reason: 'other',
+      paused_until: undefined,
+    });
+    // What is no word at all is no reason
+    expect(parseClaimResponse({ tasks: [], reason: 7 })?.reason).toBe('');
   });
 
   test('Keeps valid tasks and drops the ones that cannot be answered', () => {
@@ -435,9 +448,12 @@ describe('Watch response parsing', () => {
   test.each([
     ['a string', 'ok'],
     ['an answer without a reason', { live: 1 }],
-    ['an unknown reason', { reason: 'something_new', live: 1 }],
   ])('Rejects %s', (_, value) => {
     expect(parseWatchResponse(value)).toBeUndefined();
+  });
+
+  test('Takes a reason it does not know for a refusal: the watch is not being kept', () => {
+    expect(parseWatchResponse({ reason: 'something_new', live: 1 })).toMatchObject({ reason: 'other', live: 1 });
   });
 });
 
@@ -451,6 +467,26 @@ describe('Kept reports parsing', () => {
 
     expect(parseAutoreplyResults(JSON.parse(JSON.stringify(reports)))).toEqual(reports);
     expect(parseAutoreplyResults([])).toEqual([]);
+  });
+
+  test('Keeps the wait Telegram has asked for together with the moment it ends', () => {
+    const report = {
+      notification_id: 4, status: 'flood_wait', detail: 'FLOOD_WAIT_40', wait_seconds: 40, wait_until: 1797000040000,
+    };
+
+    expect(parseAutoreplyResults([report])).toEqual([report]);
+  });
+
+  // Without its end nothing tells how much of the wait is left
+  test.each([
+    ['without its end', { wait_seconds: 40 }],
+    ['without its length', { wait_until: 1797000040000 }],
+    ['that is no number', { wait_seconds: '40', wait_until: 1797000040000 }],
+    ['of no time', { wait_seconds: 0, wait_until: 1797000040000 }],
+  ])('Drops a wait %s, and keeps the report', (_, wait) => {
+    expect(parseAutoreplyResults([{ notification_id: 4, status: 'flood_wait', ...wait }])).toEqual([
+      { notification_id: 4, status: 'flood_wait', detail: undefined },
+    ]);
   });
 
   test.each([
@@ -523,8 +559,13 @@ describe('What the server decides after the word of @SpamBot', () => {
     ['a string', 'ok'],
     ['nothing', undefined],
     ['no reason', { retry: 1 }],
-    ['a reason it does not know', { reason: 'something_new', retry: 1 }],
   ])('Rejects %s', (_, value) => {
     expect(parseSpamCheckResponse(value)).toBeUndefined();
+  });
+
+  test('Takes a reason it does not know for a refusal', () => {
+    expect(parseSpamCheckResponse({ reason: 'something_new', retry: 1 })).toEqual({
+      reason: 'other', paused_until: undefined, retry: 1,
+    });
   });
 });

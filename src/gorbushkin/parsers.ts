@@ -1,7 +1,6 @@
 import {
   GB_WEEKDAYS,
   type GbAuthResponse,
-  type GbAutoreplyResult,
   type GbAutoreplyStats,
   type GbAutoreplyStatus,
   type GbAutoreplyTask,
@@ -13,6 +12,7 @@ import {
   type GbFolder,
   type GbFolderChat,
   type GbIngestResponse,
+  type GbKeptReport,
   type GbMissedRequests,
   type GbPauseCause,
   type GbSchedule,
@@ -25,9 +25,11 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const AUTOREPLY_STATUSES = new Set<string>([
   'sent', 'buyer_not_found', 'buyer_refused', 'flood_wait', 'spam_limited', 'unknown', 'failed',
 ] satisfies GbAutoreplyStatus[]);
+// The words of the server. `other` is this client's own, and a server that sent it would be read the same.
 const CLAIM_REASONS = new Set<string>([
   'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed', 'spam_check',
 ] satisfies GbClaimReason[]);
+const UNKNOWN_REASON = 'other' satisfies GbClaimReason;
 
 // Server answers and cached copies are checked before use: the server is developed separately,
 // and a cache can outlive a format change
@@ -149,7 +151,7 @@ export function parseClaimResponse(value: unknown): GbClaimResponse | undefined 
     // The server has already assigned every returned task to this device, so the valid ones are kept
     // even when a broken one comes with them
     tasks: (tasks || []).map(parseAutoreplyTask).filter((task) => task !== undefined),
-    reason: typeof reason === 'string' && CLAIM_REASONS.has(reason) ? reason as GbClaimReason : '',
+    reason: typeof reason === 'string' ? parseReason(reason) : '',
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
     ...parsePauseCause(value.paused_by),
   };
@@ -159,10 +161,10 @@ export function parseSpamCheckResponse(value: unknown): GbSpamCheckResponse | un
   if (!isRecord(value)) return undefined;
 
   const { reason, paused_until: pausedUntil, retry } = value;
-  if (typeof reason !== 'string' || (reason && !CLAIM_REASONS.has(reason))) return undefined;
+  if (typeof reason !== 'string') return undefined;
 
   return {
-    reason: reason as GbClaimReason,
+    reason: parseReason(reason),
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
     ...parsePauseCause(value.paused_by),
     retry: isNonNegativeNumber(retry) ? retry : 0,
@@ -173,16 +175,24 @@ export function parseWatchResponse(value: unknown): GbWatchResponse | undefined 
   if (!isRecord(value)) return undefined;
 
   const { reason, paused_until: pausedUntil, live } = value;
-  if (typeof reason !== 'string' || (reason && !CLAIM_REASONS.has(reason))) return undefined;
+  if (typeof reason !== 'string') return undefined;
 
   return {
-    reason: reason as GbClaimReason,
+    reason: parseReason(reason),
     paused_until: typeof pausedUntil === 'string' && pausedUntil ? pausedUntil : undefined,
     ...parsePauseCause(value.paused_by),
     live: isNonNegativeNumber(live) ? live : 0,
     // A count that does not read is no question to put to the seller
     missed: parseMissedRequests(value.missed),
   };
+}
+
+// A word this build does not know is still a word: the server has a reason to give no answer, one that
+// was added after the build. The answer is kept and read as a refusal (`other`), not thrown away whole.
+function parseReason(reason: string): GbClaimReason {
+  if (!reason) return '';
+
+  return CLAIM_REASONS.has(reason) ? reason as GbClaimReason : UNKNOWN_REASON;
 }
 
 // A cause this client does not know is left out: the pause is then told as any pause is
@@ -210,25 +220,29 @@ function parseMissedRequests(value: unknown): GbMissedRequests | undefined {
 }
 
 // Reports kept in the browser until the server confirms them
-export function parseAutoreplyResults(value: unknown): GbAutoreplyResult[] | undefined {
+export function parseAutoreplyResults(value: unknown): GbKeptReport[] | undefined {
   if (!Array.isArray(value)) return undefined;
 
-  const results: GbAutoreplyResult[] = [];
+  const results: GbKeptReport[] = [];
   for (const item of value) {
     if (!isRecord(item)) return undefined;
 
     const {
-      notification_id: notificationId, status, detail, attempt,
+      notification_id: notificationId, status, detail, attempt, wait_seconds: waitSeconds, wait_until: waitUntil,
     } = item;
     if (!isNonNegativeNumber(notificationId) || typeof status !== 'string' || !AUTOREPLY_STATUSES.has(status)) {
       return undefined;
     }
+    // A wait is kept whole or not at all: without its end nothing tells how much of it is left
+    const isWaitKept = typeof waitSeconds === 'number' && waitSeconds > 0 && Number.isFinite(waitSeconds)
+      && typeof waitUntil === 'number' && Number.isFinite(waitUntil);
 
     results.push({
       notification_id: notificationId,
       status: status as GbAutoreplyStatus,
       detail: typeof detail === 'string' ? detail : undefined,
       ...(isPositiveInteger(attempt) && { attempt }),
+      ...(isWaitKept && { wait_seconds: waitSeconds, wait_until: waitUntil }),
     });
   }
 

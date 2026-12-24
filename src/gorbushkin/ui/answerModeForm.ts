@@ -1,9 +1,16 @@
-import type { GbAutoreplyMode, GbClientSettings } from '../types';
+import type {
+  GbAutoreplyMode, GbClientConfig, GbClientSettings, GbSettingsField,
+} from '../types';
 
 // What Telegram takes as one message. It counts in UTF-16 units, as the length of a string here does.
 export const ANSWER_TEXT_MAX_LENGTH = 4096;
 // What the list offers first to a seller who ticks the limit: once a day
 export const DEFAULT_REPEAT_HOURS = 24;
+
+// What a save of this form changes of the seller's settings: the rest is not the form's to touch
+export const ANSWER_MODE_FIELDS: GbSettingsField[] = [
+  'autoreply_mode', 'autoreply_text', 'autoreply_text_repeat_hours',
+];
 
 // What the seller picks in the settings: what an answer is made of, the one text when it is a text, and
 // how often one buyer gets that text. The period is kept apart from the tick, so that taking the tick
@@ -14,6 +21,15 @@ export type AnswerModeForm = {
   isRepeatLimited: boolean;
   repeatHours: number;
 };
+
+// What the answers of the seller are made of, as the server makes them. One text of their own is in
+// force only for the sellers the server lists (`one_text_allowed`). A seller who was taken off the list
+// keeps the choice in the settings, where nothing shows it to him any more, and is answered for with his
+// prices. What he is told, in the consent and by "Проверить сейчас", goes by this and not by the choice
+// that is kept: he was asked to agree that his text would go to everybody the bot tells of.
+export function getAnswerMode(config?: GbClientConfig, settings?: GbClientSettings): GbAutoreplyMode {
+  return settings?.autoreply_mode === 'text' && config?.autoreply.one_text_allowed ? 'text' : 'pricelist';
+}
 
 export function buildAnswerModeForm(settings: GbClientSettings): AnswerModeForm {
   const hours = settings.autoreply_text_repeat_hours || 0;

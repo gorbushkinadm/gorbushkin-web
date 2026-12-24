@@ -97,7 +97,7 @@ vi.mock('./spamBot', () => ({
 vi.mock('./storage', () => ({ getJwt: mocks.getJwt }));
 // The clock of the server is the clock of the test
 vi.mock('./clock', () => ({ getServerNow: () => Date.now() }));
-vi.mock('./telegram', () => ({ sendText: mocks.sendText }));
+vi.mock('./telegram', () => ({ sendText: mocks.sendText, SEND_TIMEOUT_MS: 90000 }));
 
 const MESSAGE_LINK = 'https://t.me/c/1993415687/55';
 const MIN_INTERVAL_SECONDS = 3;
@@ -105,6 +105,10 @@ const INTERVAL_MS = MIN_INTERVAL_SECONDS * 1000;
 // How long nothing is asked for after a request or an answer has failed
 const FAILURE_HOLD_MS = 15000;
 const MINUTE_MS = 60000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+// How long one part of a long text may take to go before the rest is not written: as long as a message
+// is waited for, and a minute over it
+const PART_LEASE_MS = 90000 + MINUTE_MS;
 const BUYER = {
   user: { id: '777', isMin: false, type: 'userTypeRegular', phoneNumber: '' },
   chat: { id: '777', type: 'chatTypePrivate', title: 'Иван', accessHash: '1' },
@@ -462,6 +466,60 @@ describe('Empty answers of the server', () => {
     expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
   });
 
+  // A server newer than this build may refuse for a reason the build has never heard of. It is a refusal
+  // like any other, and not a broken answer to ask about again at once.
+  test('Stops asking for a minute after a refusal it does not know, and goes on telling that it is alive', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    mocks.claimAutoreply.mockResolvedValue({ tasks: [], reason: 'other' });
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    handleAutoReplyMessage(buildBotMessage(2));
+    await drain();
+
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().lastEmptyReason).toBe('other');
+
+    mocks.keepWatch.mockResolvedValue({ reason: 'other', live: 0 });
+    await advance(MINUTE_MS);
+    expect(mocks.keepWatch).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().lastEmptyReason).toBe('other');
+
+    mocks.keepWatch.mockResolvedValue(QUIET);
+    await advance(MINUTE_MS);
+    handleAutoReplyMessage(buildBotMessage(3));
+    await drain();
+
+    expect(mocks.claimAutoreply).toHaveBeenCalledTimes(2);
+  });
+
+  // A browser keeps the delay of a timer in 32 bits. The timer that waits for the end of a pause of more
+  // than 24.8 days fired at once and set itself anew, hundreds of times a second.
+  test('A pause that ends in a month is waited for in steps a timer can hold', async () => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await start();
+    const pausedUntil = Date.now() + 30 * DAY_MS;
+    mocks.claimAutoreply.mockResolvedValueOnce({
+      tasks: [], reason: 'paused', paused_until: new Date(pausedUntil).toISOString(),
+    });
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    await advance(3000);
+
+    const delays = setTimeoutSpy.mock.calls.map(([, delay]) => delay ?? 0);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(DAY_MS);
+    // Not one timer after another: the pause is looked at once, and then a day later
+    expect(delays.filter((delay) => delay === DAY_MS)).toHaveLength(1);
+    expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
+
+    // And once more with every minute, as any pause is: a timer is late in a tab that was asleep
+    setTimeoutSpy.mockClear();
+    await advance(MINUTE_MS);
+    expect(setTimeoutSpy.mock.calls.filter(([, delay]) => delay === DAY_MS)).toHaveLength(1);
+    expect(getAutoReplyState().pausedUntil).toBe(pausedUntil);
+  });
+
   test('Waits until the end of a pause', async () => {
     const { handleAutoReplyMessage, getAutoReplyState } = await start();
     const pausedUntil = Date.now() + 10 * MINUTE_MS;
@@ -657,6 +715,26 @@ describe('One answer at a time', () => {
     await drain();
 
     // No report: it would close the request, and the server gives it to whoever asks next
+    expect(mocks.startAutoreply).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.reportResult).not.toHaveBeenCalled();
+    expect(getJournal('autoreply')).toEqual([]);
+  });
+
+  // A stop ends the search of the buyer with nothing found. Reported as a buyer who is not there, it
+  // closed a request that the tab which has taken the service over could still answer.
+  test('A search of the buyer that a stop has ended is no word about the buyer', async () => {
+    const { handleAutoReplyMessage, stopAutoReply } = await start();
+    const search = defer<undefined>();
+    mocks.findBuyer.mockReturnValueOnce(search.promise);
+    claimWith(buildTask(1));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    stopAutoReply();
+    search.resolve(undefined);
+    await drain();
+
     expect(mocks.startAutoreply).not.toHaveBeenCalled();
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.reportResult).not.toHaveBeenCalled();
@@ -1523,6 +1601,45 @@ describe('What came while nobody was answering', () => {
     await drain();
 
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(getAutoReplyState().missed).toEqual(MISSED);
+  });
+
+  // A pause ends the watch, and the server may tell of it in its answer to a claim, before any sign of
+  // life has. The question stayed on the screen then: the seller's yes was written into the journal, and
+  // nobody was answered.
+  test.each([
+    ['a pause', { reason: 'paused', paused_until: '2099-01-01T00:00:00Z' }],
+    ['the answers switched off', { reason: 'disabled' }],
+    ['the answers switched off by the server', { reason: 'server_disabled' }],
+    ['the answers taken from the seller', { reason: 'denied' }],
+    ['a refusal this build does not know', { reason: 'other' }],
+  ] as const)('The question goes when a claim is answered with %s', async (_, refusal) => {
+    const { handleAutoReplyMessage, answerMissed, getAutoReplyState } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], ...refusal });
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+
+    expect(getAutoReplyState().missed).toBeUndefined();
+
+    // Nothing to say yes to, and nothing is written down
+    answerMissed();
+    await drain();
+    expect(getJournal('missed')).toEqual([]);
+    expect(getClaims().filter(({ missed_watch: watch }) => watch !== undefined)).toEqual([]);
+  });
+
+  test.each([
+    ['there is nothing to answer', { reason: 'none' }],
+    ['the server does not know the message yet', { reason: 'not_found' }],
+    ['a wait Telegram has named', { reason: 'paused', paused_until: '2099-01-01T00:00:00Z', paused_by: 'flood_wait' }],
+  ] as const)('The question stays when a claim is told that %s', async (_, answer) => {
+    const { handleAutoReplyMessage, getAutoReplyState } = await startWithQuestion();
+    mocks.claimAutoreply.mockResolvedValueOnce({ tasks: [], ...answer });
+
+    handleAutoReplyMessage(buildBotMessage(4821));
+    await drain();
+
     expect(getAutoReplyState().missed).toEqual(MISSED);
   });
 
@@ -3099,7 +3216,9 @@ describe('An answer that is late', () => {
     expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 1 }]);
   });
 
-  test('Is not gone on with after a part that took too long, and the server is told which part', async () => {
+  // Telegram holds a message of an account that writes a lot for up to a minute before it takes it. The
+  // rest of the text used to be dropped after such a part: the buyer got the beginning of the prices.
+  test('Goes on after a part that Telegram held for more than a minute', async () => {
     const { handleAutoReplyMessage } = await start();
     const firstPart = defer<{ status: 'sent'; message: object }>();
     mocks.sendText.mockReturnValueOnce(firstPart.promise);
@@ -3107,7 +3226,49 @@ describe('An answer that is late', () => {
 
     handleAutoReplyMessage(buildBotMessage(1));
     await drain();
-    await advance(MINUTE_MS + 1);
+    await advance(MINUTE_MS + 20000);
+    firstPart.resolve({ status: 'sent', message: {} });
+    await drain();
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(3);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 1 }]);
+    expect(mocks.noteAnswered).toHaveBeenCalledTimes(1);
+  });
+
+  test('Every part has its own time: three slow ones go whole', async () => {
+    const { handleAutoReplyMessage } = await start();
+    const parts = [0, 1, 2].map(() => defer<{ status: 'sent'; message: object }>());
+    parts.forEach(({ promise }) => mocks.sendText.mockReturnValueOnce(promise));
+    claimWith(buildTask(1, LONG_TEXT));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    for (const part of parts) {
+      await advance(MINUTE_MS + 20000);
+      part.resolve({ status: 'sent', message: {} });
+      await drain();
+    }
+
+    expect(mocks.sendText).toHaveBeenCalledTimes(3);
+    expect(getReports()).toEqual([{ notification_id: 1, status: 'sent', attempt: 1 }]);
+  });
+
+  test.each([
+    ['took longer than a message is waited for', () => advance(PART_LEASE_MS + 1)],
+    ['was slept through', () => {
+      vi.setSystemTime(Date.now() + PART_LEASE_MS + 1);
+
+      return Promise.resolve();
+    }],
+  ])('Is not gone on with after a part that %s, and the server is told which part', async (_, wait) => {
+    const { handleAutoReplyMessage } = await start();
+    const firstPart = defer<{ status: 'sent'; message: object }>();
+    mocks.sendText.mockReturnValueOnce(firstPart.promise);
+    claimWith(buildTask(1, LONG_TEXT));
+
+    handleAutoReplyMessage(buildBotMessage(1));
+    await drain();
+    await wait();
     firstPart.resolve({ status: 'sent', message: {} });
     await drain();
 

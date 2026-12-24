@@ -2,7 +2,7 @@ import {
   afterEach, describe, expect, test, vi,
 } from 'vitest';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 type ButtonProps = {
   children: string;
@@ -41,7 +41,7 @@ let clockLead = 0;
 // How the save ends: with nothing, or with what went wrong in the seller's words
 let saveOutcome: Promise<string | undefined>;
 
-const onSave = vi.fn<(settings: GbClientSettings) => Promise<string | undefined>>();
+const onSave = vi.fn<(settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>>();
 
 // The form is drawn by the copy of the renderer it was built with, so every case loads all anew
 async function render(shownSettings = SETTINGS) {
@@ -136,6 +136,9 @@ describe('Saving the hours of the answers', () => {
 
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0][0].schedule.week).toEqual({ from: '10:00', to: '22:00' });
+    // The hours are what the seller has changed. The switch of the answers goes as the page remembers
+    // it, and the server keeps its own: it may have been turned off elsewhere since the page read it.
+    expect(onSave.mock.calls[0][1]).toEqual(['schedule', 'timezone']);
     // Nothing is promised while the server has not answered
     expect(getButton().textContent).toBe(SAVE_LABEL);
 

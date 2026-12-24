@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
   setCachedConfig: vi.fn(),
   noteServerTime: vi.fn(),
   renewSession: vi.fn(),
+  getIsJwtLost: vi.fn(),
   storageListeners: [] as ((userId?: string) => void)[],
+  jwtListeners: [] as ((userId?: string) => void)[],
 }));
 
 vi.mock('../global', () => ({ getGlobal: () => ({ currentUserId: '1000' }) }));
@@ -22,9 +24,13 @@ vi.mock('./clock', () => ({ noteServerTime: mocks.noteServerTime }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./session', () => ({ renewSession: mocks.renewSession }));
 vi.mock('./storage', () => ({
+  addJwtListener: (listener: (userId?: string) => void) => {
+    mocks.jwtListeners.push(listener);
+  },
   addSharedStorageListener: (listener: (userId?: string) => void) => {
     mocks.storageListeners.push(listener);
   },
+  getIsJwtLost: mocks.getIsJwtLost,
   getJwt: mocks.getJwt,
   setCachedSettings: mocks.setCachedSettings,
   setCachedConfig: mocks.setCachedConfig,
@@ -41,6 +47,7 @@ const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 async function load() {
   vi.resetModules();
   mocks.storageListeners.length = 0;
+  mocks.jwtListeners.length = 0;
 
   const serverState = await import('./serverState');
   const listener = vi.fn();
@@ -55,6 +62,11 @@ const flush = () => vi.advanceTimersByTimeAsync(0);
 // otherwise
 function writeFromAnotherTab(userId = '1000') {
   mocks.storageListeners.forEach((listener) => listener(userId));
+}
+
+// The token of an account has been received, refused or taken away, in this tab or in another
+function tellOfToken(userId = '1000') {
+  mocks.jwtListeners.forEach((listener) => listener(userId));
 }
 
 beforeEach(() => {
@@ -532,5 +544,312 @@ describe('The token of the account', () => {
 
     expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
     expect(mocks.renewSession).not.toHaveBeenCalled();
+  });
+
+  // The server has said that the account is deleted, to some request of this very tab. The tab went on
+  // showing what the server had told before, "the answers work", until its next read, minutes later
+  test('Taken away in this tab with nothing left in its place, takes what the server told with it', async () => {
+    const {
+      getServerConfig, getServerSettings, listener, startServerState,
+    } = await load();
+    startServerState();
+    await flush();
+    expect(getServerConfig()).toEqual(CONFIG);
+    listener.mockClear();
+
+    mocks.getJwt.mockReturnValue(undefined);
+    mocks.getIsJwtLost.mockReturnValue(false);
+    tellOfToken();
+
+    expect(getServerConfig()).toBeUndefined();
+    expect(getServerSettings()).toBeUndefined();
+    expect(listener).toHaveBeenCalled();
+    // Nothing is asked with no token to ask with
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test('Refused and asked for anew, leaves what the server told while the account is bound again', async () => {
+    const { getServerConfig, listener, startServerState } = await load();
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    mocks.getJwt.mockReturnValue(undefined);
+    mocks.getIsJwtLost.mockReturnValue(true);
+    tellOfToken();
+
+    expect(getServerConfig()).toEqual(CONFIG);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['received', '1000', 'jwt'],
+    ['taken away from another account of this browser', '2000', undefined],
+  ])('A token that is %s changes nothing of what is known', async (_, userId, jwt) => {
+    const { getServerConfig, listener, startServerState } = await load();
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    mocks.getJwt.mockImplementation((id: string) => (id === '1000' && userId !== '1000' ? 'jwt' : jwt));
+    mocks.getIsJwtLost.mockReturnValue(false);
+    tellOfToken(userId);
+
+    expect(getServerConfig()).toEqual(CONFIG);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test('Taken away while nothing is known tells nobody anything', async () => {
+    const { listener } = await load();
+
+    mocks.getJwt.mockReturnValue(undefined);
+    mocks.getIsJwtLost.mockReturnValue(false);
+    tellOfToken();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+// With nothing known of the account the client does nothing at all: it answers nobody, and the bar has
+// no switch to show. The next read used to come with the interval, so one request lost at the start of
+// the page cost the seller the answers of five minutes
+describe('A first read that failed', () => {
+  const RETRY_DELAYS_MS = [3000, 6000, 12000, 24000, 48000];
+  const RETRY_MAX_DELAY_MS = 60000;
+
+  test('Is made again in three seconds, then less and less often, until the server answers', async () => {
+    const { startServerState, getServerSettings, listener } = await load();
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+    startServerState();
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+
+    for (const [index, delay] of RETRY_DELAYS_MS.entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(index + 2);
+    }
+
+    // And once a minute from then on
+    await vi.advanceTimersByTimeAsync(RETRY_MAX_DELAY_MS - 1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(6);
+    expect(getServerSettings()).toBeUndefined();
+
+    mocks.fetchClientConfig.mockResolvedValue(CONFIG);
+    listener.mockClear();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(7);
+    expect(getServerSettings()).toEqual(SETTINGS);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // The server has answered: the next read is the one of the interval
+    await vi.advanceTimersByTimeAsync(2 * RETRY_MAX_DELAY_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(7);
+  });
+
+  test('Starts from three seconds again after the server has answered once', async () => {
+    const { startServerState, stopServerState } = await load();
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+    startServerState();
+    await flush();
+    await vi.advanceTimersByTimeAsync(3000 + 6000);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+
+    // The service starts anew, as it does when the tab takes it over
+    stopServerState();
+    startServerState();
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(5);
+  });
+
+  test('Is not hurried when the last answers are kept: the client goes on by them', async () => {
+    const { startServerState, getServerSettings } = await load();
+    startServerState();
+    await flush();
+
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS - 1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+    expect(getServerSettings()).toEqual(SETTINGS);
+  });
+
+  test('A read that something else has started stands for the one that was planned', async () => {
+    const { startServerState } = await load();
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+    startServerState();
+    await flush();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    writeFromAnotherTab();
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+
+    // Not at the third second, when the first failure would have been followed
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+  });
+
+  test('Is made again in a tab that only shows the settings', async () => {
+    const { watchServerState, refreshServerState, getServerSettings } = await load();
+    mocks.fetchClientSettings.mockRejectedValueOnce(new Error('Network error'));
+    const stopWatching = watchServerState();
+
+    await refreshServerState();
+    expect(getServerSettings()).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(getServerSettings()).toEqual(SETTINGS);
+    stopWatching();
+  });
+
+  test('Is not made again where nobody acts on the answer', async () => {
+    const { watchServerState, refreshServerState } = await load();
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+
+    // Neither the service nor a window of the settings
+    await refreshServerState();
+    await vi.advanceTimersByTimeAsync(10 * RETRY_MAX_DELAY_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+
+    // The window was closed while the read was planned
+    const stopWatching = watchServerState();
+    await refreshServerState();
+    stopWatching();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(10 * RETRY_MAX_DELAY_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+  });
+
+  test('Is not made again for a token the server has refused, nor once the service has stopped', async () => {
+    const { startServerState, stopServerState } = await load();
+    mocks.fetchClientConfig.mockImplementation(() => {
+      mocks.getJwt.mockReturnValue(undefined);
+      return Promise.reject(new Error('Unauthorized'));
+    });
+    startServerState();
+    await flush();
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS - 1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+    stopServerState();
+
+    mocks.getJwt.mockReturnValue('jwt');
+    mocks.fetchClientConfig.mockRejectedValue(new Error('Network error'));
+    startServerState();
+    await flush();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+    stopServerState();
+    await vi.advanceTimersByTimeAsync(10 * RETRY_MAX_DELAY_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Such a tab hears of every change from the tab of the service. Where no tab runs the service, nothing
+// told it that the server had switched the answers off or taken them from the seller: it went on showing
+// them as working until the page was loaded anew
+describe('A tab that shows the settings and runs no service', () => {
+  function setHidden(isHidden: boolean) {
+    Object.defineProperty(document, 'hidden', { value: isHidden, configurable: true });
+  }
+
+  afterEach(() => {
+    setHidden(false);
+  });
+
+  test('Asks the server by itself every five minutes while somebody looks at it', async () => {
+    const { watchServerState, refreshServerState, getServerConfig } = await load();
+    const stopWatching = watchServerState();
+    await refreshServerState();
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+
+    const denied = { autoreply: { enabled: false, denied: true }, ingest: { allowed: true } };
+    mocks.fetchClientConfig.mockResolvedValue(denied);
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS - 1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getServerConfig()).toEqual(denied);
+
+    // Nobody looks at a tab that is hidden
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+
+    stopWatching();
+    await vi.advanceTimersByTimeAsync(3 * REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
+  });
+
+  test('Asks once for however many places show the settings, until the last of them is gone', async () => {
+    const { watchServerState } = await load();
+    const stopFirst = watchServerState();
+    const stopSecond = watchServerState();
+
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+
+    stopFirst();
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+
+    stopSecond();
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+
+  test('Leaves the asking to the service where it runs', async () => {
+    const { startServerState, watchServerState } = await load();
+    startServerState();
+    watchServerState();
+    await flush();
+
+    await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('A change the client itself had the server make in the settings', () => {
+  // A folder of the answers that is gone from Telegram takes the seller's switch with it, and the read
+  // that follows may fail
+  test('Is kept at once and told to the other tabs, whatever becomes of the read after it', async () => {
+    const {
+      startServerState, noteSettingsChange, refreshServerState, getServerSettings, listener,
+    } = await load();
+    mocks.fetchClientSettings.mockResolvedValue({ ...SETTINGS, folder_enabled: true });
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    noteSettingsChange({ folder_enabled: false });
+
+    const changed = { ...SETTINGS, folder_enabled: false };
+    expect(getServerSettings()).toEqual(changed);
+    expect(mocks.setCachedSettings).toHaveBeenLastCalledWith('1000', changed);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    mocks.fetchClientSettings.mockRejectedValue(new Error('Network error'));
+    await refreshServerState();
+    expect(getServerSettings()).toEqual(changed);
+  });
+
+  test('Is nothing to keep while no settings are known', async () => {
+    const { noteSettingsChange, getServerSettings, listener } = await load();
+
+    noteSettingsChange({ folder_enabled: false });
+
+    expect(getServerSettings()).toBeUndefined();
+    expect(mocks.setCachedSettings).not.toHaveBeenCalled();
+    expect(listener).not.toHaveBeenCalled();
   });
 });

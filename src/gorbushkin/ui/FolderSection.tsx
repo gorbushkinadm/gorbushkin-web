@@ -1,6 +1,6 @@
 import { memo, useState } from '../../lib/teact/teact';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 import buildClassName from '../../util/buildClassName';
 import { addFolderListener, getFolderState } from '../folder';
@@ -19,7 +19,7 @@ type OwnProps = {
   settings: GbClientSettings;
   serviceStatus: ServiceStatus;
   isSaving: boolean;
-  onSave: (settings: GbClientSettings) => Promise<string | undefined>;
+  onSave: (settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>;
 };
 
 // The seller's switch of the folder of the answers. Turned off, it stops new dialogs from being added and
@@ -34,7 +34,7 @@ const FolderSection = ({
 
   const handleSwitch = useLastCallback(async () => {
     setError(undefined);
-    setError(await onSave({ ...settings, folder_enabled: !isEnabled }));
+    setError(await onSave({ ...settings, folder_enabled: !isEnabled }, ['folder_enabled']));
   });
 
   return (

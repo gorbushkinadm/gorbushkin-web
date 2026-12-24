@@ -32,13 +32,18 @@ vi.mock('idb-keyval', () => {
       keys.forEach((key) => mocks.data.delete(key));
       return Promise.resolve();
     },
+    clear: () => {
+      fail();
+      mocks.data.clear();
+      return Promise.resolve();
+    },
   };
 });
 vi.mock('./log', () => ({ logGb: () => {} }));
 vi.mock('./clock', () => ({ getDeviceClockLead: () => mocks.lead }));
 
 const {
-  addJournalEntry, addJournalListener, clearJournal, getJournalEntries, getJournalMoment,
+  addJournalEntry, addJournalListener, clearJournal, clearWholeJournal, getJournalEntries, getJournalMoment,
 } = await import('./journal');
 
 const USER_ID = '7000000001';
@@ -192,5 +197,31 @@ describe('Journal of an account that signs out', () => {
     mocks.shouldFail = true;
 
     await expect(clearJournal(USER_ID)).resolves.toBeUndefined();
+  });
+});
+
+// The app clears its storage and knows nothing of this store
+describe('Journal of a browser every account has left at once', () => {
+  test('Is removed whole, what cannot be read included, and whoever shows it is told', async () => {
+    await addJournalEntry(USER_ID, { date: NOW, type: 'autoreply', notificationId: 1 });
+    await addJournalEntry(OTHER_USER_ID, { date: NOW + 1, type: 'autoreply', notificationId: 2 });
+    mocks.data.set('broken', 'not an entry');
+    const listener = vi.fn();
+    const removeListener = addJournalListener(listener);
+
+    await clearWholeJournal();
+
+    expect(mocks.data.size).toBe(0);
+    expect(await getJournalEntries(USER_ID)).toEqual([]);
+    expect(await getJournalEntries(OTHER_USER_ID)).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    removeListener();
+  });
+
+  test('Never fails the sign-out', async () => {
+    await addJournalEntry(USER_ID, { date: NOW, type: 'autoreply', notificationId: 1 });
+    mocks.shouldFail = true;
+
+    await expect(clearWholeJournal()).resolves.toBeUndefined();
   });
 });

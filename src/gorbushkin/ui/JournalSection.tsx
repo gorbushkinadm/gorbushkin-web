@@ -11,6 +11,7 @@ import {
   formatJournalTime,
   getIsJournalFailure,
   getIsJournalSkip,
+  getJournalDetail,
   getJournalEventLabel,
   getJournalOutcomeLabel,
   getPeerName,
@@ -32,6 +33,8 @@ type JournalRow = {
   peerName: string;
   // By the clock of Moscow, the one the hours of the answers are read by
   time: string;
+  // What the code says of the entry, when the outcome has not said it in the seller's words
+  detail?: string;
 };
 
 const ENTRY_LIMIT = 50;
@@ -50,6 +53,7 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
       entry,
       peerName: entry.peerId ? getPeerName(selectUser(global, entry.peerId), entry.peerId) : '',
       time: formatJournalTime(getJournalMoment(entry, lead)),
+      detail: getJournalDetail(entry),
     })));
   });
 
@@ -68,7 +72,7 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
             <span className={styles.journalText}>{JOURNAL_EVENT_TITLE}</span>
           </div>
           {rows.map(({
-            key, entry, peerName, time,
+            key, entry, peerName, time, detail,
           }) => (
             <div key={key} className={styles.journalRow}>
               <span className={styles.journalTime}>{time}</span>
@@ -79,7 +83,7 @@ const JournalSection = ({ currentUserId }: OwnProps) => {
                 <span className={getOutcomeClassName(entry)}>
                   {getJournalOutcomeLabel(entry)}
                 </span>
-                {Boolean(entry.detail) && <span className={styles.journalDetail}>{entry.detail}</span>}
+                {Boolean(detail) && <span className={styles.journalDetail}>{detail}</span>}
               </span>
             </div>
           ))}

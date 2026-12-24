@@ -3,7 +3,7 @@ import {
 } from 'vitest';
 
 import type { FolderState } from '../folder';
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 type ButtonProps = {
   children: string;
@@ -29,7 +29,10 @@ type SwitchRowProps = {
   onClick: () => void;
 };
 
-const onSave = vi.fn<(settings: GbClientSettings) => Promise<string | undefined>>();
+const onSave = vi.fn<(settings: GbClientSettings, fields: GbSettingsField[]) => Promise<string | undefined>>();
+// What a save names as changed by the seller: the rest is the server's to keep as it has it
+const SWITCH_ALONE = ['autoreply_enabled'];
+const SWITCH_AND_FOLDER = ['autoreply_enabled', 'folder_enabled'];
 
 const DAY = { enabled: true, from: '09:00', to: '22:00' };
 const SETTINGS: GbClientSettings = {
@@ -166,7 +169,9 @@ describe('Consent to the auto-reply', () => {
     getButton(dialog, 'Включить').click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect(onSave).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: true, folder_enabled: true });
+    expect(onSave).toHaveBeenCalledWith(
+      { ...SETTINGS, autoreply_enabled: true, folder_enabled: true }, SWITCH_AND_FOLDER,
+    );
   });
 
   test('Keeps a "no" to the folder as well as a "yes"', async () => {
@@ -181,7 +186,9 @@ describe('Consent to the auto-reply', () => {
     getButton(container, 'Включить').click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect(onSave).toHaveBeenCalledWith({ ...SETTINGS, autoreply_enabled: true, folder_enabled: false });
+    expect(onSave).toHaveBeenCalledWith(
+      { ...SETTINGS, autoreply_enabled: true, folder_enabled: false }, SWITCH_AND_FOLDER,
+    );
   });
 
   test.each([true, false])('Does not ask again a seller whose answer was %s', async (isFolderEnabled) => {
@@ -194,7 +201,8 @@ describe('Consent to the auto-reply', () => {
     getButton(dialog, 'Включить').click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect(onSave).toHaveBeenCalledWith({ ...settings, autoreply_enabled: true });
+    // The answer about the folder was given before: this save says nothing of it
+    expect(onSave).toHaveBeenCalledWith({ ...settings, autoreply_enabled: true }, SWITCH_ALONE);
   });
 
   test('Offers no folder when the server knows none', async () => {
@@ -208,6 +216,7 @@ describe('Consent to the auto-reply', () => {
 
     // Saved as it came: without a switch the request of the save has no such key
     expect(onSave.mock.calls[0][0].folder_enabled).toBeUndefined();
+    expect(onSave.mock.calls[0][1]).toEqual(SWITCH_ALONE);
   });
 
   test('Saves nothing when the seller declines, and asks about the folder the next time again', async () => {
@@ -228,7 +237,7 @@ describe('Consent to the auto-reply', () => {
     getSwitch(container).click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect(onSave).toHaveBeenCalledWith({ ...settings, autoreply_enabled: false });
+    expect(onSave).toHaveBeenCalledWith({ ...settings, autoreply_enabled: false }, SWITCH_ALONE);
     expect(container.querySelector('.dialog')).toBeNull();
   });
 });
@@ -245,7 +254,8 @@ describe('Switch of the folder', () => {
     row.click();
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
-    expect(onSave).toHaveBeenCalledWith({ ...settings, folder_enabled: !isFolderEnabled });
+    // The switch of the answers goes as the page remembers it, and is not named: the server keeps its own
+    expect(onSave).toHaveBeenCalledWith({ ...settings, folder_enabled: !isFolderEnabled }, ['folder_enabled']);
   });
 
   test('Tells how the folder stands only while it is on, and what it is for at any time', async () => {

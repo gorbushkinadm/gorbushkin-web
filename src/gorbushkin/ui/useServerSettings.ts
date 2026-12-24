@@ -1,6 +1,6 @@
 import { useEffect } from '../../lib/teact/teact';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientSettings, GbSettingsField } from '../types';
 
 import { addServiceListener, getIsServiceActive } from '../lifecycle';
 import { addServerStateListener, refreshServerState } from '../serverState';
@@ -28,9 +28,9 @@ export default function useServerSettings() {
   }, [currentUserId, isServiceActive]);
 
   // Answers with what went wrong, in the seller's words, or with nothing
-  const save = useLastCallback(async (nextSettings: GbClientSettings) => {
+  const save = useLastCallback(async (nextSettings: GbClientSettings, fields: GbSettingsField[]) => {
     markSaving();
-    const error = await saveSettings(nextSettings);
+    const error = await saveSettings(nextSettings, fields);
     unmarkSaving();
     refreshServerSnapshot();
 

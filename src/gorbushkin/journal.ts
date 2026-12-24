@@ -1,5 +1,5 @@
 import {
-  createStore, delMany, entries, keys, set, type UseStore,
+  clear, createStore, delMany, entries, keys, set, type UseStore,
 } from 'idb-keyval';
 
 import { getDeviceClockLead } from './clock';
@@ -99,6 +99,18 @@ export async function clearJournal(userId: string) {
     if (!ownKeys.length) return;
 
     await delMany(ownKeys, getStore());
+  } catch (err) {
+    logGb('Journal clear failed', err);
+    return;
+  }
+
+  listeners.forEach((listener) => listener());
+}
+
+// Every account has left the browser at once: whatever the journal holds is of one of them
+export async function clearWholeJournal() {
+  try {
+    await clear(getStore());
   } catch (err) {
     logGb('Journal clear failed', err);
     return;

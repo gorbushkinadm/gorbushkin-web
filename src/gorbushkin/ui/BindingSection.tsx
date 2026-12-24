@@ -38,8 +38,11 @@ const BindingSection = ({ serviceStatus, onBindingEnd }: OwnProps) => {
     const result = await bindToBot({ canSendLogin: mode === 'asked' });
 
     setBindingMode(undefined);
-    // What a quiet attempt ran into is not the seller's to read: the button stands there for that case
-    if (mode === 'asked' || result.isBound) setBindingResult(result);
+    // What a quiet attempt ran into is not the seller's to read: the button stands there for that case.
+    // But for an account that was deleted on the site: the seller is told why the bot is not connected
+    // any more, and that the button brings the account back.
+    const isDeleted = !result.isBound && result.error === 'accountDeleted';
+    if (mode === 'asked' || result.isBound || isDeleted) setBindingResult(result);
     onBindingEnd();
   });
 

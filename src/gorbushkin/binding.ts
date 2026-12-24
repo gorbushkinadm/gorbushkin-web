@@ -12,7 +12,9 @@ import { fetchChatByUsername } from '../global/actions/api/chats';
 import { selectBot } from '../global/selectors';
 import { callApi } from '../api/gramjs';
 import { findAuthToken } from './authLink';
-import { exchangeAuthToken, exchangeLaunchData, GbApiError } from './backend';
+import {
+  exchangeAuthToken, exchangeLaunchData, GbApiError, REASON_ACCOUNT_DELETED,
+} from './backend';
 import { getErrorText } from './errors';
 import { addJournalEntry } from './journal';
 import { extractLaunchData } from './launchData';
@@ -25,15 +27,18 @@ import { sendText } from './telegram';
 const LOGIN_COMMAND = '/login';
 const REPLY_TIMEOUT_MS = 15000;
 const HISTORY_FALLBACK_LIMIT = 5;
+const STATUS_FORBIDDEN = 403;
 const STATUS_NOT_FOUND = 404;
 const APP_BOT_NOT_FOUND = 'the bot of the Mini App is not found';
 
 // Whether this build can sign in without a message to the bot at all
 export const CAN_BIND_SILENTLY = Boolean(GB_BOT_APP);
 
+// `accountDeleted`: the seller has deleted the account on the site. Only an attempt nobody asked for
+// ends with it: one the seller asks for goes by `/login`, which brings the account back.
 export type BindingError =
   'notConfigured' | 'notReady' | 'botNotFound' | 'noLaunchData' | 'sendFailed' | 'noLink' | 'linkExpired'
-  | 'serverUnavailable' | 'accountMismatch' | 'unexpected';
+  | 'serverUnavailable' | 'accountMismatch' | 'accountDeleted' | 'unexpected';
 
 export type BindingResult = {
   isBound: true;
@@ -47,6 +52,11 @@ type BindingOptions = {
   // The seller's account writes `/login` to the bot when the launch data of the Mini App gave no token.
   // An attempt nobody asked for must not write anything, so it says `false`.
   canSendLogin: boolean;
+  // The client makes the attempt by itself, to get back a binding the server has refused. Such a one
+  // may write `/login` once, as the seller would, and must not do what only the seller may: a link of
+  // `/login` brings back an account that was deleted on the site, and the client used to bring it
+  // back this way within the hour, without a word from the seller who had deleted it.
+  isUnasked?: boolean;
 };
 
 type ReplyCollector = {
@@ -58,23 +68,29 @@ type ReplyCollector = {
 let collector: ReplyCollector | undefined;
 let bindingPromise: Promise<BindingResult> | undefined;
 let canBindingSendLogin = false;
+let isBindingUnasked = false;
 
 // Binding is a single flow per tab: a button click and an automatic rebind share the same attempt.
-// An attempt that may send `/login` does not settle for a running one that may not: it goes after it.
-export function bindToBot({ canSendLogin }: BindingOptions = { canSendLogin: true }) {
-  if (bindingPromise && (canBindingSendLogin || !canSendLogin)) return bindingPromise;
+// An attempt that may do more does not settle for a running one that may do less, and goes after it:
+// one that may send `/login` after one that may not, and one the seller has asked for after one nobody
+// has. Who has asked matters only for a link of `/login`, so an attempt that sends none settles for
+// either.
+export function bindToBot({ canSendLogin, isUnasked = false }: BindingOptions = { canSendLogin: true }) {
+  const isEnough = !canSendLogin || (canBindingSendLogin && (!isBindingUnasked || isUnasked));
+  if (bindingPromise && isEnough) return bindingPromise;
 
   const previous = bindingPromise;
   const promise: Promise<BindingResult> = (async () => {
     const earlier = await previous;
 
-    return earlier?.isBound ? earlier : runBinding(canSendLogin);
+    return earlier?.isBound ? earlier : runBinding(canSendLogin, isUnasked);
   })().finally(() => {
     if (bindingPromise === promise) bindingPromise = undefined;
   });
 
   bindingPromise = promise;
   canBindingSendLogin = canSendLogin;
+  isBindingUnasked = isUnasked;
 
   return promise;
 }
@@ -98,8 +114,8 @@ export function handleBindingMessage(message: ApiMessage) {
   collector.onMessage?.();
 }
 
-async function runBinding(canSendLogin: boolean): Promise<BindingResult> {
-  const result = await requestJwt(canSendLogin).catch((err: unknown): BindingResult => ({
+async function runBinding(canSendLogin: boolean, isUnasked: boolean): Promise<BindingResult> {
+  const result = await requestJwt(canSendLogin, isUnasked).catch((err: unknown): BindingResult => ({
     isBound: false,
     error: 'unexpected',
     detail: err instanceof Error ? err.message : undefined,
@@ -120,7 +136,7 @@ async function runBinding(canSendLogin: boolean): Promise<BindingResult> {
   return result;
 }
 
-async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
+async function requestJwt(canSendLogin: boolean, isUnasked: boolean): Promise<BindingResult> {
   if (!IS_GB_CONFIGURED) return { isBound: false, error: 'notConfigured' };
   // Replies of the bot arrive as updates, and those reach only the tab that runs the service, while it is connected
   if (!getIsServiceActive() || !getIsOnline()) return { isBound: false, error: 'notReady' };
@@ -134,6 +150,8 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
   if (GB_BOT_APP) {
     const result = await requestJwtByLaunchData(await findAppBot(bot), currentUserId);
     if (result.isBound || !canSendLogin) return result;
+    // The server has said why there is no token, and a link of `/login` would be refused for the same
+    if (isUnasked && result.error === 'accountDeleted') return result;
 
     // The app may be missing at the bot, or the server may not take launch data yet: `/login` works without both
     logGb('No token by the launch data, going by /login', result);
@@ -161,7 +179,7 @@ async function requestJwt(canSendLogin: boolean): Promise<BindingResult> {
       || (sentMessageId !== undefined ? await fetchAuthTokenFromHistory(chat, sentMessageId) : undefined);
     if (!token) return { isBound: false, error: 'noLink' };
 
-    return await exchangeForJwt(() => exchangeAuthToken(token), currentUserId, 'linkExpired', true);
+    return await exchangeForJwt(() => exchangeAuthToken(token, isUnasked), currentUserId, 'linkExpired', true);
   } finally {
     collector = undefined;
   }
@@ -220,6 +238,9 @@ async function exchangeForJwt(
     return { isBound: true };
   } catch (err) {
     if (!(err instanceof GbApiError)) throw err;
+    if (err.status === STATUS_FORBIDDEN && err.reason === REASON_ACCOUNT_DELETED) {
+      return { isBound: false, error: 'accountDeleted' };
+    }
 
     return {
       isBound: false,

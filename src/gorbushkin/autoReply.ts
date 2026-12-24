@@ -38,7 +38,7 @@ import {
 } from './serverState';
 import { askSpamBot, getHasPremium, noteSpamAnswerTold } from './spamBot';
 import { getJwt } from './storage';
-import { sendText } from './telegram';
+import { SEND_TIMEOUT_MS, sendText } from './telegram';
 import { splitText } from './text';
 
 // How the answers go out.
@@ -91,6 +91,12 @@ const MANUAL_CHECK_GAP_MS = 60000;
 // a tab that fell asleep over the request, or over a part of a long text, would write what somebody
 // else is writing by then.
 const START_LEASE_MS = 60000;
+// How long after one part of a long text began to go the next one may still be written. A part that has
+// not been heard of within `SEND_TIMEOUT_MS` ends the answer by itself, so a part that took longer than
+// that and a minute over it was slept through, and the rest is hours late. Counted from the start of
+// the whole answer, as it used to be, a first part that Telegram held for a minute, which it does to an
+// account that writes a lot, left the buyer with the beginning of the prices and no end.
+const PART_LEASE_MS = SEND_TIMEOUT_MS + START_LEASE_MS;
 const LATE_DETAIL = 'skipped: late';
 const MINUTE_MS = 60000;
 // The client reckons the clock of the server from its answers, to the second. A moment the server has
@@ -100,6 +106,10 @@ const RESUME_MARGIN_MS = 1000;
 // clocks are a moment apart. It is asked again this much later, and so many times at most.
 const EARLY_RETRY_MS = 2000;
 const EARLY_RETRY_LIMIT = 5;
+// The longest the end of a pause is waited for by one timer. A browser keeps the delay of a timer in 32
+// bits: one of more than 24.8 days fires at once, and the timer that looks at a pause of a month set
+// itself anew hundreds of times a second for as long as the page was open.
+const RESUME_MAX_DELAY_MS = 24 * 60 * 60 * 1000;
 // While another device of the seller is at @SpamBot the server tells this one to ask again in seconds,
 // 15 at a time (`clientSpamCheckWait` of the server), as a pause without a cause that ends that soon:
 // nothing else in the answer tells it from the pause after the refusals of Telegram. It is none. The
@@ -639,7 +649,9 @@ function checkResume(isRefusedEarly = false) {
     ...(getIsPaused() && pausedUntil !== undefined ? [pausedUntil] : []),
     ...(isInHours ? [] : [nextMinute]),
   ];
-  resumeTimeout = window.setTimeout(checkResume, Math.max(Math.min(...moments) - now, 0) + RESUME_MARGIN_MS);
+  const delay = Math.max(Math.min(...moments) - now, 0) + RESUME_MARGIN_MS;
+  // A moment further away than a timer can wait for is looked at again on the way to it
+  resumeTimeout = window.setTimeout(checkResume, Math.min(delay, RESUME_MAX_DELAY_MS));
 }
 
 function getIsInHours(now: number) {
@@ -737,8 +749,14 @@ function forgetMissed() {
 // answer to it. Three do not: the server waits for the word of @SpamBot, from this device or from another
 // one, or for the end of a wait Telegram has named, and goes on with the same watch after each. Asked
 // right after `noteReason` has taken the answer in.
+//
+// What a claim is told when there is nothing to give for it (`none`, `not_found`, `missed`) is no refusal.
+// A reason this build does not know (`other`) is taken for one: if the watch goes on after all, the next
+// sign of life brings the question back, and kept over a watch that has ended it would take the seller's
+// yes and do nothing with it.
 function getEndsWatch(reason: GbClaimReason, pausedByCause?: GbPauseCause) {
   if (!reason || reason === 'spam_check') return false;
+  if (reason === 'none' || reason === 'not_found' || reason === 'missed') return false;
 
   return !(reason === 'paused' && (pausedByCause === 'flood_wait' || isBotWait));
 }
@@ -925,6 +943,10 @@ async function ask({ message, missedWatch, isSpamCheck }: Job) {
     notifyListeners();
     return;
   }
+  // A pause or a switch that the server tells of in its answer to a claim has ended the watch like one
+  // it tells of at a sign of life. The question about what was missed goes with it: left on the screen,
+  // it took the seller's yes, wrote it into the journal and answered nobody.
+  if (getEndsWatch(reason, response.paused_by)) forgetMissed();
   if (message) {
     if (reason === 'not_found' && !message.isAskedAgain) {
       // Asked once more, and meanwhile the others are not held
@@ -1137,6 +1159,13 @@ async function runTask(
 ): Promise<(TaskOutcome & { peerId?: string }) | undefined> {
   try {
     const search = await findBuyer(task, hint);
+    // The service has stopped here while the buyer was looked for, as when another tab has taken it
+    // over, and a stop ends the search with nothing found. That is no word about the buyer: reported,
+    // it would close a request that whoever answers now can still take.
+    if (claimRunId !== runId) {
+      leaveTask(task, 'skipped: stopped');
+      return undefined;
+    }
     if (!search) return { status: 'buyer_not_found' };
     if (!('buyer' in search)) return search;
 
@@ -1160,13 +1189,15 @@ async function runTask(
     // The answer goes out behind the screen: the chat the seller has open stays open, and the client marks
     // nothing as read (Telegram itself counts the dialog as read up to a message the account sends there).
     // Where it went shows in the chat list, the folder and the journal.
+    let partStartedAt = startedAt;
     for (let i = 0; i < parts.length; i++) {
       // The rest of a long text is not written after a sleep either. The label tells the server that
       // the parts before this one are with the buyer.
-      if (i > 0 && getIsLate(startedAt)) {
+      if (i > 0 && getElapsedSince(partStartedAt) > PART_LEASE_MS) {
         return { status: 'failed', detail: `part ${i + 1}/${parts.length}: ${LATE_DETAIL}`, peerId };
       }
 
+      partStartedAt = getMoment();
       const result = await sendText(chat, parts[i]);
       if (result.status === 'sent') {
         // The dialog goes into the folder of the answers, when the seller keeps one. From the first part
@@ -1296,6 +1327,9 @@ function noteReason(reason: GbClaimReason, pausedUntilText?: string, pausedByCau
     // message of the bot, in another browser, or by the server. The settings are read again now, so the
     // bar does not go on saying that the answers work.
     if (reason !== 'schedule' && getIsEnabled()) void refreshServerState();
+  } else if (reason === 'other') {
+    // A refusal of a server newer than this build. Whatever it is for, it will not be over in a moment
+    cooldownUntil = performance.now() + CLAIM_COOLDOWN_MS;
   } else if (reason === 'paused') {
     const until = pausedUntilText ? Date.parse(pausedUntilText) : NaN;
     pausedUntil = Number.isNaN(until) ? undefined : until;

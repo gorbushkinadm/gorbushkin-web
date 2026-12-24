@@ -90,6 +90,22 @@ describe('Binding from the settings, in a build that can bind without a message'
     expect(bindToBot).toHaveBeenCalledTimes(2);
   });
 
+  // The quiet attempt says nothing of what it ran into, this one thing apart: the seller would otherwise
+  // not know why the bot is no longer connected, nor that the button brings the account back
+  test('Tells of an account that was deleted on the site, and offers the button that brings it back', async () => {
+    bindToBot.mockResolvedValue({ isBound: false, error: 'accountDeleted' });
+    const { container } = await render(true, 'active');
+
+    await vi.waitFor(() => expect(container.querySelector('button')).not.toBeNull());
+    expect(container.textContent).toContain('Аккаунт удалён на сайте. Чтобы вернуть его, нажмите «Подключить к боту».');
+    expect(container.querySelector('button')!.textContent).toBe('Подключить к боту');
+
+    // Pressed, it is the seller's own attempt, the one that may bring the account back
+    bindToBot.mockResolvedValue({ isBound: true });
+    container.querySelector('button')!.click();
+    await vi.waitFor(() => expect(bindToBot).toHaveBeenLastCalledWith({ canSendLogin: true }));
+  });
+
   test('Waits for the service, offering nothing, and starts when the service is there', async () => {
     bindToBot.mockResolvedValue({ isBound: true });
     const { container, draw } = await render(true, 'starting');

@@ -30,6 +30,7 @@ async function render(entries: GbJournalEntry[], lead = 0) {
   const { createElement } = await import('../../lib/teact/teact');
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
   const { default: JournalSection } = await import('./JournalSection');
+  const { default: styles } = await import('./GorbushkinModal.module.scss');
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -40,7 +41,12 @@ async function render(entries: GbJournalEntry[], lead = 0) {
     .filter((cell) => cell.nextElementSibling?.tagName === 'SPAN' && !cell.previousElementSibling)
     .map((cell) => [cell.textContent, cell.nextElementSibling!.textContent]);
 
-  return { container, getLines };
+  // What a line says of how it ended, by the colour it is given, and what the code says after it
+  const getOutcomes = (kind: 'journalSkip' | 'failure' | 'success' | 'journalDetail') => (
+    Array.from(container.querySelectorAll(`.${styles[kind]}`)).map((cell) => cell.textContent)
+  );
+
+  return { container, getLines, getOutcomes };
 }
 
 afterEach(() => {
@@ -94,6 +100,41 @@ describe('Record of what the client has done', () => {
 
     await vi.waitFor(() => expect(getLines().length).toBe(2));
     expect(getLines()[1][1]).toBe('Автоответ → Иван: Не отправлено: этот пользователь уже получал текст');
+  });
+
+  // The journal said "Ошибка skipped: stale" in red of a request that had only grown too old
+  test('Tells of an answer that was not written because it would have come too late, as no failure', async () => {
+    const { getLines, getOutcomes } = await render([
+      {
+        userId: USER_ID, date: MOMENT, lead: 0, type: 'autoreply', status: 'failed', notificationId: 5, peerId: '777',
+        detail: 'skipped: stale',
+      },
+      {
+        userId: USER_ID, date: MOMENT - 1000, lead: 0, type: 'autoreply', status: 'failed', notificationId: 4,
+        detail: 'skipped: late',
+      },
+    ]);
+
+    await vi.waitFor(() => expect(getLines().length).toBe(3));
+    // Nothing of the code's own words after it
+    expect(getLines().slice(1).map(([, text]) => text)).toEqual([
+      'Автоответ → Иван: Не отправлено: заявка устарела, пока ждала своей очереди',
+      'Автоответ: Не отправлено: ответ опоздал — страница спала или сервер долго не отвечал',
+    ]);
+    expect(getOutcomes('journalSkip')).toHaveLength(2);
+    expect(getOutcomes('failure')).toEqual([]);
+    expect(getOutcomes('journalDetail')).toEqual([]);
+  });
+
+  test('Shows what the code says of a real failure after the outcome', async () => {
+    const { getOutcomes } = await render([{
+      userId: USER_ID, date: MOMENT, lead: 0, type: 'autoreply', status: 'failed', notificationId: 5,
+      detail: 'CHAT_WRITE_FORBIDDEN',
+    }]);
+
+    await vi.waitFor(() => expect(getOutcomes('failure')).toEqual(['Ошибка']));
+    expect(getOutcomes('journalDetail')).toEqual(['CHAT_WRITE_FORBIDDEN']);
+    expect(getOutcomes('journalSkip')).toEqual([]);
   });
 
   test('Has no column titles over nothing', async () => {

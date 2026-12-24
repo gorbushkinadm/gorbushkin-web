@@ -1,7 +1,9 @@
 import { memo, useEffect, useState } from '../../lib/teact/teact';
 
 import { checkNow } from '../autoReply';
+import { getServerConfig, getServerSettings } from '../serverState';
 import { addAutoReplyStatsListener, getAutoReplyStats, watchAutoReplyStats } from '../stats';
+import { getAnswerMode } from './answerModeForm';
 import { getCheckResultLabel, getStatsLabel } from './labels';
 import { selectCurrentUserId } from './moduleState';
 import useModuleValue from './useModuleValue';
@@ -34,7 +36,7 @@ const JournalPanel = () => {
     const result = await checkNow();
 
     unmarkChecking();
-    setCheckLabel(getCheckResultLabel(result));
+    setCheckLabel(getCheckResultLabel(result, getAnswerMode(getServerConfig(), getServerSettings())));
   });
 
   return (

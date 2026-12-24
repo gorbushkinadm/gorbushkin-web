@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { GbClientSettings } from '../types';
+import type { GbClientConfig, GbClientSettings } from '../types';
 
 import {
   ANSWER_TEXT_MAX_LENGTH,
@@ -8,6 +8,7 @@ import {
   applyAnswerModeForm,
   buildAnswerModeForm,
   DEFAULT_REPEAT_HOURS,
+  getAnswerMode,
   getAnswerModeFormError,
   getIsAnswerModeFormChanged,
   getIsAnswerModeFormReady,
@@ -34,6 +35,30 @@ const TEXT = 'Всё в наличии, пишите';
 const LIMITED: GbClientSettings = {
   ...SETTINGS, autoreply_mode: 'text', autoreply_text: TEXT, autoreply_text_repeat_hours: 0,
 };
+
+const CONFIG: GbClientConfig = {
+  autoreply: {
+    enabled: true, min_interval_seconds: 3, max_age_seconds: 900, protocol: 4,
+  },
+  ingest: {
+    allowed: false, interval_seconds: 3, max_batch: 100, resync_seconds: 300,
+  },
+};
+const LISTED: GbClientConfig = { ...CONFIG, autoreply: { ...CONFIG.autoreply, one_text_allowed: true } };
+
+describe('What the answers are made of, as the server makes them', () => {
+  test.each([
+    ['one text, for a seller the server lists', LISTED, LIMITED, 'text'],
+    // The choice stays kept, and the server answers with the prices
+    ['the prices, for a seller who chose one text and is listed no more', CONFIG, LIMITED, 'pricelist'],
+    ['the prices, for a listed seller who chose them', LISTED, SETTINGS, 'pricelist'],
+    ['the prices, when the settings name no mode', LISTED, { ...SETTINGS, autoreply_mode: undefined }, 'pricelist'],
+    ['the prices, while nothing is known of the settings', LISTED, undefined, 'pricelist'],
+    ['the prices, while nothing is known of what the server allows', undefined, LIMITED, 'pricelist'],
+  ] as const)('%s', (_, config, settings, mode) => {
+    expect(getAnswerMode(config, settings)).toBe(mode);
+  });
+});
 
 // A form with no limit ticked, as it opens for a seller who has set none
 function form(mode: AnswerModeForm['mode'], text: string, hours = 0): AnswerModeForm {

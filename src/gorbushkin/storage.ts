@@ -1,4 +1,4 @@
-import type { GbAutoreplyResult, GbClientConfig, GbClientSettings } from './types';
+import type { GbClientConfig, GbClientSettings, GbKeptReport } from './types';
 
 import { parseAutoreplyResults, parseClientConfig, parseClientSettings } from './parsers';
 
@@ -69,7 +69,7 @@ type StoredClock = {
 
 type StoredReports = {
   userId: string;
-  reports: GbAutoreplyResult[];
+  reports: GbKeptReport[];
 };
 
 type StoredSpam = {
@@ -149,6 +149,14 @@ export function setJwt(userId: string, token: string, isOfLink = false) {
 // this one or another, reads it and binds the account again.
 export function clearJwt(userId: string) {
   writeAccountJson('jwt', userId, { userId } satisfies StoredJwt);
+  notify(jwtListeners, userId);
+}
+
+// The server serves the account no more: it was deleted on the site. Nothing is left of the token, as
+// after a sign-out. What `clearJwt` leaves says "bound, and lost", and the tab of the service would bind
+// the account again by itself: that is how a deleted account came back without its owner.
+export function removeJwt(userId: string) {
+  removeAccountValue('jwt', userId);
   notify(jwtListeners, userId);
 }
 
@@ -236,7 +244,7 @@ export function getPendingReports(userId: string) {
   return reports || [];
 }
 
-export function setPendingReports(userId: string, reports: GbAutoreplyResult[]) {
+export function setPendingReports(userId: string, reports: GbKeptReport[]) {
   if (!reports.length) {
     removeAccountValue('reports', userId);
     return;
@@ -340,9 +348,24 @@ export function forgetAccount(userId: string) {
   notify(folderViewListeners, userId);
 }
 
-// Tells when another tab of this browser has replaced the token of an account or its copy of the settings
+// Whether the module keeps anything at all in this browser. It does from the first time it is loaded
+// there (`forgetOrphanJournal`): the id of the device is kept for good, whoever signs in or out. Nothing
+// is there in a browser the module has not been loaded in, and in one whose storage the app has cleared
+// whole.
+export function getHasStoredValues() {
+  for (let i = 0; i < localStorage.length; i++) {
+    if (localStorage.key(i)?.startsWith(KEY_PREFIX)) return true;
+  }
+
+  return false;
+}
+
+// Tells when another tab of this browser has replaced the token of an account, or its copy of the
+// settings or of what the server allows the account. The last is how a tab that does not run the service
+// hears that the server has switched the answers off or has taken them from the seller: the tab of the
+// service learns it from the refusals, and writes it down.
 export function addSharedStorageListener(listener: GbStorageListener) {
-  listenToStorage(['jwt', 'settings'], listener);
+  listenToStorage(['jwt', 'settings', 'config'], listener);
 }
 
 // Tells when what the folder of the answers looks like has been written anew: its dialogs, or the seller's

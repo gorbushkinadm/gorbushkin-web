@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   // The time the list of chats orders a chat by
   listDates: {},
   limits: {},
+  noteSettingsChange: vi.fn(),
   onlineListeners: [] as (() => void)[],
   refreshServerState: vi.fn(),
   remoteViewListeners: [] as ((userId?: string) => void)[],
@@ -80,6 +81,7 @@ vi.mock('./serverState', () => ({
     mocks.serverStateListeners.push(listener);
   },
   getServerSettings: mocks.getServerSettings,
+  noteSettingsChange: mocks.noteSettingsChange,
   refreshServerState: mocks.refreshServerState,
 }));
 vi.mock('./bots', () => ({ selectIsGbBot: (_: unknown, id: string) => id === mocks.BOT.id }));
@@ -96,6 +98,9 @@ const TITLE = '🤖Re';
 const EMOTICON = '✅';
 const FLUSH_DELAY_MS = 20000;
 const RECHECK_DELAY_MS = 30000;
+const MINUTE_MS = 60000;
+// How long the folder is not asked for again after Telegram has had no room for it
+const NO_ROOM_RETRY_MS = 60 * MINUTE_MS;
 
 // The folders Telegram has
 let telegram: Record<number, TestFolder>;
@@ -461,9 +466,113 @@ describe('Making the folder', () => {
     }));
     expect(server.folderId).toBeUndefined();
 
+    // Not asked for again by the next look, and made once the time has come
     createError = undefined;
     await refresh();
+    expect(getFolderState()).toEqual({ status, detail: message });
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(NO_ROOM_RETRY_MS);
+    await refresh();
     expect(getFolderState()).toEqual({ status: 'ready' });
+  });
+
+  // A seller without Premium who has all his ten folders had Telegram asked for the eleventh after every
+  // answer and with every look at the settings, all day
+  test('After Telegram has had no room, asks it again in an hour, whatever happens meanwhile', async () => {
+    createError = { message: 'DIALOG_FILTERS_TOO_MUCH' };
+    knowUsers('701');
+    const { noteAnsweredChat, getFolderState } = await start();
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+
+    await refresh();
+    await refresh();
+    noteAnsweredChat('701');
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    await vi.advanceTimersByTimeAsync(NO_ROOM_RETRY_MS - FLUSH_DELAY_MS - 1);
+    await refresh();
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+    // Nor is the bot looked up again for a folder that is not being made
+    expect(mocks.fetchChatByUsername).toHaveBeenCalledTimes(1);
+    expect(getJournalStatuses()).toEqual(['noRoom']);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await refresh();
+    expect(getCallCount('createGbChatFolder')).toBe(2);
+    expect(getFolderState()).toEqual({ status: 'noRoom', detail: 'DIALOG_FILTERS_TOO_MUCH' });
+
+    // The dialog answered in meanwhile is in the folder as soon as there is one
+    createError = undefined;
+    await vi.advanceTimersByTimeAsync(NO_ROOM_RETRY_MS);
+    await refresh();
+    expect(getFolderState()).toEqual({ status: 'ready' });
+    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
+  });
+
+  test('Asks at once when the seller has removed a folder of his own', async () => {
+    createError = { message: 'DIALOG_FILTERS_TOO_MUCH' };
+    telegram[5] = {
+      id: 5, title: { text: 'Работа' }, includedChatIds: [], excludedChatIds: [],
+    };
+    const { handleFolderUpdate, getFolderState } = await start();
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+
+    // Telegram tells of a folder that is gone, and there is room now
+    createError = undefined;
+    delete telegram[5];
+    handleFolderUpdate(5, false);
+    await flush();
+
+    expect(getCallCount('createGbChatFolder')).toBe(2);
+    expect(getFolderState()).toEqual({ status: 'ready' });
+  });
+
+  test('A folder that is gone while there was no refusal starts no look', async () => {
+    telegram[5] = {
+      id: 5, title: { text: 'Работа' }, includedChatIds: [], excludedChatIds: [],
+    };
+    const { handleFolderUpdate } = await start();
+    const lookCount = getCallCount('fetchChatFolders');
+
+    delete telegram[5];
+    handleFolderUpdate(5, false);
+    await flush();
+
+    expect(getCallCount('fetchChatFolders')).toBe(lookCount);
+  });
+
+  test('Asks at once when the seller switches the folder off and on again', async () => {
+    createError = { message: 'DIALOG_FILTERS_TOO_MUCH' };
+    const { getFolderState } = await start();
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+
+    settings.folder_enabled = false;
+    await refresh();
+    expect(getFolderState()).toEqual({ status: 'off' });
+
+    createError = undefined;
+    settings.folder_enabled = true;
+    await refresh();
+    expect(getCallCount('createGbChatFolder')).toBe(2);
+    expect(getFolderState()).toEqual({ status: 'ready' });
+  });
+
+  test('After any other failure asks again in five minutes, then fifteen, then every thirty', async () => {
+    createError = { message: 'FLOOD_WAIT_30' };
+    await start();
+    expect(getCallCount('createGbChatFolder')).toBe(1);
+
+    for (const [index, minutes] of [5, 15, 30, 30].entries()) {
+      await vi.advanceTimersByTimeAsync(minutes * MINUTE_MS - 1);
+      await refresh();
+      expect(getCallCount('createGbChatFolder')).toBe(index + 1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await refresh();
+      expect(getCallCount('createGbChatFolder')).toBe(index + 2);
+    }
+    // Written to the journal once
+    expect(getJournalStatuses()).toEqual(['failed']);
   });
 
   test('Makes none when the bot is not found', async () => {
@@ -584,8 +693,13 @@ describe('Answered dialog', () => {
     await flush();
     expect(mocks.updateFolder).not.toHaveBeenCalled();
 
+    // The bot is looked for again in five minutes, and not with everything that happens before
     mocks.fetchChatByUsername.mockResolvedValue({ id: mocks.BOT.id });
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    expect(telegram[FOLDER_ID]).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(5 * MINUTE_MS);
+    await refresh();
 
     expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
     expect(server.rows).toEqual([expect.objectContaining({ chat_id: 701, in_telegram: true })]);
@@ -1102,15 +1216,30 @@ describe('Folder removed in Telegram', () => {
   });
 
   test.each([
-    ['the bot', { pinnedChatIds: ['555'], includedChatIds: ['900'] }],
-    ['the chats the server keeps for it', { includedChatIds: ['701'] }],
+    ['the chats the server keeps for it', [701], { includedChatIds: ['701'] }],
     // A pinned chat the server has not heard of counts for neither side
-    ['the chats the server keeps for it, as many as the others', {
+    ['the chats the server keeps for it, as many as the others', [701], {
       pinnedChatIds: ['950'], includedChatIds: ['701', '900'],
     }],
-  ])('A renamed folder is known by %s', async (_, chats) => {
+    ['half of the chats the server has marked in it', [701, 702, 703, 704], {
+      pinnedChatIds: ['555'], includedChatIds: ['701', '702'],
+    }],
+    ['the bot pinned in it, when the server keeps no chat to know it by', [], {
+      pinnedChatIds: ['555'], includedChatIds: ['900'],
+    }],
+    // The seller has cleared most of it on the screen of the folder, in one save: by the count of the
+    // chats alone it was taken for removed, and the switch of the folder went off
+    ['the bot pinned in it and nothing the server has not heard of, with most of its chats taken out',
+      [701, 702, 703, 704, 705, 706], { pinnedChatIds: ['555'], includedChatIds: ['701', '702'] }],
+    ['the bot pinned in it alone, after the only dialog was taken out', [701], {
+      pinnedChatIds: ['555'], includedChatIds: [],
+    }],
+    ['the bot pinned in it with a chat the seller has pinned himself, after the dialogs were taken out', [701, 702], {
+      pinnedChatIds: ['555', '950'], includedChatIds: [],
+    }],
+  ])('A renamed folder is known by %s', async (_, remembered, chats) => {
     server.folderId = FOLDER_ID;
-    remember(701);
+    remembered.forEach((chatId) => remember(chatId));
     telegram[FOLDER_ID] = {
       id: FOLDER_ID, title: { text: 'Покупатели' }, excludedChatIds: [], ...chats,
     };
@@ -1121,6 +1250,44 @@ describe('Folder removed in Telegram', () => {
     expect(getFolderState()).toEqual({ status: 'ready' });
     expect(server.folderId).toBe(FOLDER_ID);
     expect(settings.folder_enabled).toBe(true);
+  });
+
+  // The seller removed the folder of the answers in another app while the client was closed, and made a
+  // folder of his own, which Telegram gave the id that was freed. The client took it for the folder of
+  // the answers by the bot in it, or by the buyers the server remembered: every dialog answered in went
+  // into the seller's folder, and its oldest chats were moved out of it.
+  test.each([
+    ['the bot pinned in it, while the chats the server has marked are not there', [701, 704], {
+      pinnedChatIds: ['555'], includedChatIds: ['900'],
+    }],
+    ['the bot among its chats', [], { includedChatIds: ['555', '900'] }],
+    ['the bot among its chats, with one of the buyers', [701, 704, 705], { includedChatIds: ['555', '701'] }],
+    ['one of the buyers the server has marked, and one who was moved out', [701, 704, 705, 706], {
+      includedChatIds: ['701', '702', '900'],
+    }],
+    ['buyers who were moved out of the folder long ago', [701], { includedChatIds: ['702', '703'] }],
+  ])('A folder of the seller is not taken for it by %s', async (_, remembered, chats) => {
+    server.folderId = FOLDER_ID;
+    remembered.forEach((chatId) => remember(chatId));
+    // Answered in once and moved out since: the server keeps them, and they are not marked as being there
+    remember(702, false);
+    remember(703, false);
+    knowUsers('799');
+    const folder = {
+      id: FOLDER_ID, title: { text: 'Работа' }, excludedChatIds: [], includedChatIds: [], ...chats,
+    };
+    telegram[FOLDER_ID] = folder;
+
+    const { noteAnsweredChat, getFolderState } = await start();
+    noteAnsweredChat('799');
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    // The folder is as the seller made it, and the answers have none: the switch went off with theirs
+    expect(telegram[FOLDER_ID]).toEqual(folder);
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(server.folderId).toBeUndefined();
+    expect(settings.folder_enabled).toBe(false);
+    expect(getFolderState()).toEqual({ status: 'off' });
   });
 
   test('Is looked for twice, then forgotten with the switch turned off, and no other one is made', async () => {
@@ -1148,6 +1315,39 @@ describe('Folder removed in Telegram', () => {
 
     await refresh();
     expect(getCallCount('createGbChatFolder')).toBe(0);
+  });
+
+  // The server switches the folder off with the report, and this client goes by the settings it has read.
+  // When the read that followed failed, the next look found the switch on with no folder kept, and made
+  // the folder the seller had just removed.
+  test('Is not made again when the settings could not be read after it was forgotten', async () => {
+    haveFolder(['701']);
+    remember(701);
+    delete telegram[FOLDER_ID];
+    // What this client remembers of the settings, apart from what the server has
+    const remembered = { folder_enabled: true };
+    mocks.getServerSettings.mockImplementation(() => ({ ...remembered }));
+    mocks.noteSettingsChange.mockImplementation((change: Partial<typeof remembered>) => {
+      Object.assign(remembered, change);
+    });
+    // The server does not answer the read
+    mocks.refreshServerState.mockResolvedValue(undefined);
+
+    const { getFolderState } = await start();
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(settings.folder_enabled).toBe(false);
+    expect(mocks.noteSettingsChange).toHaveBeenCalledWith({ folder_enabled: false });
+    expect(mocks.noteSettingsChange.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.refreshServerState.mock.invocationCallOrder[0]);
+
+    await refresh();
+    await vi.advanceTimersByTimeAsync(NO_ROOM_RETRY_MS);
+    await refresh();
+
+    expect(getCallCount('createGbChatFolder')).toBe(0);
+    expect(telegram[FOLDER_ID]).toBeUndefined();
+    expect(getFolderState()).toEqual({ status: 'off' });
   });
 
   test('Is kept when the second look finds it', async () => {

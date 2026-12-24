@@ -14,6 +14,7 @@ import { FOLDER_TITLE } from './ui/labels';
 import { fetchFolder, updateFolder } from './backend';
 import { selectIsGbBot } from './bots';
 import { selectChatListDate } from './chatDate';
+import { getElapsed } from './elapsed';
 import { getErrorText } from './errors';
 import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
 import { showFolderChange } from './folderShow';
@@ -21,7 +22,9 @@ import { setGbFolderView } from './folderView';
 import { addJournalEntry } from './journal';
 import { addOnlineListener, getIsOnline } from './lifecycle';
 import { logGb } from './log';
-import { addServerStateListener, getServerSettings, refreshServerState } from './serverState';
+import {
+  addServerStateListener, getServerSettings, noteSettingsChange, refreshServerState,
+} from './serverState';
 import { addFolderViewRemoteListener, getJwt } from './storage';
 
 // The folder of the answers: a chat folder in the seller's Telegram with the bot pinned and every dialog the
@@ -40,6 +43,14 @@ const FLUSH_DELAY_MS = 20000;
 // A folder that is not in the list of Telegram is looked for once more before it is taken for removed
 const RECHECK_DELAY_MS = 30000;
 const TOO_MANY_FOLDERS_ERROR = 'DIALOG_FILTERS_TOO_MUCH';
+const MINUTE_MS = 60000;
+// How long the folder is not asked for again after Telegram has had no room for one more. A seller
+// without Premium has ten folders at most, and one who has them all had Telegram asked for the eleventh
+// after every answer and every few minutes, all day. Room appears when he removes a folder of his, which
+// is seen at once, or gets Premium, which is found out by the next try.
+const NO_ROOM_RETRY_MS = 60 * MINUTE_MS;
+// And after any other failure to make it, one after another; after the last of them, that long every time
+const MAKE_RETRY_DELAYS_MS = [5 * MINUTE_MS, 15 * MINUTE_MS, 30 * MINUTE_MS];
 // The icon of the folder. Telegram keeps an emoji for it, and an app that shows icons of folders draws
 // the emoji its own way, out of a short list it has pictures for: this one is a speech bubble with a
 // check mark in Telegram for macOS, a speech bubble with a dot in Telegram Desktop and a plain speech
@@ -74,6 +85,17 @@ type MadeFolder = {
   isNew: boolean;
 };
 
+// The folder could not be made
+type MakeRefusal = {
+  status: FolderStatus;
+  // Device clock in milliseconds
+  date: number;
+  // How many folders the seller had then
+  folderCount: number;
+  // How many times in a row it could not be made
+  tries: number;
+};
+
 const listeners = new Set<NoneToVoidFunction>();
 
 let isRunning = false;
@@ -96,6 +118,8 @@ let suspect: { folderId: number; isSwitchedOn: boolean } | undefined;
 let reportQueue: Promise<unknown> = Promise.resolve();
 // The chats of the last answer of the server that the folder of Telegram does not name
 let movedOut: { source?: GbFolder; ids: Set<string> } = { ids: new Set() };
+// The last try to make the folder, when it came to nothing
+let makeRefusal: MakeRefusal | undefined;
 
 // The settings are read at the start, every few minutes and after every save, the seller's switch among them
 addServerStateListener(() => {
@@ -132,6 +156,7 @@ export function stopFolder() {
   kept = undefined;
   wasEnabled = undefined;
   suspect = undefined;
+  makeRefusal = undefined;
   setState({ status: 'waiting' });
 }
 
@@ -182,9 +207,10 @@ export function noteFolderEdited() {
   if (isRunning) requestSync();
 }
 
-// Fed by the `apiUpdate` router. A folder removed in another app of the seller is noticed at once.
+// Fed by the `apiUpdate` router. A folder removed in another app of the seller is noticed at once: the
+// folder of the answers, or any folder while this client waits for room to make its own.
 export function handleFolderUpdate(folderId: number, hasFolder: boolean) {
-  if (isRunning && !hasFolder && kept?.folder_id === folderId) requestSync();
+  if (isRunning && !hasFolder && (kept?.folder_id === folderId || makeRefusal)) requestSync();
 }
 
 // The server learns about the dialog before the folder of Telegram does. A tab closed in between leaves
@@ -258,6 +284,8 @@ async function sync(currentRunId: number) {
   const isEnabled = folderSetting === true;
   const isSwitchedOn = isEnabled && wasEnabled === false;
   wasEnabled = isEnabled;
+  // A seller who switches the folder off and on again asks for it anew
+  if (!isEnabled) makeRefusal = undefined;
 
   // The server knows no folders, or nobody has asked the seller yet: there is nothing kept to look at
   if (folderSetting === undefined || folderSetting === 'unasked') {
@@ -310,6 +338,10 @@ async function sync(currentRunId: number) {
       pendingIds.clear();
       showFolder(currentUserId);
       setState({ status: 'off' });
+      // The server has switched the folder off with that report, and this client goes by the settings
+      // it has read. The read below may fail: left to it alone, the next look found the switch on, as
+      // it had been, with no folder kept, and made the folder the seller had just removed.
+      noteSettingsChange({ folder_enabled: false });
       // The window of the module shows the switch as the server has it now
       await refreshServerState();
       return;
@@ -326,8 +358,20 @@ async function sync(currentRunId: number) {
   }
 
   if (kept.folder_id === undefined) {
+    const folderCount = Object.keys(telegram.byId).length;
+    // What could not be done a while ago is not tried with every answer and every look at the settings
+    if (getIsMakingHeld(folderCount, isSwitchedOn)) return;
+
     const made = await makeFolder(telegram.byId, currentUserId);
-    if (currentRunId !== runId || !made) return;
+    if (currentRunId !== runId) return;
+    if (!made) {
+      // `makeFolder` has said why, in the state
+      makeRefusal = {
+        status: state.status, date: Date.now(), folderCount, tries: (makeRefusal?.tries ?? 0) + 1,
+      };
+      return;
+    }
+    makeRefusal = undefined;
 
     kept = await report({ folder_id: made.id });
     if (currentRunId !== runId) return;
@@ -496,24 +540,54 @@ async function makeFolder(foldersById: Record<number, ApiChatFolder>, userId: st
   return { id, folder, isNew: true };
 }
 
-// Whether the folder Telegram has under the kept id is still the one of the answers: it has the name or
-// the bot, or the chats the server keeps for the folder are no fewer in it than the chats the server has
-// not heard of. One chat in common is not enough: the server keeps the chats the seller has put into the
-// folder too, and a chat the seller cares for may well be in another folder of theirs. A pinned chat the
-// server does not keep counts for neither side: the service does not report the pinned ones.
+// Whether the making of the folder is put off: it could not be made a while ago, and nothing says that
+// it can be now. The seller has made room for it when he has fewer folders than he had then.
+function getIsMakingHeld(folderCount: number, isSwitchedOn: boolean) {
+  if (!makeRefusal || isSwitchedOn || folderCount < makeRefusal.folderCount) return false;
+
+  const delay = makeRefusal.status === 'noRoom'
+    ? NO_ROOM_RETRY_MS
+    : MAKE_RETRY_DELAYS_MS[Math.min(makeRefusal.tries, MAKE_RETRY_DELAYS_MS.length) - 1];
+
+  return getElapsed(makeRefusal.date) < delay;
+}
+
+// Whether the folder Telegram has under the kept id is still the one of the answers, and not a folder
+// the seller has made since he removed that one: the apps of Telegram give a new folder the first free id.
+//
+// The name tells it: the folder is made with it, and never had another. A folder the seller has renamed
+// is known by its chats. The server marks the chats the folder named when this client looked at it
+// last, and the folder is the same one while at least half of them are still in it, and the chats the
+// server keeps are no fewer in it than the chats it has not heard of. A pinned chat the server does not
+// keep counts for neither side: the service does not report the pinned ones.
+//
+// So is a folder with the bot pinned in it, as this client pins it, and no chat the server has not heard
+// of beside it, however few of the marked chats are left. A seller who clears most of his folder in one
+// go, on its own screen here or in any other app, leaves it so, and so does one who takes out the only
+// dialog there was. By the count alone that folder was taken for removed: the server forgot it with its
+// whole list and switched the folder off, while it stood in Telegram with the bot on top.
+//
+// It used to be enough that a bot of the module was anywhere in the folder, or that the chats the
+// server keeps, the ones moved out long ago included, were the most of it. A seller's own folder of bots,
+// or of the buyers he deals with, passed for the folder of the answers: every dialog answered in was put
+// there, and its oldest chats were moved out when it was full. The bot tells the folder only when the
+// server has no chat to know it by, and only pinned, as this client pins it.
 function getIsAnswersFolder(folder: ApiChatFolder, keptFolder: GbFolder) {
   if (folder.title.text === FOLDER_TITLE) return true;
 
   const global = getGlobal();
   const pinnedIds = new Set(folder.pinnedChatIds);
-  const chatIds = Array.from(new Set([...pinnedIds, ...folder.includedChatIds]));
-  if (chatIds.some((id) => selectIsGbBot(global, id))) return true;
+  const namedIds = new Set([...pinnedIds, ...folder.includedChatIds]);
+  const markedIds = keptFolder.chats.filter((chat) => chat.in_telegram).map((chat) => String(chat.chat_id));
+  if (!markedIds.length) return Array.from(pinnedIds).some((id) => selectIsGbBot(global, id));
 
   const keptIds = new Set(keptFolder.chats.map((chat) => String(chat.chat_id)));
-  const keptCount = chatIds.filter((id) => keptIds.has(id)).length;
-  const unknownCount = chatIds.filter((id) => !keptIds.has(id) && !pinnedIds.has(id)).length;
+  const stayedCount = markedIds.filter((id) => namedIds.has(id)).length;
+  const keptCount = Array.from(namedIds).filter((id) => keptIds.has(id)).length;
+  const unknownCount = Array.from(namedIds).filter((id) => !keptIds.has(id) && !pinnedIds.has(id)).length;
+  if (!unknownCount && Array.from(pinnedIds).some((id) => selectIsGbBot(global, id))) return true;
 
-  return keptCount > 0 && keptCount >= unknownCount;
+  return stayedCount * 2 >= markedIds.length && keptCount >= unknownCount;
 }
 
 function selectPeerKey(global: GlobalState, chatId: string) {
