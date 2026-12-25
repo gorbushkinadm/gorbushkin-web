@@ -13,8 +13,11 @@ export type GbClientConfig = {
   autoreply: {
     // Off when the server answers for nobody, and also for a seller it hands out no answer to
     enabled: boolean;
-    // The server hands out no answer to this seller: its list of such sellers names the account
+    // The server hands out no answer to this seller: its list of such sellers names the account, or the
+    // answers are paid for there and the seller's paid access is not in force
     denied?: boolean;
+    // It is the latter: paying in the bot gives the answers back
+    unpaid?: boolean;
     // Whether the seller may answer with one text of their own (`autoreply_mode` of the settings)
     one_text_allowed?: boolean;
     min_interval_seconds: number;

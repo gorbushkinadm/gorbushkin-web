@@ -553,6 +553,23 @@ describe('Bar over the page', () => {
     expect(extraAction).toBe('pausedUntil' in change ? 'check' : undefined);
   });
 
+  // The payment is what gives the answers back, so the switch of the seller is not named and there is no button.
+  // The config says "denied" as well, for the clients that do not know the word.
+  test.each([
+    ['his own switch is on', {}],
+    ['his own switch is off', { settings: PAUSED_BY_SELLER }],
+    ['the service is not up', { serviceStatus: 'offline' as ServiceStatus }],
+    ['another tab holds the connection', { serviceStatus: 'otherTab' as ServiceStatus }],
+  ])('Tells a seller who has to pay what gives the answers back, when %s', (_, change) => {
+    const config = { ...DENIED, autoreply: { ...DENIED.autoreply, unpaid: true } };
+
+    expect(getStatusBarStatus({ ...KNOWN, ...change, config })).toEqual({
+      tone: 'paused',
+      text: 'Автоматические ответы работают только на Pro-тарифе',
+      note: 'Подключить или продлить: /pay в боте',
+    });
+  });
+
   // The button writes to @SpamBot, so it stands only where the press can come to something
   test.each([
     ['a server that takes no word it did not ask for',

@@ -415,6 +415,20 @@ describe('Bar over the page', () => {
     expect(container.textContent).not.toContain('отвечено');
   });
 
+  test('Tells a seller who has to pay how to get the answers back, and offers nothing to press for it', async () => {
+    const { container } = await render({
+      config: { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false, denied: true, unpaid: true } },
+    });
+    await waitForPage();
+
+    expect(getBar(container).textContent).toContain('Автоматические ответы работают только на Pro-тарифе');
+    expect(getBar(container).textContent)
+      .toContain('Подключить или продлить: /pay в боте · За последний час отвечено на 32 запроса');
+    expect(getButton(container, 'Пауза')).toBeUndefined();
+    expect(getButton(container, 'Включить')).toBeUndefined();
+    expect(getButton(container, 'Журнал')).toBeDefined();
+  });
+
   test('Says the same in a tab that does not send the answers, and names the tab under the line', async () => {
     const { container } = await render({ isMasterTab: false });
     await waitForPage();

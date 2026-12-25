@@ -14,6 +14,7 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 // While the seller keeps the answers switched off, the settings are read this often. The switch is also
 // turned outside the client, by the button under a message of the bot, and a client that is switched off
 // asks the server for nothing that would tell it so: it would start answering minutes after the press.
+// So is the config of a seller the answers wait for payment of: he pays in the bot as well.
 // A client on a pause of Telegram is as silent, and hears of a switch turned off within the five minutes.
 const OFF_REFRESH_INTERVAL_MS = 60 * 1000;
 // How long the first answer of the server is waited for before the page says that it has none. Until
@@ -142,25 +143,30 @@ export function stopServerState() {
   resetServerState();
 }
 
-// Only a switch that is the seller's own is watched: answers the server has taken away are not given back
-// by a button, and whoever has them on hears of every change from the requests of the answers themselves.
-// The settings alone are read, and nobody is told while the switch stays off: a refresh tells every
-// listener, and the folder of the answers then asks the server and Telegram about itself, once a minute
-// for as long as the page of a seller who answers nobody stays open.
+// Only what the seller can turn himself is watched, his switch or his payment: answers the server has taken
+// away are given back by neither, and whoever has them on hears of every change from the requests of the
+// answers themselves. One thing alone is read, and nobody is told while it stays as it was: a refresh tells
+// every listener, and the folder of the answers then asks the server and Telegram about itself, once a
+// minute for as long as the page of a seller who answers nobody stays open.
 async function refreshWhileOff() {
-  if (!config?.autoreply.enabled || config.autoreply.denied || !settings || settings.autoreply_enabled) return;
+  if (!config || !settings) return;
+
+  const { enabled: isAllowed, denied: isDenied, unpaid: isUnpaid } = config.autoreply;
+  if (!isUnpaid && (!isAllowed || isDenied || settings.autoreply_enabled)) return;
 
   const currentRefreshId = refreshId;
   try {
-    const fresh = await fetchClientSettings();
+    const isStillOff = isUnpaid
+      ? (await fetchClientConfig()).autoreply.unpaid
+      : !(await fetchClientSettings()).autoreply_enabled;
     // A refresh has told what there is to tell meanwhile, or the service has stopped
-    if (currentRefreshId !== refreshId || !fresh.autoreply_enabled) return;
+    if (currentRefreshId !== refreshId || isStillOff) return;
   } catch (err) {
-    logGb('Settings read failed', err);
+    logGb('Server state read failed', err);
     return;
   }
 
-  // The switch has turned: everything is read anew, and everybody is told
+  // The switch has turned, or the payment has come: everything is read anew, and everybody is told
   void refreshServerState();
 }
 

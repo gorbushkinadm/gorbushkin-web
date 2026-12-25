@@ -77,6 +77,10 @@ export const MODULE_VIEW_TITLES: Record<ModuleView, string> = {
 export const NO_SETTINGS_HINT = 'Настройки ещё не получены с сервера.';
 // A seller the server hands out no answer to. Nothing here turns the answers on, so the bar has no button.
 export const AUTOREPLY_DENIED_TEXT = 'Автоматические ответы для вашего аккаунта отключены';
+// A seller who has to pay for them first. The payment is made in the bot, and the answers come back with it,
+// so there is no button here either. The tariff and the command are named as the bot names them.
+export const AUTOREPLY_UNPAID_TEXT = 'Автоматические ответы работают только на Pro-тарифе';
+export const AUTOREPLY_UNPAID_NOTE = 'Подключить или продлить: /pay в боте';
 // What an answer is made of, for the sellers the server lets choose
 export const ANSWER_MODE_TITLE = 'Что отправлять';
 export const ANSWER_MODE_LABELS: Record<GbAutoreplyMode, string> = {
@@ -337,7 +341,9 @@ export function getStatusBarStatus({
       ? { tone: 'problem', text: 'Сервер автоответов не отвечает' }
       : { tone: 'waiting', text: 'Настройки ещё не получены с сервера' };
   }
-  // Before the server's own switch: the config of such a seller says "off" as well, and the reason is theirs
+  // Before the server's own switch: the config of such a seller says "off" as well, and the reason is theirs.
+  // One who has to pay is denied the answers too, and is told what gives them back.
+  if (config.autoreply.unpaid) return { tone: 'paused', text: AUTOREPLY_UNPAID_TEXT, note: AUTOREPLY_UNPAID_NOTE };
   if (config.autoreply.denied) return { tone: 'paused', text: AUTOREPLY_DENIED_TEXT };
   if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
   if (!settings.autoreply_enabled) {

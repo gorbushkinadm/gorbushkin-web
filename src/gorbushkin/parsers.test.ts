@@ -275,8 +275,16 @@ describe('Client config parsing', () => {
     expect(parseClientConfig(config)).toEqual(config);
   });
 
-  test.each([false, undefined, 1, 'true'])('Reads %j as "no" to both, as a server with no lists says', (value) => {
-    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, denied: value, one_text_allowed: value } };
+  test('Keeps that the seller is denied the answers for want of payment', () => {
+    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false, denied: true, unpaid: true } };
+
+    expect(parseClientConfig(config)).toEqual(config);
+  });
+
+  test.each([false, undefined, 1, 'true'])('Reads %j as "no" to each, as a server that knows none says', (value) => {
+    const config = {
+      ...CONFIG, autoreply: { ...CONFIG.autoreply, denied: value, unpaid: value, one_text_allowed: value },
+    };
 
     expect(parseClientConfig(config)).toEqual(CONFIG);
   });

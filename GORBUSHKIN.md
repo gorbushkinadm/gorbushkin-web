@@ -281,6 +281,14 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   "Автоматические ответы для вашего аккаунта отключены" and has no button: nothing in the client turns
   them on. The server answers `denied` to such a seller's sign of life and claims, and the client then
   asks for nothing for a minute, as it does when the answers are off for everybody.
+- A server that answers only for the sellers who pay for the bot (`IS_CLIENT_AUTOREPLY_ACCESS_FREE=0`
+  there) denies the answers to a seller whose paid access is not in force, and says why in the config
+  (`autoreply.unpaid`, with `denied` beside it for the older builds). The line then reads "Автоматические
+  ответы работают только на Pro-тарифе", with "Подключить или продлить: /pay в боте" under it, and there is
+  no button either: the payment is made in the bot, and the answers come back with it. The seller's own
+  switch stays as it was. The tab of the service reads the config every minute meanwhile
+  (`refreshWhileOff` in `serverState.ts`) and nothing else, so the answers go on within a minute of the
+  payment, with the question about what came while nobody was answering.
 - After a reload the bar says what the server said last until its answer comes. The config and the
   settings are kept in the browser for the account (`gb:config:<id>`, `gb:settings:<id>`), and
   `getServerSnapshot` (`ui/moduleState.ts`) gives them as `keptConfig` and `keptSettings` only while the

@@ -37,6 +37,8 @@ vi.mock('./storage', () => ({
 }));
 
 const CONFIG = { autoreply: { enabled: true }, ingest: { allowed: true } };
+// The answers are paid for, and the seller has not paid
+const UNPAID = { autoreply: { enabled: false, denied: true, unpaid: true }, ingest: { allowed: true } };
 // How long the first answer is waited for before the page says that it has none
 const AWAIT_MS = 5000;
 const SETTINGS = { autoreply_enabled: true, ingest_enabled: false };
@@ -162,6 +164,57 @@ describe('Server state', () => {
 
     await vi.advanceTimersByTimeAsync(4 * OFF_REFRESH_INTERVAL_MS);
     expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(1);
+  });
+
+  // The bot promises that the answers go on by themselves once he has paid. They used to be given back
+  // with the read every five minutes, and the client of a seller who had just paid was silent till then.
+  test.each([
+    ['whose switch is on', SETTINGS],
+    ['whose switch is off', { ...SETTINGS, autoreply_enabled: false }],
+  ])('Reads every minute whether a seller has paid, one %s', async (_, settings) => {
+    const { startServerState, getServerConfig, listener } = await load();
+    mocks.fetchClientConfig.mockResolvedValue(UNPAID);
+    mocks.fetchClientSettings.mockResolvedValue(settings);
+    startServerState();
+    await flush();
+    expect(getServerConfig()).toEqual(UNPAID);
+    listener.mockClear();
+
+    // Not yet: the config alone was read, and nobody was told
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+
+    // Paid: everything is read anew, and told
+    mocks.fetchClientConfig.mockResolvedValue(CONFIG);
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(getServerConfig()).toEqual(CONFIG);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(4);
+    expect(mocks.fetchClientSettings).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalled();
+
+    // From then on the config is read as seldom as anybody's
+    await vi.advanceTimersByTimeAsync(2 * OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(4);
+  });
+
+  test('A read of the config that fails while the payment is waited for changes nothing', async () => {
+    const { startServerState, getServerConfig, listener } = await load();
+    mocks.fetchClientConfig.mockResolvedValue(UNPAID);
+    startServerState();
+    await flush();
+    listener.mockClear();
+
+    mocks.fetchClientConfig.mockRejectedValueOnce(new Error('502'));
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(getServerConfig()).toEqual(UNPAID);
+    expect(listener).not.toHaveBeenCalled();
+
+    // And the next minute it is read again
+    await vi.advanceTimersByTimeAsync(OFF_REFRESH_INTERVAL_MS);
+    expect(mocks.fetchClientConfig).toHaveBeenCalledTimes(3);
   });
 
   test('Stops reading every minute with the service', async () => {

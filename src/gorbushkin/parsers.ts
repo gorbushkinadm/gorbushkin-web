@@ -48,7 +48,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
 
   const {
     enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds, protocol,
-    denied: isDenied, one_text_allowed: isOneTextAllowed,
+    denied: isDenied, unpaid: isUnpaid, one_text_allowed: isOneTextAllowed,
   } = value.autoreply;
   const {
     allowed: isIngestAllowed, interval_seconds: intervalSeconds, max_batch: maxBatch, resync_seconds: resyncSeconds,
@@ -65,8 +65,9 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
     ...(isPositiveInteger(value.server_time) && { server_time: value.server_time }),
     autoreply: {
       enabled: isAutoreplyEnabled,
-      // A server that keeps no such lists says nothing, which is "no" to both
+      // A server that knows nothing of these says nothing, which is "no" to each
       ...(isDenied === true && { denied: true }),
+      ...(isUnpaid === true && { unpaid: true }),
       ...(isOneTextAllowed === true && { one_text_allowed: true }),
       min_interval_seconds: minIntervalSeconds,
       max_age_seconds: maxAgeSeconds,
