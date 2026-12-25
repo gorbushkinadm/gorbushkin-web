@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { FolderState } from '../folder';
-import type { GbClientConfig, GbClientSettings } from '../types';
+import type { GbClientConfig, GbClientSettings, GbClientUser } from '../types';
 
 import {
   ANSWER_MARK_SIGN,
@@ -12,7 +12,15 @@ import {
   formatClock,
   formatDateTime,
   formatJournalTime,
+  formatUserDay,
+  formatUserMoment,
   getCheckResultLabel,
+  getClientUserAnswers,
+  getClientUserName,
+  getClientUsersErrorLabel,
+  getClientUsersHint,
+  getClientUsersSummary,
+  getClientUserTodayLabel,
   getConsentText,
   getDeviceClockWarning,
   getFolderStatusLabel,
@@ -374,6 +382,106 @@ describe('Journal', () => {
     // Past midnight in Moscow is the next day there
     expect(formatJournalTime(Date.parse('2026-11-27T21:30:00Z'))).toBe('00:30:00 28.11');
     expect(JOURNAL_TIME_TITLE).toBe('Время, мск');
+  });
+});
+
+describe('List of the users of the client', () => {
+  const NOW = Date.parse('2026-12-25T12:00:00Z');
+  const USER: GbClientUser = {
+    telegram_user_id: 1001,
+    first_name: 'Иван',
+    last_name: 'Петров',
+    username: 'ivan',
+    online: true,
+    seen_at: NOW / 1000,
+    first_seen_at: NOW / 1000,
+    paid: false,
+    autoreply: { enabled: true },
+    sent_today: 0,
+  };
+
+  test('Names a user by what is known of them', () => {
+    expect(getClientUserName(USER)).toBe('Иван Петров');
+    expect(getClientUserName({ ...USER, last_name: '' })).toBe('Иван');
+    expect(getClientUserName({ ...USER, first_name: '', last_name: '' })).toBe('@ivan');
+    expect(getClientUserName({ ...USER, first_name: '', last_name: '', username: '' })).toBe('id 1001');
+  });
+
+  test('Tells whether the answers are on, and what keeps them from going out', () => {
+    const pausedUntil = Date.parse('2026-12-25T15:30:00Z') / 1000;
+
+    expect(getClientUserAnswers(USER, NOW)).toEqual({ tone: 'going', text: 'Включены' });
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: false, reason: 'disabled' } }, NOW))
+      .toEqual({ tone: 'off', text: 'Выключены' });
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'schedule' } }, NOW))
+      .toEqual({ tone: 'waiting', text: 'Включены', note: 'не идут: вне расписания' });
+    expect(getClientUserAnswers({
+      ...USER, autoreply: { enabled: true, reason: 'paused', paused_until: pausedUntil },
+    }, NOW)).toEqual({ tone: 'waiting', text: 'Включены', note: 'не идут: пауза Telegram до 18:30 25.12' });
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'away' } }, NOW).note)
+      .toBe('не идут: клиент не на связи');
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'unpaid' } }, NOW).note)
+      .toBe('не идут: нет Pro-тарифа');
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'server_disabled' } }, NOW).note)
+      .toBe('не идут: выключены на сервере для всех');
+    // A word of a newer server
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'other' } }, NOW).note).toBe('не идут');
+  });
+
+  // His own switch may be on, and means nothing
+  test.each([true, false])('Tells a user the server denies the answers to, with his switch %s', (isEnabled) => {
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: isEnabled, reason: 'denied' } }, NOW))
+      .toEqual({ tone: 'off', text: 'Запрещены', note: 'в списке запрещённых на сервере' });
+  });
+
+  test('A switch that is off is told first, when the server has the answers off for everybody', () => {
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: false, reason: 'server_disabled' } }, NOW))
+      .toEqual({ tone: 'off', text: 'Выключены' });
+  });
+
+  test('Counts the list in one line', () => {
+    expect(getClientUsersSummary([
+      USER,
+      { ...USER, autoreply: { enabled: true, reason: 'schedule' } },
+      { ...USER, online: false, autoreply: { enabled: true, reason: 'away' } },
+      { ...USER, online: false, autoreply: { enabled: false, reason: 'disabled' } },
+      { ...USER, online: false, autoreply: { enabled: true, reason: 'denied' } },
+    ], NOW)).toBe('Всего: 5, онлайн: 2. Автоответы включены: 3, идут сейчас: 1.');
+  });
+
+  test('Counts the answers of the day, and says nothing of a day without any', () => {
+    expect(getClientUserTodayLabel({ ...USER, sent_today: 12 })).toBe('сегодня: 12');
+    expect(getClientUserTodayLabel(USER)).toBeUndefined();
+  });
+
+  test('Says what "online" is, by what the server goes by', () => {
+    expect(getClientUsersHint(180))
+      .toBe('Онлайн — клиент открыт и обращался к серверу за последние 3 минуты. Время везде московское.');
+    expect(getClientUsersHint(60)).toContain('за последнюю 1 минуту');
+    expect(getClientUsersHint(301)).toContain('за последние 6 минут.');
+  });
+
+  test('Tells why there is no list', () => {
+    expect(getClientUsersErrorLabel(403, 'the list is for the admins'))
+      .toBe('Список пользователей доступен только администраторам.');
+    expect(getClientUsersErrorLabel(401, 'Not bound')).toBe('Бот не подключён.');
+    expect(getClientUsersErrorLabel(0, 'Failed to fetch'))
+      .toBe('Сервер не ответил. Список обновится, когда он ответит.');
+    expect(getClientUsersErrorLabel(500, 'internal error')).toBe('Не удалось получить список: internal error');
+  });
+
+  test('Writes its moments by the clock of Moscow, and names the year of another one', () => {
+    expect(formatUserMoment(Date.parse('2026-12-25T11:05:07Z'), NOW)).toBe('14:05 25.12');
+    expect(formatUserMoment(Date.parse('2025-12-25T11:05:07Z'), NOW)).toBe('14:05 25.12.2025');
+    // The new year comes to Moscow three hours before it does to the clock of the server
+    const newYear = Date.parse('2026-12-31T21:31:00Z');
+    expect(formatUserMoment(Date.parse('2026-12-31T21:30:00Z'), newYear)).toBe('00:30 01.01');
+    expect(formatUserMoment(Date.parse('2026-12-31T20:30:00Z'), newYear)).toBe('23:30 31.12.2026');
+  });
+
+  test('Writes a day with its year', () => {
+    expect(formatUserDay(Date.parse('2026-12-02T09:00:00Z'))).toBe('02.12.2026');
+    expect(formatUserDay(Date.parse('2026-12-31T21:30:00Z'))).toBe('01.01.2027');
   });
 });
 

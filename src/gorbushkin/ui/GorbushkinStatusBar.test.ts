@@ -637,6 +637,44 @@ describe('Bar over the page', () => {
     expect(container.querySelector('.module-window')!.classList.contains(view)).toBe(true);
   });
 
+  test('Offers the list of the users of the client to an admin alone', async () => {
+    const { container } = await render({ config: { ...CONFIG, is_admin: true } });
+
+    const link = getButton(container, 'Список пользователей')!;
+    expect(Array.from(getBar(container).querySelectorAll('button')).map((button) => button.textContent)).toEqual([
+      'Пауза', 'Расписание', 'Журнал', 'Настройки', 'Список пользователей',
+    ]);
+    // A narrow bar has a sign in place of the words, and the link is still told by them
+    expect(link.getAttribute('aria-label')).toBe('Список пользователей');
+    expect(link.querySelector('svg')).not.toBeNull();
+
+    link.click();
+
+    await vi.waitFor(() => expect(container.querySelector('.module-window.users')).not.toBeNull());
+    expect(link.getAttribute('aria-current')).toBe('true');
+  });
+
+  test('Shows nobody else that there is such a list', async () => {
+    const { container } = await render();
+
+    expect(getButton(container, 'Список пользователей')).toBeUndefined();
+    expect(container.innerHTML).not.toContain('Список пользователей');
+  });
+
+  test('Has the link of the admin from the first drawing after a reload, by what the server said last', async () => {
+    const { container, endWait } = await render({
+      config: { ...CONFIG, is_admin: true }, isAwaited: true, keptConfig: { ...CONFIG, is_admin: true },
+      keptSettings: SETTINGS,
+    });
+
+    expect(getButton(container, 'Список пользователей')).toBeDefined();
+
+    endWait(true);
+
+    await vi.waitFor(() => expect(getButton(container, 'Пауза')).toBeDefined());
+    expect(getButton(container, 'Список пользователей')).toBeDefined();
+  });
+
   test('Changes what the open window shows from another link, without closing it', async () => {
     const { container } = await render();
 

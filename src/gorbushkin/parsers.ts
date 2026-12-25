@@ -8,6 +8,9 @@ import {
   type GbClaimResponse,
   type GbClientConfig,
   type GbClientSettings,
+  type GbClientUser,
+  type GbClientUserReason,
+  type GbClientUsers,
   type GbDaySchedule,
   type GbFolder,
   type GbFolderChat,
@@ -30,6 +33,11 @@ const CLAIM_REASONS = new Set<string>([
   'server_disabled', 'denied', 'disabled', 'schedule', 'paused', 'none', 'not_found', 'missed', 'spam_check',
 ] satisfies GbClaimReason[]);
 const UNKNOWN_REASON = 'other' satisfies GbClaimReason;
+// The same for what the admins are told of a user
+const CLIENT_USER_REASONS = new Set<string>([
+  'server_disabled', 'denied', 'disabled', 'unpaid', 'paused', 'schedule', 'away',
+] satisfies GbClientUserReason[]);
+const UNKNOWN_USER_REASON = 'other' satisfies GbClientUserReason;
 
 // Server answers and cached copies are checked before use: the server is developed separately,
 // and a cache can outlive a format change
@@ -63,6 +71,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
 
   return {
     ...(isPositiveInteger(value.server_time) && { server_time: value.server_time }),
+    ...(value.is_admin === true && { is_admin: true }),
     autoreply: {
       enabled: isAutoreplyEnabled,
       // A server that knows nothing of these says nothing, which is "no" to each
@@ -284,6 +293,61 @@ export function parseAutoreplyStats(value: unknown): GbAutoreplyStats | undefine
   if (!isNonNegativeNumber(sentLastHour) || !isNonNegativeNumber(sentToday)) return undefined;
 
   return { sent_last_hour: sentLastHour, sent_today: sentToday };
+}
+
+// The list is shown whole or not at all: one that has quietly lost somebody would be taken for the truth
+export function parseClientUsers(value: unknown): GbClientUsers | undefined {
+  if (!isRecord(value) || !Array.isArray(value.users) || !isPositiveInteger(value.online_seconds)) return undefined;
+
+  const users: GbClientUser[] = [];
+  for (const item of value.users) {
+    const user = parseClientUser(item);
+    if (!user) return undefined;
+
+    users.push(user);
+  }
+
+  return { online_seconds: value.online_seconds, users };
+}
+
+function parseClientUser(value: unknown): GbClientUser | undefined {
+  if (!isRecord(value) || !isRecord(value.autoreply)) return undefined;
+
+  const {
+    telegram_user_id: telegramUserId, first_name: firstName, last_name: lastName, username, online: isOnline,
+    seen_at: seenAt, first_seen_at: firstSeenAt, paid: isPaid, last_sent_at: lastSentAt, sent_today: sentToday,
+  } = value;
+  const { enabled: isEnabled, reason, paused_until: pausedUntil } = value.autoreply;
+  if (
+    !isPositiveInteger(telegramUserId) || typeof isOnline !== 'boolean' || typeof isEnabled !== 'boolean'
+    || !isPositiveInteger(seenAt) || !isPositiveInteger(firstSeenAt)
+  ) {
+    return undefined;
+  }
+
+  return {
+    telegram_user_id: telegramUserId,
+    first_name: typeof firstName === 'string' ? firstName : '',
+    last_name: typeof lastName === 'string' ? lastName : '',
+    username: typeof username === 'string' ? username : '',
+    online: isOnline,
+    seen_at: seenAt,
+    first_seen_at: firstSeenAt,
+    paid: isPaid === true,
+    autoreply: {
+      enabled: isEnabled,
+      ...(typeof reason === 'string' && reason && { reason: parseClientUserReason(reason) }),
+      ...(isPositiveInteger(pausedUntil) && { paused_until: pausedUntil }),
+    },
+    // `null` on the wire of one who has not answered anybody yet
+    ...(isPositiveInteger(lastSentAt) && { last_sent_at: lastSentAt }),
+    sent_today: isNonNegativeNumber(sentToday) ? sentToday : 0,
+  };
+}
+
+// Whatever the word is, the server says with it that the answers do not go out
+function parseClientUserReason(reason: string): GbClientUserReason {
+  return CLIENT_USER_REASONS.has(reason) ? reason as GbClientUserReason : UNKNOWN_USER_REASON;
 }
 
 function parseAutoreplyTask(value: unknown): GbAutoreplyTask | undefined {

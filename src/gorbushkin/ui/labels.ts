@@ -4,8 +4,8 @@ import type { BindingError } from '../binding';
 import type { FolderState } from '../folder';
 import type { GbJournalEntry } from '../journal';
 import type {
-  GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbMissedRequests,
-  GbPauseCause,
+  GbAutoreplyMode, GbAutoreplyStats, GbAutoreplyStatus, GbClientConfig, GbClientSettings, GbClientUser,
+  GbClientUserReason, GbMissedRequests, GbPauseCause,
 } from '../types';
 import { GB_MANUAL_CHECK_PROTOCOL } from '../types';
 
@@ -13,6 +13,7 @@ import { SCHEDULE_TIMEZONE } from '../schedule';
 
 export const SCHEDULE_CLOCK_TEXT = 'Расписание считается по московскому времени.';
 
+const SECOND_MS = 1000;
 const SECONDS_IN_MINUTE = 60;
 const MINUTES_IN_HOUR = 60;
 const MINUTE_MS = 60000;
@@ -22,6 +23,7 @@ const CLOCK_LEAD_NOTICE_MS = 2 * MINUTE_MS;
 const STATUS_NO_ANSWER = 0;
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_FORBIDDEN = 403;
 
 // Where the service of the module is, as seen from this tab
 export type ServiceStatus = 'active' | 'offline' | 'otherTab' | 'starting';
@@ -59,19 +61,21 @@ export const STATUS_BAR_CHECK_LABEL = 'Проверить';
 export const STATUS_BAR_CHECKING_LABEL = 'Проверяю…';
 export const SPAM_CHECK_TITLE = 'Ограничение Telegram';
 export const SPAM_CHECK_CLOSE_LABEL = 'Понятно';
-// The windows of the module, each behind a link of the bar
-export type ModuleView = 'schedule' | 'journal' | 'settings';
+// The windows of the module, each behind a link of the bar. The link of the users is for the admins.
+export type ModuleView = 'schedule' | 'journal' | 'settings' | 'users';
 
 export const MODULE_VIEW_LABELS: Record<ModuleView, string> = {
   schedule: 'Расписание',
   journal: 'Журнал',
   settings: 'Настройки',
+  users: 'Список пользователей',
 };
 // A link says one word in a bar that is all about the answers; a window says of what
 export const MODULE_VIEW_TITLES: Record<ModuleView, string> = {
   schedule: 'Расписание автоответов',
   journal: 'Журнал автоответов',
   settings: 'Настройки',
+  users: 'Список пользователей',
 };
 
 export const NO_SETTINGS_HINT = 'Настройки ещё не получены с сервера.';
@@ -127,6 +131,35 @@ export const ANSWER_MODE_SAVE_LABEL = 'Сохранить';
 export const ANSWER_MODE_SAVED_LABEL = 'Сохранено';
 // The hours are kept on the server, which has to know whose they are
 export const SCHEDULE_NOT_BOUND_HINT = 'Расписание появится, когда бот будет подключён.';
+
+// The list of the users of the client. What a fact is of is said by the title over its column, and on a
+// phone, where every user is a card, by the words before the fact.
+export const USERS_LOADING_LABEL = 'Загружаю список…';
+export const USERS_EMPTY_LABEL = 'В клиент ещё никто не входил.';
+export const USERS_NAME_TITLE = 'Пользователь';
+export const USERS_STATUS_TITLE = 'Статус';
+export const USERS_SEEN_TITLE = 'Последняя активность';
+// In a card, next to the status
+export const USERS_SEEN_LABEL = 'активность';
+export const USERS_ANSWERS_TITLE = 'Автоответы';
+export const USERS_LAST_ANSWER_TITLE = 'Последний автоответ';
+export const USERS_SINCE_TITLE = 'В клиенте с';
+export const USERS_ONLINE_LABEL = 'Онлайн';
+export const USERS_OFFLINE_LABEL = 'Офлайн';
+export const USERS_NO_ANSWERS_LABEL = 'ещё не было';
+// Paid access to the bot, by the name the bot gives it
+export const USERS_PAID_LABEL = 'Pro';
+export const USERS_PAID_TITLE = 'Действует Pro-тариф';
+// Answers that are on and do not go out at the moment. Told the same way whatever the reason is, so that
+// the eye finds them in the column.
+const USERS_WAITING_LABEL = 'не идут';
+const USERS_WAITING_REASONS: Partial<Record<GbClientUserReason, string>> = {
+  server_disabled: 'выключены на сервере для всех',
+  unpaid: 'нет Pro-тарифа',
+  paused: 'пауза Telegram',
+  schedule: 'вне расписания',
+  away: 'клиент не на связи',
+};
 
 // The seller has no switch for the forwarding: the service turns it on and off for everybody, and the
 // settings only tell what may leave the device
@@ -492,6 +525,67 @@ export function getSaveErrorLabel(status: number | undefined, message: string) {
   return `Не удалось сохранить: ${message}`;
 }
 
+export function getClientUserName({
+  first_name: firstName, last_name: lastName, username, telegram_user_id: id,
+}: GbClientUser) {
+  return [firstName, lastName].filter(Boolean).join(' ') || (username ? `@${username}` : `id ${id}`);
+}
+
+// Whether the answers of a user are on, by his own switch, and what keeps them from going out at the moment.
+// A user the server hands out no answers to is told apart: his switch may be on, and means nothing.
+export function getClientUserAnswers({ autoreply }: GbClientUser, now: number): {
+  tone: 'going' | 'waiting' | 'off';
+  text: string;
+  note?: string;
+} {
+  const { enabled: isEnabled, reason, paused_until: pausedUntil } = autoreply;
+  if (reason === 'denied') return { tone: 'off', text: 'Запрещены', note: 'в списке запрещённых на сервере' };
+  if (!isEnabled) return { tone: 'off', text: 'Выключены' };
+  if (!reason) return { tone: 'going', text: 'Включены' };
+
+  const until = pausedUntil ? ` до ${formatUserMoment(pausedUntil * SECOND_MS, now)}` : '';
+  const cause = USERS_WAITING_REASONS[reason];
+
+  return {
+    tone: 'waiting',
+    text: 'Включены',
+    note: cause ? `${USERS_WAITING_LABEL}: ${cause}${until}` : USERS_WAITING_LABEL,
+  };
+}
+
+export function getClientUserTodayLabel({ sent_today: sentToday }: GbClientUser) {
+  return sentToday ? `сегодня: ${sentToday}` : undefined;
+}
+
+// The list in one line. "On" are those the column calls so: not the ones the server denies the answers to.
+export function getClientUsersSummary(users: GbClientUser[], now: number) {
+  const online = users.filter((user) => user.online).length;
+  const tones = users.map((user) => getClientUserAnswers(user, now).tone);
+  const going = tones.filter((tone) => tone === 'going').length;
+  const on = tones.filter((tone) => tone !== 'off').length;
+
+  return `Всего: ${users.length}, онлайн: ${online}. Автоответы включены: ${on}, идут сейчас: ${going}.`;
+}
+
+// The server is told of no sign-out and of no closed tab. What it calls "online" is a client that has asked
+// it something lately, and the list says so: the word alone would promise that somebody is at the screen.
+export function getClientUsersHint(onlineSeconds: number) {
+  const minutes = Math.max(Math.ceil(onlineSeconds / SECONDS_IN_MINUTE), 1);
+  const period = `${pluralize(minutes, 'последнюю', 'последние', 'последние')} ${minutes} `
+    + pluralize(minutes, 'минуту', 'минуты', 'минут');
+
+  return `Онлайн — клиент открыт и обращался к серверу за ${period}. Время везде московское.`;
+}
+
+export function getClientUsersErrorLabel(status: number | undefined, message: string) {
+  if (status === STATUS_FORBIDDEN) return 'Список пользователей доступен только администраторам.';
+  if (status === STATUS_UNAUTHORIZED) return 'Бот не подключён.';
+  // The window asks again by itself
+  if (status === STATUS_NO_ANSWER) return 'Сервер не ответил. Список обновится, когда он ответит.';
+
+  return `Не удалось получить список: ${message}`;
+}
+
 // What happened, for a journal line
 export function getJournalEventLabel({ type }: Pick<GbJournalEntry, 'type'>) {
   if (type === 'autoreply') return 'Автоответ';
@@ -574,6 +668,31 @@ export function getRecipientsLabel(count: number) {
 // A moment of the journal by the clock of Moscow. A browser that does not know the zone shows its own.
 export function formatJournalTime(moment: number) {
   return formatMoscowTime(moment, true);
+}
+
+// A moment in the list of the users. The journal is of the last days; somebody may not have been here since
+// last year, and the year is then told.
+export function formatUserMoment(moment: number, now: number) {
+  const year = getMoscowYear(moment);
+
+  return year === getMoscowYear(now) ? formatMoscowTime(moment) : `${formatMoscowTime(moment)}.${year}`;
+}
+
+// "02.12.2026": the day alone, which is told once and for all
+export function formatUserDay(moment: number) {
+  const day = formatMoscowTime(moment).split(' ')[1];
+
+  return `${day}.${getMoscowYear(moment)}`;
+}
+
+function getMoscowYear(moment: number) {
+  const format = (timeZone?: string) => new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone }).format(moment);
+
+  try {
+    return format(SCHEDULE_TIMEZONE);
+  } catch {
+    return format();
+  }
 }
 
 // Every time the module names is a time of Moscow, as the hours of the answers are, and says so next to

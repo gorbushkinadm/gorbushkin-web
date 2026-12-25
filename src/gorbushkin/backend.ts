@@ -20,6 +20,7 @@ import {
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
+  parseClientUsers,
   parseFolder,
   parseIngestResponse,
   parseRecipientCount,
@@ -265,6 +266,12 @@ export async function reportAutoreplyResult(result: GbAutoreplyResult) {
 // A server that is older than the count answers 404
 export async function fetchAutoreplyStats() {
   return ensureParsed(parseAutoreplyStats(await request('/api/client/autoreply/stats')));
+}
+
+// Everybody who has signed in to the client. The server gives it to its admins (`is_admin` of the config)
+// and answers 403 to the rest.
+export async function fetchClientUsers() {
+  return ensureParsed(parseClientUsers(await request('/api/client/users')));
 }
 
 export async function fetchApprovedIngestChats(chatIds: number[]) {

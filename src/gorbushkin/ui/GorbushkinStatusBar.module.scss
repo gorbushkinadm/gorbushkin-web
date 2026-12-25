@@ -289,6 +289,21 @@
   }
 }
 
+// An admin has one link more, and the full words take a window as much wider
+.withUsers {
+  .statsFull {
+    @media (max-width: 1270px) {
+      display: none;
+    }
+  }
+
+  .statsShort {
+    @media (max-width: 1270px) {
+      display: inline;
+    }
+  }
+}
+
 // The buttons of the bar, at the end of the line of the state
 .actions {
   display: flex;
@@ -355,6 +370,13 @@
   align-items: center;
 }
 
+// The five links of an admin stand closer on the narrowest of phones
+.withUsers .links {
+  @media (max-width: 600px) {
+    gap: clamp(0.25rem, calc((100vw - 18.75rem) / 4), 1rem);
+  }
+}
+
 .link {
   cursor: pointer;
 
@@ -393,7 +415,14 @@
   align-items: center;
 }
 
-.externalIcon {
+// The list of the users of the client, which only an admin is offered
+.usersLink {
+  display: inline-flex;
+  align-items: center;
+}
+
+.externalIcon,
+.usersIcon {
   flex-shrink: 0;
 
   width: 0.875rem;
@@ -406,8 +435,31 @@
   stroke-width: 1.5;
 }
 
-// On a phone the four links share one line, and the name of the site does not fit next to the others:
-// a short word stands for it there
+// Its words are the longest of the row, and where the numbers would have no room next to them a sign of two
+// people stands for them
+.usersIcon {
+  width: 1.125rem;
+  height: 1.125rem;
+  stroke-width: 1.25;
+
+  @media (min-width: 851px) {
+    display: none;
+  }
+}
+
+// The line under a link goes under its words, and the sign has none
+.currentLink .usersIcon {
+  box-shadow: 0 0.25rem 0 -0.125rem currentcolor;
+}
+
+.usersFull {
+  @media (max-width: 850px) {
+    display: none;
+  }
+}
+
+// On a phone the links share one line, and the name of the site does not fit next to the others: a short
+// word stands for it there
 .siteFull {
   @media (max-width: 600px) {
     display: none;
@@ -417,6 +469,21 @@
 .siteShort {
   @media (min-width: 601px) {
     display: none;
+  }
+}
+
+// In a window not much wider than that, the short word leaves an admin the room for the numbers
+.withUsers {
+  .siteFull {
+    @media (max-width: 700px) {
+      display: none;
+    }
+  }
+
+  .siteShort {
+    @media (max-width: 700px) {
+      display: inline;
+    }
   }
 }
 

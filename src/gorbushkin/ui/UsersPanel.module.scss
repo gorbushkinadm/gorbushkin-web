@@ -1,0 +1,185 @@
+// The list of the users of the client: a table where the window has the room for its six columns, and a card
+// for each user where it has not.
+
+$narrow: 900px;
+
+.users {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) max-content max-content minmax(0, 1fr) max-content max-content;
+
+  margin-top: 1rem;
+
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+
+  @media (max-width: $narrow) {
+    display: block;
+  }
+}
+
+// A row is only the cells of that grid. As a card it has a line for the name, one for whether the user is
+// here and when he was, two where both do not fit, and one for each of the rest.
+.row {
+  display: contents;
+
+  @media (max-width: $narrow) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--color-borders);
+  }
+}
+
+// The room between the columns is inside the cells, so that the line over a row is not broken by it
+.cell {
+  min-width: 0;
+  padding: 0.5rem 1.25rem 0.5rem 0;
+  border-top: 1px solid var(--color-borders);
+  overflow-wrap: anywhere;
+
+  &:last-child {
+    padding-inline-end: 0;
+  }
+
+  @media (max-width: $narrow) {
+    padding: 0;
+    border-top: none;
+  }
+}
+
+.head {
+  .cell {
+    padding-block: 0 0.25rem;
+    border-top: none;
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+  }
+
+  @media (max-width: $narrow) {
+    display: none;
+  }
+}
+
+.who,
+.wholeLine {
+  @media (max-width: $narrow) {
+    flex-basis: 100%;
+  }
+}
+
+.name {
+  font-weight: var(--font-weight-medium);
+}
+
+// The same words as over the column, where there are no columns
+.label {
+  display: none;
+  color: var(--color-text-secondary);
+
+  @media (max-width: $narrow) {
+    display: inline;
+  }
+}
+
+// What is said in small letters under a fact, and in a card after it
+.note {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--color-text-secondary);
+
+  @media (max-width: $narrow) {
+    display: inline;
+    font-size: inherit;
+    line-height: inherit;
+
+    &::before {
+      content: ", ";
+    }
+  }
+}
+
+.who .note {
+  @media (max-width: $narrow) {
+    display: block;
+
+    &::before {
+      content: none;
+    }
+  }
+}
+
+.id {
+  white-space: nowrap;
+}
+
+.username {
+  cursor: pointer;
+
+  padding: 0;
+  border: none;
+
+  font: inherit;
+  color: var(--color-links);
+
+  background: none;
+
+  &:hover,
+  &:focus-visible {
+    text-decoration: underline;
+  }
+}
+
+.paid {
+  margin-inline-start: 0.375rem;
+  padding: 0 0.375rem;
+  border-radius: 0.5rem;
+
+  font-size: 0.6875rem;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.dot {
+  display: inline-block;
+
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.375rem;
+  border-radius: 50%;
+
+  background: var(--color-text-secondary);
+}
+
+.online {
+  background: var(--color-green);
+}
+
+// In a card these words follow others in their line
+.going,
+.waiting,
+.off {
+  @media (max-width: $narrow) {
+    text-transform: lowercase;
+  }
+}
+
+.going {
+  color: var(--color-text-green);
+}
+
+.waiting {
+  color: var(--color-text);
+}
+
+.off {
+  color: var(--color-text-secondary);
+}
+
+.hint {
+  margin-top: 0.25rem;
+}

@@ -10,9 +10,9 @@
   }
 }
 
-// The journal is lines of text, and in a window as narrow as the others most of them wrap. Where the screen
-// has the room, its window takes it. A phone has none to give: there the window is as wide as the screen
-// already.
+// The journal is lines of text, and in a window as narrow as the others most of them wrap; the list of the
+// users is a table of six columns. Where the screen has the room, their window takes it. A phone has none to
+// give: there the window is as wide as the screen already.
 .window.wide {
   @media (min-width: 601px) {
     :global(.modal-dialog) {

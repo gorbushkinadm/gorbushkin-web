@@ -565,3 +565,36 @@ describe('The list of those the one text has gone to', () => {
     await expect(clearRecipients()).rejects.toThrow();
   });
 });
+
+describe('The list of the users of the client', () => {
+  const USER = {
+    telegram_user_id: 1001, first_name: 'Иван', last_name: '', username: 'ivan', online: true, seen_at: 1798200000,
+    first_seen_at: 1796630400, paid: false, autoreply: { enabled: false, reason: 'disabled' }, sent_today: 0,
+  };
+
+  test('Is asked for with nothing but the token of the admin', async () => {
+    answerWith(JSON.stringify({ online_seconds: 180, users: [USER] }));
+    const { fetchClientUsers } = await import('./backend');
+
+    expect(await fetchClientUsers()).toEqual({ online_seconds: 180, users: [USER] });
+    expect(getSent()).toEqual({ url: 'https://api.example/api/client/users', method: 'GET', body: undefined });
+    expect(new Headers(fetchMock.mock.lastCall![1].headers).get('Authorization')).toBe('Bearer jwt');
+  });
+
+  // The word of a refusal alone takes no token away: the account is bound, and is no admin's
+  test('Is refused to whoever is no admin, who stays bound', async () => {
+    answerWith(JSON.stringify({ error: 'the list of the users is for the admins' }), 403);
+    const { fetchClientUsers } = await import('./backend');
+
+    await expect(fetchClientUsers()).rejects.toMatchObject({ status: 403 });
+    expect(storage.removeJwt).not.toHaveBeenCalled();
+    expect(storage.clearJwt).not.toHaveBeenCalled();
+  });
+
+  test('An answer that is no list is none', async () => {
+    answerWith(JSON.stringify({ users: 'many' }));
+    const { fetchClientUsers } = await import('./backend');
+
+    await expect(fetchClientUsers()).rejects.toMatchObject({ status: 0 });
+  });
+});

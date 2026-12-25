@@ -10,6 +10,10 @@ export type GbClientConfig = {
   // The clock of the server in seconds, as the answer left it. The hours of the answers are checked by
   // it, so the page counts them by it too (`clock.ts`). Absent from a server that tells none.
   server_time?: number;
+  // The account is one of the admins the server names: the bar offers him the list of the users of the
+  // client (`GbClientUsers`). Absent from a server that has no such list. Whom the list is given to the
+  // server decides by itself, with every request for it.
+  is_admin?: boolean;
   autoreply: {
     // Off when the server answers for nobody, and also for a seller it hands out no answer to
     enabled: boolean;
@@ -263,6 +267,43 @@ export type GbAutoreplyStats = {
   sent_last_hour: number;
   // Since midnight in Moscow, the clock the hours are read by
   sent_today: number;
+};
+
+// Why the answers of a user do not go out at the moment. `other` stands for a word of a newer server.
+export type GbClientUserReason = 'server_disabled' | 'denied' | 'disabled' | 'unpaid' | 'paused' | 'schedule'
+  | 'away' | 'other';
+
+// One who has signed in to the client, as the admins see him. The times are unix seconds.
+export type GbClientUser = {
+  telegram_user_id: number;
+  // Empty when the server knows none
+  first_name: string;
+  last_name: string;
+  username: string;
+  // A client of his is open now, and when one asked the server something last
+  online: boolean;
+  seen_at: number;
+  first_seen_at: number;
+  // His paid access to the bot is in force
+  paid: boolean;
+  autoreply: {
+    // His own switch
+    enabled: boolean;
+    // Absent while the answers go out
+    reason?: GbClientUserReason;
+    // With `paused` alone
+    paused_until?: number;
+  };
+  // Absent when no answer of his has ever gone out
+  last_sent_at?: number;
+  // Since midnight in Moscow
+  sent_today: number;
+};
+
+export type GbClientUsers = {
+  // How recent the last request of a client that is `online` is
+  online_seconds: number;
+  users: GbClientUser[];
 };
 
 export type GbIngestMessage = {

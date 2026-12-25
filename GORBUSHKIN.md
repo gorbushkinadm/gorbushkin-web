@@ -379,6 +379,11 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
 - Three links, each to a window of the module: "Расписание", "Журнал" and "Настройки". While a window
   is open the bar stays over it, so another link changes what the window shows without closing it, and
   the link of the open window is marked. Its own link, clicked again, leaves the window as it is.
+- A fourth one, "Список пользователей", for an admin of the service (`is_admin` of the config). Its words
+  are the longest of the row, so in a window up to 850 pixels wide a sign of two people stands for them,
+  and the words are its title and its name for a screen reader. The bar of an admin also goes over to the
+  short numbers and to the short name of the site in wider windows than the bar of the rest does, and on a
+  narrow phone its links stand closer (`withUsers`): the bar has the same height with five links.
 - A link to the main site, with the icon of an external link: it opens in a new tab.
 
 The bar is no part of the app. The module renders it into an element of its own next to the app
@@ -394,7 +399,7 @@ The bar has a light blue of its own, a dark blue in the dark theme of the app, s
 glance from the window of the browser above it and from the app below. Its grey and its blue for the texts
 are darker than the app's, which are picked for a white background (the same stylesheet).
 
-The module has one window with three contents (`ui/GorbushkinModal.tsx`), and the link of the bar says
+The module has one window with four contents (`ui/GorbushkinModal.tsx`), and the link of the bar says
 which one is shown:
 
 - "Расписание" edits the hours of the auto-reply (`ui/SchedulePanel.tsx`). A time is picked from two
@@ -414,8 +419,9 @@ which one is shown:
   (`getDeviceClockWarning` in `ui/labels.ts`): the hours open and close by the real time, at other
   moments than such a device shows.
 - "Журнал" shows what the module has done (`journal.ts`, `ui/JournalPanel.tsx`), in a window wider than
-  the other two wherever the screen is wider than a phone's (`.wide` of `GorbushkinModal.module.scss`, up
-  to 60rem against 35rem): its lines are text, and in the narrow window most of them wrapped. Above it how many
+  those of the hours and the settings wherever the screen is wider than a phone's (`.wide` of
+  `GorbushkinModal.module.scss`, up to 60rem against 35rem): its lines are text, and in the narrow window
+  most of them wrapped. Above it how many
   answers went out within the last hour and since the start of the seller's day (`stats.ts`). The server
   counts them, `GET /api/client/autoreply/stats`, from what every browser of the seller has reported.
   They are asked for while something shows them, the bar or the journal that is open: at once, after
@@ -455,9 +461,23 @@ which one is shown:
   asks first: after it everybody gets the text again. A server that keeps no limit sends no
   `autoreply_text_repeat_hours`, and the client then shows neither the tick nor the list.
 
-None of them shows the state of the service, of the server or of the bot: what holds the answers back is
-the line of the bar. The window opens in any tab; the strings of the module are in Russian and live in the
-module, not in the language packs of Telegram.
+- "Список пользователей" tells an admin who has signed in to the client (`ui/UsersPanel.tsx`,
+  `ui/UserRow.tsx`): the name and the username, whether the user is online and when the client was last
+  active, whether the answers are on and what holds them back, when the last one went out and how many went
+  out today, and since when the user has been here. Who is an admin is the word of the server: `is_admin`
+  only draws the link, and `GET /api/client/users` refuses everybody else by itself. "Онлайн" is a request
+  to the server within the last minutes, as many as the server says (`online_seconds`). A client that is
+  open makes one every minute, and the server hears nothing of a tab that was closed, of an account that
+  was signed out or of a page a phone has put to sleep: all of them read "Офлайн" a few minutes later.
+  Those who are online come first, by name, and the rest by how lately they were here (`ui/usersList.ts`).
+  The list is read when the window opens and every 30 seconds while it is open, and is kept nowhere in the
+  browser: these are names of people. A username opens the chat in the client, and the window closes for
+  that. Up to 900 pixels of width there is no room for the six columns, and each user is a card
+  (`ui/UsersPanel.module.scss`).
+
+None of them shows the state of the seller's own service, of the server or of the bot: what holds the
+answers back is the line of the bar. The window opens in any tab; the strings of the module are in Russian
+and live in the module, not in the language packs of Telegram.
 
 Every tab keeps what the server said last, the config and the settings (`serverState.ts`): read when the
 service starts and every five minutes after that in its tab, by the bar and the windows in the others,

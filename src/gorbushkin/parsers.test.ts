@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { GbClientConfig, GbClientSettings } from './types';
+import type { GbClientConfig, GbClientSettings, GbClientUser } from './types';
 
 import {
   parseApprovedChatIds,
@@ -10,6 +10,7 @@ import {
   parseClaimResponse,
   parseClientConfig,
   parseClientSettings,
+  parseClientUsers,
   parseFolder,
   parseIngestResponse,
   parseRecipientCount,
@@ -251,6 +252,14 @@ describe('Client config parsing', () => {
 
   test.each([0, -5, 1.5, '1797591427', undefined])('Reads a clock of %j as none', (serverTime) => {
     expect(parseClientConfig({ ...CONFIG, server_time: serverTime })).toEqual(CONFIG);
+  });
+
+  test('Keeps that the account is an admin\'s, whom the bar offers the list of the users', () => {
+    expect(parseClientConfig({ ...CONFIG, is_admin: true })).toEqual({ ...CONFIG, is_admin: true });
+  });
+
+  test.each([false, undefined, 1, 'true'])('Reads %j as no admin, as a server without the list says', (isAdmin) => {
+    expect(parseClientConfig({ ...CONFIG, is_admin: isAdmin })).toEqual(CONFIG);
   });
 
   // By it the client knows a server that gives a new token in place of one that is in use
@@ -541,6 +550,72 @@ describe('Ingest responses parsing', () => {
     [undefined],
   ])('Rejects a count of the answers that is not one: %j', (value) => {
     expect(parseAutoreplyStats(value)).toBeUndefined();
+  });
+});
+
+describe('List of the users parsing', () => {
+  const USER: GbClientUser = {
+    telegram_user_id: 1001,
+    first_name: 'Иван',
+    last_name: 'Петров',
+    username: 'ivan',
+    online: true,
+    seen_at: 1798200000,
+    first_seen_at: 1796630400,
+    paid: true,
+    autoreply: { enabled: true, reason: 'paused', paused_until: 1798210800 },
+    last_sent_at: 1798199000,
+    sent_today: 12,
+  };
+
+  function parseOne(user: object) {
+    return parseClientUsers({ online_seconds: 180, users: [user] })?.users[0];
+  }
+
+  test('Accepts the contract shape and drops unknown fields', () => {
+    const list = { online_seconds: 180, users: [USER] };
+
+    expect(parseClientUsers({ ...list, total: 1, users: [{ ...USER, phone: '+7' }] })).toEqual(list);
+    expect(parseClientUsers({ online_seconds: 180, users: [] })).toEqual({ online_seconds: 180, users: [] });
+  });
+
+  test('Has no reason, no end of a pause and no last answer where the server has none', () => {
+    const quiet = JSON.parse(
+      JSON.stringify(USER)
+        .replace('"reason":"paused","paused_until":1798210800', '"reason":"","paused_until":null')
+        .replace('"last_sent_at":1798199000', '"last_sent_at":null'),
+    ) as object;
+    const { last_sent_at: _, ...rest } = USER;
+
+    expect(parseOne(quiet)).toEqual({ ...rest, autoreply: { enabled: true } });
+  });
+
+  test('Takes a reason it does not know for one: the answers do not go out', () => {
+    expect(parseOne({ ...USER, autoreply: { enabled: true, reason: 'moonlight' } })?.autoreply)
+      .toEqual({ enabled: true, reason: 'other' });
+  });
+
+  test('Reads what the server has not said as none', () => {
+    expect(parseOne({
+      telegram_user_id: 1002, online: false, seen_at: 5, first_seen_at: 4, autoreply: { enabled: false },
+    })).toEqual({
+      telegram_user_id: 1002, first_name: '', last_name: '', username: '', online: false, seen_at: 5,
+      first_seen_at: 4, paid: false, autoreply: { enabled: false }, sent_today: 0,
+    });
+  });
+
+  // A list that has quietly lost somebody would be taken for the truth
+  test.each([
+    ['no list', undefined],
+    ['a list that is none', { online_seconds: 180, users: {} }],
+    ['nothing of how recent "online" is', { users: [USER] }],
+    ['somebody without an id', { online_seconds: 180, users: [USER, { ...USER, telegram_user_id: 0 }] }],
+    ['somebody who may be here or not', { online_seconds: 180, users: [{ ...USER, online: undefined }] }],
+    ['somebody never heard from', { online_seconds: 180, users: [{ ...USER, seen_at: '1798200000' }] }],
+    ['somebody without the state of the answers', { online_seconds: 180, users: [{ ...USER, autoreply: undefined }] }],
+    ['something that is nobody', { online_seconds: 180, users: ['ivan'] }],
+  ])('Rejects %s', (_, value) => {
+    expect(parseClientUsers(value)).toBeUndefined();
   });
 });
 

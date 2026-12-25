@@ -7,6 +7,7 @@ import Modal from '../../components/ui/Modal';
 import GorbushkinPanel from './GorbushkinPanel';
 import JournalPanel from './JournalPanel';
 import SchedulePanel from './SchedulePanel';
+import UsersPanel from './UsersPanel';
 
 import styles from './GorbushkinModal.module.scss';
 
@@ -18,12 +19,13 @@ type OwnProps = {
   onClose: NoneToVoidFunction;
 };
 
-// One window for each link of the bar: the hours of the answers, the journal, the settings. The bar
-// stays over it, and a link of the bar changes `view` while the window is open.
+// One window for each link of the bar: the hours of the answers, the journal, the settings, and the users
+// of the client for an admin. The bar stays over it, and a link of the bar changes `view` while the window
+// is open.
 const GorbushkinModal = ({ isOpen, view, onClose }: OwnProps) => {
   return (
     <Modal
-      className={buildClassName(styles.window, view === 'journal' && styles.wide)}
+      className={buildClassName(styles.window, (view === 'journal' || view === 'users') && styles.wide)}
       isOpen={isOpen}
       title={MODULE_VIEW_TITLES[view]}
       hasCloseButton
@@ -32,6 +34,7 @@ const GorbushkinModal = ({ isOpen, view, onClose }: OwnProps) => {
       {view === 'schedule' && <SchedulePanel />}
       {view === 'journal' && <JournalPanel />}
       {view === 'settings' && <GorbushkinPanel />}
+      {view === 'users' && <UsersPanel onClose={onClose} />}
     </Modal>
   );
 };

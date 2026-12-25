@@ -152,6 +152,7 @@ const StatusBarContent = () => {
   const isKept = (!config || !settings) && Boolean(keptConfig && keptSettings);
   const shownConfig = isKept ? keptConfig : config;
   const shownSettings = isKept ? keptSettings : settings;
+  const isAdmin = Boolean(shownConfig?.is_admin);
 
   // The press is kept for as long as the answer takes. It used to be dropped when the server had not
   // answered within a few seconds, and the seller, who had pressed the button, saw nothing come of it.
@@ -195,6 +196,7 @@ const StatusBarContent = () => {
   const handleScheduleClick = useLastCallback(() => openView('schedule'));
   const handleJournalClick = useLastCallback(() => openView('journal'));
   const handleSettingsClick = useLastCallback(() => openView('settings'));
+  const handleUsersClick = useLastCallback(() => openView('users'));
 
   const handleTextLinkClick = useLastCallback(() => {
     if (link) openView(link.view);
@@ -241,22 +243,35 @@ const StatusBarContent = () => {
 
   function renderViewLink(linkView: ModuleView, onClick: NoneToVoidFunction) {
     const isCurrent = isModalOpen && view === linkView;
+    const label = MODULE_VIEW_LABELS[linkView];
+    const hasSign = linkView === 'users';
 
     return (
       <button
         type="button"
-        className={buildClassName(styles.link, isCurrent && styles.currentLink)}
+        className={buildClassName(styles.link, isCurrent && styles.currentLink, hasSign && styles.usersLink)}
         aria-current={isCurrent ? 'true' : undefined}
+        aria-label={hasSign ? label : undefined}
+        title={hasSign ? label : undefined}
         onClick={onClick}
       >
-        {MODULE_VIEW_LABELS[linkView]}
+        {/* The words are the longest of the row, and a narrow bar has a sign in their place: two people */}
+        {hasSign && (
+          <svg className={styles.usersIcon} viewBox="0 0 16 16" aria-hidden>
+            <circle cx="6" cy="5.25" r="2.5" />
+            <path d="M1.5 13c.2-2.6 2-4 4.5-4s4.3 1.4 4.5 4M10.5 2.95a2.5 2.5 0 0 1 0 4.6M12 9.35c1.5.5 2.35 1.75 2.5 3.65" />
+          </svg>
+        )}
+        <span className={hasSign ? styles.usersFull : undefined}>{label}</span>
       </button>
     );
   }
 
   return (
     <div
-      className={buildClassName(styles.root, isModalOpen && styles.raised, extraAction && styles.twoActions)}
+      className={buildClassName(
+        styles.root, isModalOpen && styles.raised, extraAction && styles.twoActions, isAdmin && styles.withUsers,
+      )}
       style={`--gb-status-chars: ${lineLength}`}
       role="region"
       aria-label={STATUS_BAR_LABEL}
@@ -296,6 +311,8 @@ const StatusBarContent = () => {
         {renderViewLink('schedule', handleScheduleClick)}
         {renderViewLink('journal', handleJournalClick)}
         {renderViewLink('settings', handleSettingsClick)}
+        {/* The word of the server decides only what is offered: it checks the account at every reading */}
+        {isAdmin && renderViewLink('users', handleUsersClick)}
         {/* A new browser tab on purpose: the client answers only while its page stays open */}
         {Boolean(GB_SITE_URL) && (
           <a
