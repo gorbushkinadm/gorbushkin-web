@@ -16,6 +16,7 @@ import { selectIsGbBot } from './bots';
 import { selectChatListDate } from './chatDate';
 import { getElapsed } from './elapsed';
 import { getErrorText } from './errors';
+import { getIsKnownById } from './folderId';
 import { buildFolderView, orderChatsByListDate, planFolderChange } from './folderPlan';
 import { showFolderChange } from './folderShow';
 import { setGbFolderView } from './folderView';
@@ -308,8 +309,8 @@ async function sync(currentRunId: number) {
   if (currentRunId !== runId || !telegram) return;
 
   let folder = kept.folder_id !== undefined ? telegram.byId[kept.folder_id] : undefined;
-  // The apps of Telegram give a new folder the first free id. A folder the seller made after removing the
-  // one of the answers may stand under its id, and that folder is the seller's alone.
+  // A folder the seller made after removing the one of the answers may stand under its id, when that is one
+  // the apps of Telegram give out, and that folder is the seller's alone.
   if (folder && !getIsAnswersFolder(folder, kept)) folder = undefined;
 
   if (kept.folder_id !== undefined && !folder) {
@@ -553,7 +554,11 @@ function getIsMakingHeld(folderCount: number, isSwitchedOn: boolean) {
 }
 
 // Whether the folder Telegram has under the kept id is still the one of the answers, and not a folder
-// the seller has made since he removed that one: the apps of Telegram give a new folder the first free id.
+// the seller has made since he removed that one. The id itself tells it, whatever became of the name and the
+// chats: the client takes one that the apps of Telegram do not come to (`folderId.ts`).
+//
+// The rest is for the folders made before it did, under the first free id, which the apps give to the next
+// folder once it is free.
 //
 // The name tells it: the folder is made with it, and never had another. A folder the seller has renamed
 // is known by its chats. The server marks the chats the folder named when this client looked at it
@@ -573,6 +578,7 @@ function getIsMakingHeld(folderCount: number, isSwitchedOn: boolean) {
 // there, and its oldest chats were moved out when it was full. The bot tells the folder only when the
 // server has no chat to know it by, and only pinned, as this client pins it.
 function getIsAnswersFolder(folder: ApiChatFolder, keptFolder: GbFolder) {
+  if (keptFolder.folder_id !== undefined && getIsKnownById(keptFolder.folder_id)) return true;
   if (folder.title.text === FOLDER_TITLE) return true;
 
   const global = getGlobal();

@@ -6,6 +6,8 @@ import type {
   GbClientSettings, GbFolder, GbFolderChat, GbFolderUpdate,
 } from './types';
 
+import { pickFolderId } from './folderId';
+
 type TestFolder = {
   id: number;
   title: { text: string };
@@ -93,7 +95,9 @@ vi.mock('./storage', () => ({
 }));
 
 const USER_ID = '1000';
+// A folder made before the client had numbers of its own (`folderId.ts`), and the number a new one gets
 const FOLDER_ID = 2;
+const NEW_FOLDER_ID = 100;
 const TITLE = '🤖Re';
 const EMOTICON = '✅';
 const FLUSH_DELAY_MS = 20000;
@@ -167,9 +171,7 @@ function callTelegram(name: string, payload?: unknown) {
       if (createError) return Promise.reject(createError);
 
       const { title, pinnedPeer } = payload as { title: string; pinnedPeer: TestPeer };
-      let id = FOLDER_ID;
-      while (telegram[id]) id++;
-
+      const id = pickFolderId(Object.keys(telegram).map(Number));
       const folder: TestFolder = {
         id, title: { text: title }, pinnedChatIds: [pinnedPeer.id], includedChatIds: [], excludedChatIds: [],
       };
@@ -367,17 +369,17 @@ describe('Making the folder', () => {
     expect(mocks.callApi).toHaveBeenCalledWith('createGbChatFolder', {
       title: TITLE, emoticon: EMOTICON, pinnedPeer: mocks.BOT,
     });
-    expect(telegram[FOLDER_ID]).toMatchObject({ title: { text: TITLE }, pinnedChatIds: [mocks.BOT.id] });
-    expect(server.folderId).toBe(FOLDER_ID);
+    expect(telegram[NEW_FOLDER_ID]).toMatchObject({ title: { text: TITLE }, pinnedChatIds: [mocks.BOT.id] });
+    expect(server.folderId).toBe(NEW_FOLDER_ID);
 
     // Telegram tells the other apps of the account, and this one learns from its own request
     expect(mocks.apiUpdate).toHaveBeenCalledWith({
-      '@type': 'updateChatFolder', id: FOLDER_ID, folder: telegram[FOLDER_ID],
+      '@type': 'updateChatFolder', id: NEW_FOLDER_ID, folder: telegram[NEW_FOLDER_ID],
     });
-    expect(mocks.apiUpdate).toHaveBeenCalledWith({ '@type': 'updateChatFoldersOrder', orderedIds: [0, FOLDER_ID] });
+    expect(mocks.apiUpdate).toHaveBeenCalledWith({ '@type': 'updateChatFoldersOrder', orderedIds: [0, NEW_FOLDER_ID] });
 
     expect(getJournalStatuses()).toEqual(['created']);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: [] });
     expect(getFolderState()).toEqual({ status: 'ready' });
   });
 
@@ -390,14 +392,19 @@ describe('Making the folder', () => {
     expect(getJournalStatuses()).toEqual(['created']);
   });
 
-  test('Takes the smallest id the seller’s own folders have left', async () => {
+  test('Gives it a number the apps of Telegram do not come to, next to the seller’s own folders', async () => {
     telegram[2] = {
       id: 2, title: { text: 'Работа' }, includedChatIds: [], excludedChatIds: [],
     };
+    // An iPhone picks a number by lot
+    telegram[100] = {
+      id: 100, title: { text: 'Семья' }, includedChatIds: [], excludedChatIds: [],
+    };
     await start();
 
-    expect(server.folderId).toBe(3);
+    expect(server.folderId).toBe(101);
     expect(telegram[2].title.text).toBe('Работа');
+    expect(telegram[100].title.text).toBe('Семья');
   });
 
   // The request to Telegram went through, and the one to the server did not
@@ -423,7 +430,7 @@ describe('Making the folder', () => {
     await start();
 
     expect(getCallCount('createGbChatFolder')).toBe(1);
-    expect(server.folderId).toBe(FOLDER_ID);
+    expect(server.folderId).toBe(NEW_FOLDER_ID);
   });
 
   test('Says that Telegram has no room for one more folder, once, and tries again later', async () => {
@@ -449,7 +456,7 @@ describe('Making the folder', () => {
     await refresh();
 
     expect(getFolderState()).toEqual({ status: 'ready' });
-    expect(server.folderId).toBe(3);
+    expect(server.folderId).toBe(NEW_FOLDER_ID);
     expect(getJournalStatuses()).toEqual(['noRoom', 'created']);
   });
 
@@ -506,7 +513,7 @@ describe('Making the folder', () => {
     await vi.advanceTimersByTimeAsync(NO_ROOM_RETRY_MS);
     await refresh();
     expect(getFolderState()).toEqual({ status: 'ready' });
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['701']);
   });
 
   test('Asks at once when the seller has removed a folder of his own', async () => {
@@ -596,8 +603,8 @@ describe('Making the folder', () => {
 
     const { getFolderState } = await start();
 
-    expect(mocks.callApi).toHaveBeenCalledWith('deleteChatFolder', FOLDER_ID);
-    expect(telegram[FOLDER_ID]).toBeUndefined();
+    expect(mocks.callApi).toHaveBeenCalledWith('deleteChatFolder', NEW_FOLDER_ID);
+    expect(telegram[NEW_FOLDER_ID]).toBeUndefined();
     expect(server.folderId).toBe(9);
     expect(getJournalStatuses()).toEqual([]);
     expect(getView()).toEqual({ folderId: 9, extraChatIds: [] });
@@ -615,20 +622,20 @@ describe('Answered dialog', () => {
 
     // The server knows, so a tab closed now loses nothing
     expect(server.rows).toEqual([{ chat_id: 701, in_telegram: false, added_at: 1 }]);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual([]);
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: ['701'] });
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
     expect(mocks.callApi).toHaveBeenCalledWith('editGbChatFolder', {
-      id: FOLDER_ID, addPeers: [{ id: '701', accessHash: 'hash701' }], evictIds: [],
+      id: NEW_FOLDER_ID, addPeers: [{ id: '701', accessHash: 'hash701' }], evictIds: [],
     });
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['701']);
     expect(mocks.apiUpdate).toHaveBeenLastCalledWith({
-      '@type': 'updateChatFolder', id: FOLDER_ID, folder: telegram[FOLDER_ID],
+      '@type': 'updateChatFolder', id: NEW_FOLDER_ID, folder: telegram[NEW_FOLDER_ID],
     });
     expect(server.rows).toEqual([expect.objectContaining({ chat_id: 701, in_telegram: true })]);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: [] });
   });
 
   test('Goes to Telegram in one request with the others answered in at about that time', async () => {
@@ -643,7 +650,7 @@ describe('Answered dialog', () => {
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
 
     expect(getCallCount('editGbChatFolder')).toBe(1);
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701', '702', '703']);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['701', '702', '703']);
 
     // And is not sent again by the next look, neither to Telegram nor to the server: there every report
     // of an answer makes the dialog the newest one
@@ -680,7 +687,7 @@ describe('Answered dialog', () => {
 
     expect(getCallCount('editGbChatFolder')).toBe(0);
     expect(server.rows).toEqual([expect.objectContaining({ chat_id: 705, in_telegram: false })]);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['705'] });
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: ['705'] });
   });
 
   test('Answered in before the folder is made, gets into it when it is', async () => {
@@ -696,12 +703,12 @@ describe('Answered dialog', () => {
     // The bot is looked for again in five minutes, and not with everything that happens before
     mocks.fetchChatByUsername.mockResolvedValue({ id: mocks.BOT.id });
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
-    expect(telegram[FOLDER_ID]).toBeUndefined();
+    expect(telegram[NEW_FOLDER_ID]).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(5 * MINUTE_MS);
     await refresh();
 
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['701']);
     expect(server.rows).toEqual([expect.objectContaining({ chat_id: 701, in_telegram: true })]);
   });
 
@@ -712,14 +719,14 @@ describe('Answered dialog', () => {
     editError = { message: 'FLOOD_WAIT_30' };
     noteAnsweredChat('701');
     await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual([]);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual([]);
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: ['701'] });
 
     editError = undefined;
     await refresh();
 
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual(['701']);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: [] });
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['701']);
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: [] });
   });
 
   test('A change Telegram refuses is told to the seller, written down once, and forgotten when it goes', async () => {
@@ -734,7 +741,7 @@ describe('Answered dialog', () => {
 
     expect(getFolderState()).toEqual({ status: 'notSaved', detail: 'FILTER_INCLUDE_TOO_MUCH' });
     expect(getJournalStatuses()).toEqual(['notSaved']);
-    expect(getView()).toEqual({ folderId: FOLDER_ID, extraChatIds: ['701'] });
+    expect(getView()).toEqual({ folderId: NEW_FOLDER_ID, extraChatIds: ['701'] });
 
     editError = undefined;
     await refresh();
@@ -1290,6 +1297,50 @@ describe('Folder removed in Telegram', () => {
     expect(getFolderState()).toEqual({ status: 'off' });
   });
 
+  // By its name and its chats it would pass for a folder of the seller's own
+  test('A folder the client has numbered itself is known by the number, whatever became of the rest', async () => {
+    server.folderId = NEW_FOLDER_ID;
+    remember(701);
+    remember(704);
+    knowUsers('799');
+    telegram[NEW_FOLDER_ID] = {
+      id: NEW_FOLDER_ID,
+      title: { text: 'Работа' },
+      pinnedChatIds: [],
+      includedChatIds: ['900', '901'],
+      excludedChatIds: [],
+    };
+
+    const { noteAnsweredChat, getFolderState } = await start();
+    noteAnsweredChat('799');
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(getFolderState()).toEqual({ status: 'ready' });
+    expect(server.folderId).toBe(NEW_FOLDER_ID);
+    expect(settings.folder_enabled).toBe(true);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual(['900', '901', '799']);
+  });
+
+  // As like the removed one as a folder can be: a renamed folder under an old number would be taken for it
+  test('A folder the seller makes after removing one the client has numbered is not taken for it', async () => {
+    server.folderId = NEW_FOLDER_ID;
+    remember(701);
+    knowUsers('799');
+    const folder = {
+      id: 2, title: { text: 'Покупатели' }, pinnedChatIds: ['555'], includedChatIds: ['701'], excludedChatIds: [],
+    };
+    telegram[2] = folder;
+
+    const { noteAnsweredChat, getFolderState } = await start();
+    noteAnsweredChat('799');
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+
+    expect(telegram).toEqual({ 2: folder });
+    expect(getCallCount('editGbChatFolder')).toBe(0);
+    expect(server.folderId).toBeUndefined();
+    expect(getFolderState()).toEqual({ status: 'off' });
+  });
+
   test('Is looked for twice, then forgotten with the switch turned off, and no other one is made', async () => {
     haveFolder(['701']);
     remember(701);
@@ -1401,8 +1452,9 @@ describe('Folder removed in Telegram', () => {
     expect(mocks.updateFolder).toHaveBeenCalledWith({ forget: true });
     expect(mocks.updateFolder).not.toHaveBeenCalledWith({ forget: true, disable: true });
     expect(settings.folder_enabled).toBe(true);
+    // The folder that was removed stood under an old number, and the new one gets a number of the client's own
     expect(getCallCount('createGbChatFolder')).toBe(1);
-    expect(server.folderId).toBe(FOLDER_ID);
+    expect(server.folderId).toBe(NEW_FOLDER_ID);
     expect(server.rows).toEqual([]);
     expect(getFolderState()).toEqual({ status: 'ready' });
   });
@@ -1463,7 +1515,7 @@ describe('Service', () => {
     await refresh();
 
     expect(getCallCount('editGbChatFolder')).toBe(0);
-    expect(telegram[FOLDER_ID].includedChatIds).toEqual([]);
+    expect(telegram[NEW_FOLDER_ID].includedChatIds).toEqual([]);
     expect(getFolderState()).toEqual({ status: 'waiting' });
 
     noteAnsweredChat('701');

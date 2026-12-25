@@ -680,9 +680,19 @@ shapes the rest:
   asks). No other app of the seller does.
 - The tab that holds the Telegram connection makes and fills the folder. The other tabs learn what to show
   from the browser storage.
-- The apps of Telegram give a new folder the first free id. So the folder under the id the backend keeps
-  is taken for the folder of the answers only while something tells that it is (`getIsAnswersFolder`).
-  Its name does: the folder is made with it. A folder the seller has renamed is known by its chats: at
+- The folder is known by its id, which the backend keeps. Telegram gives a folder no other mark that
+  stays with it, and the id is a small number the app that makes the folder picks: once the folder is
+  removed, the next one may get the same. As their sources stood in December 2026, Android and Desktop take
+  the first free number from 2, the web apps the one after the greatest, iPhone and the apps built on TDLib
+  any free one up to 254 by lot. So the client gives the folder a number from 100 up (`folderId.ts`). None
+  of them comes to it but those that go by lot, once in some two hundred and fifty new folders, and a
+  folder kept under such a number is the folder of the answers whatever became of its name and its chats.
+  When it is not among the folders of Telegram, it was removed (below).
+- A folder made before that stands under the first free number, which Android and Desktop give out again.
+  It stays where it is, and is taken for the folder of the answers only while something else tells that it
+  is (`getIsAnswersFolder`). A seller who wants it under a number of the new kind removes the folder in
+  Telegram and, once the client has noticed, switches it on again: the list of its dialogs starts anew.
+  Its name tells it: the folder is made with it. A folder the seller has renamed is known by its chats: at
   least half of the chats the backend marks as named by the folder when this client looked at it last
   (`in_telegram`) are still in it, and the chats the backend keeps are no fewer in it than the chats
   the backend has not heard of. The bot tells the folder only when the backend marks no chat at all,

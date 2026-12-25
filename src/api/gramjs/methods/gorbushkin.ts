@@ -5,6 +5,7 @@ import type { NewFolderEntry } from '../../../gorbushkin/folderLists';
 import type { ApiChat, ApiChatFolder, ApiUser } from '../../types';
 
 import { ALL_FOLDER_ID, WEB_APP_PLATFORM } from '../../../config';
+import { pickFolderId } from '../../../gorbushkin/folderId';
 import { changeFolderLists } from '../../../gorbushkin/folderLists';
 import { buildApiChatFolder, buildApiChatFromPreview } from '../apiBuilders/chats';
 import { buildApiMessage } from '../apiBuilders/messages';
@@ -26,8 +27,6 @@ import { sendApiUpdate } from '../updates/apiUpdateEmitter';
 import { invokeRequest } from './client';
 
 const UNKNOWN_USERNAME_ERRORS = new Set(['USERNAME_NOT_OCCUPIED', 'USERNAME_INVALID']);
-// 0 is "all chats" and 1 the archive
-const FIRST_CHAT_FOLDER_ID = 2;
 // `saveGbChatFolder` saves what a screen read when it was opened. A chat put into the folder since then
 // is not on that screen, so for this long a save that does not name such a chat keeps it.
 const RECENT_ADD_MS = 600000;
@@ -166,10 +165,7 @@ export async function createGbChatFolder({
   const result = await invokeRequest(new GramJs.messages.GetDialogFilters(), { shouldThrow: true });
   if (!result) return undefined;
 
-  const usedIds = new Set(result.filters.filter(isChatFolder).map(({ id }) => id));
-  let id = FIRST_CHAT_FOLDER_ID;
-  while (usedIds.has(id)) id++;
-
+  const id = pickFolderId(result.filters.filter(isChatFolder).map((item) => item.id));
   const filter = new GramJs.DialogFilter({
     id,
     title: new GramJs.TextWithEntities({ text: title, entities: [] }),
