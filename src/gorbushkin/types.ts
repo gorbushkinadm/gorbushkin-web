@@ -271,7 +271,7 @@ export type GbAutoreplyStats = {
 
 // Why the answers of a user do not go out at the moment. `other` stands for a word of a newer server.
 export type GbClientUserReason = 'server_disabled' | 'denied' | 'disabled' | 'unpaid' | 'paused' | 'schedule'
-  | 'away' | 'other';
+  | 'spam_check' | 'away' | 'other';
 
 // One who has signed in to the client, as the admins see him. The times are unix seconds.
 export type GbClientUser = {

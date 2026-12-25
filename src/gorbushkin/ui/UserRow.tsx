@@ -20,6 +20,7 @@ import {
   USERS_SINCE_TITLE,
 } from './labels';
 
+import useFlag from '../../hooks/useFlag';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import styles from './UsersPanel.module.scss';
@@ -28,7 +29,7 @@ type OwnProps = {
   user: GbClientUser;
   // The moment the list is drawn at, by the clock of the server and in milliseconds
   now: number;
-  onUsernameClick: (username: string) => void;
+  onUsernameClick: (user: GbClientUser) => Promise<void>;
 };
 
 const SECOND_MS = 1000;
@@ -39,15 +40,27 @@ const UserRow = ({ user, now, onUsernameClick }: OwnProps) => {
     telegram_user_id: id, first_name: firstName, last_name: lastName, username, online: isOnline, paid: isPaid,
     seen_at: seenAt, first_seen_at: firstSeenAt, last_sent_at: lastSentAt,
   } = user;
+  // The window waits for the word of Telegram on the username, and the press must not look lost meanwhile
+  const [isAsking, markAsking, unmarkAsking] = useFlag();
   const { tone, text: answers, note: answersNote } = getClientUserAnswers(user, now);
   const today = getClientUserTodayLabel(user);
   // What the first line says already is not said twice
   const hasName = Boolean(firstName || lastName);
 
-  const handleUsernameClick = useLastCallback(() => onUsernameClick(username));
+  const handleUsernameClick = useLastCallback(async () => {
+    if (isAsking) return;
+
+    markAsking();
+    await onUsernameClick(user);
+    unmarkAsking();
+  });
 
   const usernameLink = Boolean(username) && (
-    <button type="button" className={styles.username} onClick={handleUsernameClick}>
+    <button
+      type="button"
+      className={buildClassName(styles.username, isAsking && styles.asking)}
+      onClick={handleUsernameClick}
+    >
       {`@${username}`}
     </button>
   );

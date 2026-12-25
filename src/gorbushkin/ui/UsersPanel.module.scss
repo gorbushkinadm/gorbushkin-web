@@ -115,6 +115,7 @@ $narrow: 900px;
   white-space: nowrap;
 }
 
+// Broken into two lines it goes on from the start of the cell: the letters of a button are centred
 .username {
   cursor: pointer;
 
@@ -123,12 +124,18 @@ $narrow: 900px;
 
   font: inherit;
   color: var(--color-links);
+  text-align: start;
 
   background: none;
 
   &:hover,
   &:focus-visible {
     text-decoration: underline;
+  }
+
+  &.asking {
+    cursor: progress;
+    opacity: 0.5;
   }
 }
 

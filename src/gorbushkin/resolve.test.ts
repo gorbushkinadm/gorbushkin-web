@@ -20,7 +20,7 @@ vi.mock('../global', async (importOriginal) => ({
 vi.mock('../api/gramjs', () => ({ callApi: mocks.callApi }));
 vi.mock('./log', () => ({ logGb: () => {} }));
 
-const { findBuyer, resetBuyerSearch } = await import('./resolve');
+const { findBuyer, findNamedUser, resetBuyerSearch } = await import('./resolve');
 const { computeAuthorFingerprint } = await import('./fingerprint');
 
 const BOT_CHAT: ApiChat = {
@@ -427,6 +427,49 @@ describe('Order and failures', () => {
     });
 
     expect(await findBuyer(TASK, HINT)).toBeUndefined();
+  });
+});
+
+describe('User the server names by the id and by a username', () => {
+  test('Takes one the account knows in full by the id, whatever the username is, without asking Telegram', async () => {
+    setState({ users: [USER], chats: [USER_CHAT] });
+
+    expect(await findNamedUser(USER.id, 'an_old_username')).toEqual(BUYER);
+    expect(mocks.callApi).not.toHaveBeenCalled();
+  });
+
+  test('Asks Telegram whose the username is, and keeps whoever was found for the chat to open', async () => {
+    setState({ users: [{ ...USER, isMin: true }] });
+    mockApi({ fetchGbPeerByUsername: () => ({ chat: USER_CHAT, user: USER }) });
+
+    expect(await findNamedUser(USER.id, 'ivan_buyer')).toEqual(BUYER);
+    expect(mocks.callApi).toHaveBeenCalledWith('fetchGbPeerByUsername', 'ivan_buyer');
+    expect(mocks.state.chats.byId[USER.id]).toEqual(USER_CHAT);
+  });
+
+  test.each([
+    ['somebody else', { chat: { ...USER_CHAT, id: '888' }, user: { ...USER, id: '888' } }],
+    ['a group', { chat: PUBLIC_GROUP, user: undefined }],
+    ['nobody', undefined],
+  ])('Finds nobody when the username leads to %s', async (_, answer) => {
+    mockApi({ fetchGbPeerByUsername: () => answer });
+
+    expect(await findNamedUser(USER.id, 'ivan_buyer')).toBeUndefined();
+  });
+
+  // The questions of the answers and those of the list are counted by Telegram together
+  test('Does not ask while Telegram wants no questions about usernames, and says so', async () => {
+    mockApi({
+      fetchGbPeerByUsername: () => {
+        throw Object.assign(new Error(), { message: 'FLOOD_WAIT_600' });
+      },
+    });
+
+    await expect(findNamedUser(USER.id, 'ivan_buyer')).rejects.toThrow('FLOOD_WAIT_600');
+    await expect(findNamedUser('888', 'someone_else')).rejects.toThrow('FLOOD_WAIT_600');
+    expect(await findBuyer(buildTask({ author_link: 'https://t.me/someone_else' }), {}))
+      .toEqual({ status: 'flood_wait', detail: 'FLOOD_WAIT_600' });
+    expect(getCalls()).toEqual(['fetchGbPeerByUsername']);
   });
 });
 

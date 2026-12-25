@@ -590,6 +590,12 @@ describe('List of the users parsing', () => {
     expect(parseOne(quiet)).toEqual({ ...rest, autoreply: { enabled: true } });
   });
 
+  test.each([
+    'server_disabled', 'denied', 'disabled', 'unpaid', 'schedule', 'spam_check', 'away',
+  ])('Knows the reason "%s" of the contract', (reason) => {
+    expect(parseOne({ ...USER, autoreply: { enabled: true, reason } })?.autoreply).toEqual({ enabled: true, reason });
+  });
+
   test('Takes a reason it does not know for one: the answers do not go out', () => {
     expect(parseOne({ ...USER, autoreply: { enabled: true, reason: 'moonlight' } })?.autoreply)
       .toEqual({ enabled: true, reason: 'other' });

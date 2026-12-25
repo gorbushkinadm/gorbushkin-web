@@ -158,8 +158,12 @@ const USERS_WAITING_REASONS: Partial<Record<GbClientUserReason, string>> = {
   unpaid: 'нет Pro-тарифа',
   paused: 'пауза Telegram',
   schedule: 'вне расписания',
+  spam_check: 'проверка в @SpamBot',
   away: 'клиент не на связи',
 };
+// A client that asks the server things and does not answer for all that. "Not there" would contradict the
+// "online" of the same row.
+const USERS_ONLINE_AWAY_REASON = 'нет связи с Telegram или страница не на экране';
 
 // The seller has no switch for the forwarding: the service turns it on and off for everybody, and the
 // settings only tell what may leave the device
@@ -533,7 +537,7 @@ export function getClientUserName({
 
 // Whether the answers of a user are on, by his own switch, and what keeps them from going out at the moment.
 // A user the server hands out no answers to is told apart: his switch may be on, and means nothing.
-export function getClientUserAnswers({ autoreply }: GbClientUser, now: number): {
+export function getClientUserAnswers({ autoreply, online: isOnline }: GbClientUser, now: number): {
   tone: 'going' | 'waiting' | 'off';
   text: string;
   note?: string;
@@ -544,13 +548,22 @@ export function getClientUserAnswers({ autoreply }: GbClientUser, now: number): 
   if (!reason) return { tone: 'going', text: 'Включены' };
 
   const until = pausedUntil ? ` до ${formatUserMoment(pausedUntil * SECOND_MS, now)}` : '';
-  const cause = USERS_WAITING_REASONS[reason];
+  const cause = reason === 'away' && isOnline ? USERS_ONLINE_AWAY_REASON : USERS_WAITING_REASONS[reason];
 
   return {
     tone: 'waiting',
     text: 'Включены',
     note: cause ? `${USERS_WAITING_LABEL}: ${cause}${until}` : USERS_WAITING_LABEL,
   };
+}
+
+// A press on a username that leads to another person by now, or to nobody
+export function getUserNotFoundLabel(username: string) {
+  return `Чат не открыт: @${username} больше не принадлежит этому пользователю.`;
+}
+
+export function getUserSearchErrorLabel(username: string, detail: string) {
+  return `Не удалось открыть чат с @${username}: ${detail}`;
 }
 
 export function getClientUserTodayLabel({ sent_today: sentToday }: GbClientUser) {

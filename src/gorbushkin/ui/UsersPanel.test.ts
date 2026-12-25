@@ -34,9 +34,13 @@ const ANNA: GbClientUser = {
   sent_today: 0,
 };
 
+type NamedUser = { user: { id: string } } | undefined;
+
 const mocks = {
   fetchClientUsers: vi.fn<() => Promise<GbClientUsers>>(),
-  openChatByUsername: vi.fn(),
+  findNamedUser: vi.fn<(userId: string, username: string) => Promise<NamedUser>>(),
+  openChat: vi.fn(),
+  showNotification: vi.fn(),
   onClose: vi.fn(),
 };
 
@@ -46,14 +50,18 @@ class GbApiError extends Error {
   }
 }
 
+// The window listens to the page, which the cases of the file share: it is taken away with the case it is of
+let endWindow: (() => Promise<void>) | undefined;
+
 // The window is drawn by the copy of the renderer it was built with, so every case loads all anew
 async function render() {
   vi.resetModules();
 
   vi.doMock('../../global', () => ({
-    getActions: () => ({ openChatByUsername: mocks.openChatByUsername }),
+    getActions: () => ({ openChat: mocks.openChat, showNotification: mocks.showNotification }),
   }));
   vi.doMock('../backend', () => ({ fetchClientUsers: mocks.fetchClientUsers, GbApiError }));
+  vi.doMock('../resolve', () => ({ findNamedUser: mocks.findNamedUser }));
   vi.doMock('../clock', () => ({ getServerNow: () => NOW }));
   vi.doMock('../log', () => ({ logGb: () => {} }));
 
@@ -63,6 +71,7 @@ async function render() {
   const { createElement } = await import('../../lib/teact/teact');
   const { default: TeactDOM } = await import('../../lib/teact/teact-dom');
   const { default: UsersPanel } = await import('./UsersPanel');
+  const { default: styles } = await import('./UsersPanel.module.scss');
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -84,21 +93,54 @@ async function render() {
       Array.from(row.querySelectorAll('[role="cell"]')).map((cell) => cell.textContent)
     )).filter((cells) => cells.length)
   );
-  const remove = () => {
+  const remove = async () => {
     TeactDOM.render(undefined, container);
+    await vi.waitFor(() => expect(getRefresh()!.isStopped()).toBe(true));
   };
+  endWindow = remove;
+
+  // Whose usernames Telegram is being asked about
+  const getAsking = () => (
+    Array.from(container.querySelectorAll('button')).filter((button) => button.classList.contains(styles.asking))
+      .map((button) => button.textContent)
+  );
 
   return {
-    container, getRefresh, getRows, remove,
+    container, getAsking, getRefresh, getRows, remove,
   };
+}
+
+// An answer that comes when the case says so
+function defer<T>() {
+  let resolve: (value: T) => void;
+  let reject: (reason: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+
+  return { promise, resolve: resolve!, reject: reject! };
+}
+
+function pressUsername(container: HTMLElement, username: string) {
+  Array.from(container.querySelectorAll('button')).find((button) => button.textContent === `@${username}`)!.click();
+}
+
+// The tab leaves the screen, or is back on it
+function setHidden(isHidden: boolean) {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(isHidden);
+  document.dispatchEvent(new Event('visibilitychange'));
 }
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset());
   mocks.fetchClientUsers.mockResolvedValue({ online_seconds: 180, users: [ANNA, IVAN] });
+  mocks.findNamedUser.mockImplementation((userId) => Promise.resolve({ user: { id: userId } }));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await endWindow?.();
+  endWindow = undefined;
   vi.restoreAllMocks();
   document.body.innerHTML = '';
   vi.resetModules();
@@ -139,7 +181,7 @@ describe('Window of the users of the client', () => {
     expect(getRows().map(([name]) => name)).toEqual(['@annaid 1002', 'id 1002']);
   });
 
-  test('Opens the chat with a user by the username, and closes for that', async () => {
+  test('Opens the chat with the user a username is known to lead to, and closes for that', async () => {
     const { container, getRows } = await render();
     await vi.waitFor(() => expect(getRows()).toHaveLength(2));
 
@@ -149,8 +191,92 @@ describe('Window of the users of the client', () => {
 
     buttons[0].click();
 
-    await vi.waitFor(() => expect(mocks.openChatByUsername).toHaveBeenCalledWith({ username: 'ivan' }));
+    await vi.waitFor(() => expect(mocks.openChat).toHaveBeenCalledWith({ id: '1001' }));
+    expect(mocks.findNamedUser).toHaveBeenCalledWith('1001', 'ivan');
     expect(mocks.onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+  });
+
+  // The admin would write to whoever has taken the username since
+  test('Opens nobody when the username is not of that user any more, and says so over the list', async () => {
+    mocks.findNamedUser.mockResolvedValue(undefined);
+    const { container, getRows } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    pressUsername(container, 'ivan');
+
+    await vi.waitFor(() => expect(mocks.showNotification).toHaveBeenCalledWith({
+      message: 'Чат не открыт: @ivan больше не принадлежит этому пользователю.',
+    }));
+    expect(mocks.openChat).not.toHaveBeenCalled();
+    expect(mocks.onClose).not.toHaveBeenCalled();
+    expect(getRows()).toHaveLength(2);
+  });
+
+  test('Tells why Telegram has not said whose the username is, and asks again at the next press', async () => {
+    mocks.findNamedUser.mockRejectedValueOnce({ message: 'FLOOD_WAIT_600' });
+    const { container, getAsking, getRows } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    pressUsername(container, 'ivan');
+
+    await vi.waitFor(() => expect(mocks.showNotification).toHaveBeenCalledWith({
+      message: 'Не удалось открыть чат с @ivan: FLOOD_WAIT_600',
+    }));
+    expect(mocks.openChat).not.toHaveBeenCalled();
+    expect(mocks.onClose).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(getAsking()).toEqual([]));
+
+    pressUsername(container, 'ivan');
+
+    await vi.waitFor(() => expect(mocks.openChat).toHaveBeenCalledWith({ id: '1001' }));
+  });
+
+  test('Asks once however often a username is pressed, and opens the one that was pressed last', async () => {
+    const petr = { ...ANNA, username: 'petr' };
+    mocks.fetchClientUsers.mockResolvedValue({ online_seconds: 180, users: [petr, IVAN] });
+    const answers = { 1001: defer<NamedUser>(), 1002: defer<NamedUser>() };
+    mocks.findNamedUser.mockImplementation((userId) => answers[Number(userId) as keyof typeof answers].promise);
+    const { container, getAsking, getRows } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    pressUsername(container, 'ivan');
+    // A press that has nothing to show yet does not look lost
+    await vi.waitFor(() => expect(getAsking()).toEqual(['@ivan']));
+    pressUsername(container, 'ivan');
+    expect(mocks.findNamedUser.mock.calls).toEqual([['1001', 'ivan']]);
+    pressUsername(container, 'petr');
+    await vi.waitFor(() => expect(getAsking().sort()).toEqual(['@ivan', '@petr']));
+    expect(mocks.findNamedUser.mock.calls).toEqual([['1001', 'ivan'], ['1002', 'petr']]);
+
+    answers[1001].resolve({ user: { id: '1001' } });
+    await vi.waitFor(() => expect(getAsking()).toEqual(['@petr']));
+    expect(mocks.openChat).not.toHaveBeenCalled();
+    answers[1002].resolve({ user: { id: '1002' } });
+
+    await vi.waitFor(() => expect(mocks.openChat).toHaveBeenCalled());
+    expect(mocks.openChat.mock.calls).toEqual([[{ id: '1002' }]]);
+    expect(mocks.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['whose the username is', { user: { id: '1001' } }],
+    ['that it is of nobody', undefined],
+  ])('Does nothing when Telegram says %s after the window was closed', async (_, answer) => {
+    const { promise, resolve } = defer<NamedUser>();
+    mocks.findNamedUser.mockReturnValue(promise);
+    const { container, getRows, remove } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    pressUsername(container, 'ivan');
+    await remove();
+    resolve(answer);
+    await promise;
+    await Promise.resolve();
+
+    expect(mocks.openChat).not.toHaveBeenCalled();
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+    expect(mocks.onClose).not.toHaveBeenCalled();
   });
 
   test('Reads the list again while it is open, and no longer than that', async () => {
@@ -165,22 +291,76 @@ describe('Window of the users of the client', () => {
     expect(container.textContent).toContain('Всего: 1, онлайн: 0.');
     expect(getRefresh()!.isStopped()).toBe(false);
 
-    remove();
+    await remove();
 
-    await vi.waitFor(() => expect(getRefresh()!.isStopped()).toBe(true));
+    expect(getRefresh()!.isStopped()).toBe(true);
   });
 
-  test('Asks for nothing in a tab that is not on the screen, once it has the list', async () => {
+  test('Is read in a tab that is not on the screen as well, but once', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     const { getRefresh, getRows } = await render();
-    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
-    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
 
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+    getRefresh()!.run();
+    expect(mocks.fetchClientUsers).toHaveBeenCalledTimes(1);
+  });
+
+  test('Asks for nothing while the tab is off the screen, and at once when it is back', async () => {
+    const { getRefresh, getRows, remove } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    setHidden(true);
     getRefresh()!.run();
     expect(mocks.fetchClientUsers).toHaveBeenCalledTimes(1);
 
-    hiddenSpy.mockReturnValue(false);
-    getRefresh()!.run();
+    mocks.fetchClientUsers.mockResolvedValue({ online_seconds: 180, users: [IVAN] });
+    setHidden(false);
     expect(mocks.fetchClientUsers).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(getRows()).toHaveLength(1));
+
+    await remove();
+    setHidden(false);
+    expect(mocks.fetchClientUsers).toHaveBeenCalledTimes(2);
+  });
+
+  test('Leaves nothing behind that listens to the page once it is closed', async () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const getListeners = (spy: typeof addSpy | typeof removeSpy) => (
+      spy.mock.calls.filter(([type]) => type === 'visibilitychange').map(([, listener]) => listener)
+    );
+    const { getRows, remove } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+    expect(getListeners(addSpy)).not.toHaveLength(0);
+
+    await remove();
+
+    expect(getListeners(removeSpy)).toEqual(getListeners(addSpy));
+  });
+
+  test('Shows the later of two readings, whichever answer comes last', async () => {
+    const { container, getRefresh, getRows } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+    const early = defer<GbClientUsers>();
+    const broken = defer<GbClientUsers>();
+    mocks.fetchClientUsers.mockReturnValueOnce(early.promise).mockReturnValueOnce(broken.promise)
+      .mockResolvedValue({ online_seconds: 180, users: [IVAN] });
+
+    getRefresh()!.run();
+    getRefresh()!.run();
+    getRefresh()!.run();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(1));
+
+    early.resolve({ online_seconds: 180, users: [ANNA, IVAN] });
+    broken.reject(new GbApiError(403, 'the list of the users is for the admins'));
+    // Time for a word that would be wrong to come up
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    expect(getRows()).toHaveLength(1);
+    expect(container.textContent).toContain('Всего: 1');
+    expect(container.textContent).not.toContain('только администраторам');
   });
 
   test('Keeps what it has read under the word of a reading that failed, and drops the word with the next', async () => {
@@ -207,6 +387,27 @@ describe('Window of the users of the client', () => {
       expect(container.textContent).toBe('Список пользователей доступен только администраторам.')
     ));
     expect(getRows()).toHaveLength(0);
+  });
+
+  // The names are of people, and whoever is refused them has no business with those read before
+  test.each([
+    [403, 'the list of the users is for the admins', 'Список пользователей доступен только администраторам.'],
+    [401, 'Not bound', 'Бот не подключён.'],
+  ])('Takes the list off the screen when the server answers %s, and has it back with the next', async (
+    status, message, label,
+  ) => {
+    const { container, getRefresh, getRows } = await render();
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+
+    mocks.fetchClientUsers.mockRejectedValueOnce(new GbApiError(status, message));
+    getRefresh()!.run();
+
+    await vi.waitFor(() => expect(container.textContent).toBe(label));
+
+    getRefresh()!.run();
+
+    await vi.waitFor(() => expect(getRows()).toHaveLength(2));
+    expect(container.textContent).not.toContain(label);
   });
 
   test('Says that there is nobody rather than show an empty table', async () => {

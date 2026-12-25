@@ -292,13 +292,13 @@
 // An admin has one link more, and the full words take a window as much wider
 .withUsers {
   .statsFull {
-    @media (max-width: 1270px) {
+    @media (max-width: 1330px) {
       display: none;
     }
   }
 
   .statsShort {
-    @media (max-width: 1270px) {
+    @media (max-width: 1330px) {
       display: inline;
     }
   }
@@ -442,7 +442,7 @@
   height: 1.125rem;
   stroke-width: 1.25;
 
-  @media (min-width: 851px) {
+  @media (min-width: 991px) {
     display: none;
   }
 }
@@ -453,7 +453,7 @@
 }
 
 .usersFull {
-  @media (max-width: 850px) {
+  @media (max-width: 990px) {
     display: none;
   }
 }
@@ -475,13 +475,13 @@
 // In a window not much wider than that, the short word leaves an admin the room for the numbers
 .withUsers {
   .siteFull {
-    @media (max-width: 700px) {
+    @media (max-width: 860px) {
       display: none;
     }
   }
 
   .siteShort {
-    @media (max-width: 700px) {
+    @media (max-width: 860px) {
       display: inline;
     }
   }

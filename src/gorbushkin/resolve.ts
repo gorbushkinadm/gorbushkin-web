@@ -116,6 +116,19 @@ export async function findBuyer(task: GbAutoreplyTask, hint: BuyerHint): Promise
   return hasMismatch ? { status: 'buyer_not_found', detail: FINGERPRINT_MISMATCH } : undefined;
 }
 
+// The user the server names by the id and by a username. The username is only the way to them, and may be an
+// old one: Telegram lets go of a username the moment its owner drops it, and somebody else may have taken it
+// since. Whoever has another id is not the one that was meant, and nobody is found then.
+export async function findNamedUser(userId: string, username: string): Promise<Buyer | undefined> {
+  const knownUser = selectKnownBuyer(getGlobal(), userId);
+  if (knownUser) return knownUser;
+
+  const result = await resolveUsername(username);
+  if (!result?.user || result.user.id !== userId) return undefined;
+
+  return { user: result.user, chat: result.chat };
+}
+
 // The server names the author by a fingerprint of their id. A task without one leaves nothing to compare with.
 async function getIsAuthor(task: GbAutoreplyTask, user: ApiUser) {
   if (!task.author_fingerprint) return true;

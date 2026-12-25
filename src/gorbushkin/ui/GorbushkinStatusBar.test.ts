@@ -675,6 +675,19 @@ describe('Bar over the page', () => {
     expect(getButton(container, 'Список пользователей')).toBeDefined();
   });
 
+  test('Takes the link away from one the server does not call an admin any more', async () => {
+    const { container, endWait } = await render({
+      config: CONFIG, isAwaited: true, keptConfig: { ...CONFIG, is_admin: true }, keptSettings: SETTINGS,
+    });
+
+    expect(getButton(container, 'Список пользователей')).toBeDefined();
+
+    endWait(true);
+
+    await vi.waitFor(() => expect(getButton(container, 'Список пользователей')).toBeUndefined());
+    expect(getButton(container, 'Настройки')).toBeDefined();
+  });
+
   test('Changes what the open window shows from another link, without closing it', async () => {
     const { container } = await render();
 

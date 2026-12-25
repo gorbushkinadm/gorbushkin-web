@@ -35,7 +35,7 @@ const CLAIM_REASONS = new Set<string>([
 const UNKNOWN_REASON = 'other' satisfies GbClaimReason;
 // The same for what the admins are told of a user
 const CLIENT_USER_REASONS = new Set<string>([
-  'server_disabled', 'denied', 'disabled', 'unpaid', 'paused', 'schedule', 'away',
+  'server_disabled', 'denied', 'disabled', 'unpaid', 'paused', 'schedule', 'spam_check', 'away',
 ] satisfies GbClientUserReason[]);
 const UNKNOWN_USER_REASON = 'other' satisfies GbClientUserReason;
 

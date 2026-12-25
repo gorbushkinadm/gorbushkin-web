@@ -418,14 +418,22 @@ describe('List of the users of the client', () => {
     expect(getClientUserAnswers({
       ...USER, autoreply: { enabled: true, reason: 'paused', paused_until: pausedUntil },
     }, NOW)).toEqual({ tone: 'waiting', text: 'Включены', note: 'не идут: пауза Telegram до 18:30 25.12' });
-    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'away' } }, NOW).note)
-      .toBe('не идут: клиент не на связи');
+    expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'spam_check' } }, NOW).note)
+      .toBe('не идут: проверка в @SpamBot');
     expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'unpaid' } }, NOW).note)
       .toBe('не идут: нет Pro-тарифа');
     expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'server_disabled' } }, NOW).note)
       .toBe('не идут: выключены на сервере для всех');
     // A word of a newer server
     expect(getClientUserAnswers({ ...USER, autoreply: { enabled: true, reason: 'other' } }, NOW).note).toBe('не идут');
+  });
+
+  test('Does not say of a client that is online that it is not there', () => {
+    const autoreply = { enabled: true, reason: 'away' as const };
+
+    expect(getClientUserAnswers({ ...USER, online: false, autoreply }, NOW).note).toBe('не идут: клиент не на связи');
+    expect(getClientUserAnswers({ ...USER, online: true, autoreply }, NOW).note)
+      .toBe('не идут: нет связи с Telegram или страница не на экране');
   });
 
   // His own switch may be on, and means nothing

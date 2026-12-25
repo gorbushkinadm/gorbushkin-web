@@ -1,16 +1,22 @@
-import { memo, useMemo, useState } from '../../lib/teact/teact';
+import {
+  memo, useEffect, useMemo, useRef, useState,
+} from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
-import type { GbClientUsers } from '../types';
+import type { GbClientUser, GbClientUsers } from '../types';
 
 import buildClassName from '../../util/buildClassName';
 import { fetchClientUsers, GbApiError } from '../backend';
 import { getServerNow } from '../clock';
+import { getErrorText } from '../errors';
 import { logGb } from '../log';
+import { findNamedUser } from '../resolve';
 import {
   getClientUsersErrorLabel,
   getClientUsersHint,
   getClientUsersSummary,
+  getUserNotFoundLabel,
+  getUserSearchErrorLabel,
   MODULE_VIEW_TITLES,
   USERS_ANSWERS_TITLE,
   USERS_EMPTY_LABEL,
@@ -37,6 +43,8 @@ type OwnProps = {
 
 // Who is here changes while the list is looked at
 const REFRESH_INTERVAL_MS = 30000;
+// The server gives the list no more: the sign-in is over, or the account is not an admin's
+const REFUSAL_STATUSES = new Set<number | undefined>([401, 403]);
 const TITLES = [
   USERS_NAME_TITLE, USERS_STATUS_TITLE, USERS_SEEN_TITLE, USERS_ANSWERS_TITLE, USERS_LAST_ANSWER_TITLE,
   USERS_SINCE_TITLE,
@@ -47,32 +55,78 @@ const TITLES = [
 const UsersPanel = ({ onClose }: OwnProps) => {
   const [list, setList] = useState<GbClientUsers | undefined>();
   const [error, setError] = useState<string | undefined>();
+  // The readings by their numbers: the last one that was begun, and the last one that is shown
+  const begunRef = useRef(0);
+  const shownRef = useRef(0);
+  // Whose username was pressed last
+  const pressedIdRef = useRef<number | undefined>();
   const now = getServerNow();
 
   const load = useLastCallback(async () => {
     // Nobody looks at a tab that is not on the screen; the first reading is made all the same
-    if (document.hidden && list) return;
+    if (document.hidden && shownRef.current) return;
 
+    begunRef.current += 1;
+    const reading = begunRef.current;
+    let newList: GbClientUsers | undefined;
+    let newError: string | undefined;
+    let isRefused = false;
     try {
-      setList(await fetchClientUsers());
-      setError(undefined);
+      newList = await fetchClientUsers();
     } catch (err) {
       logGb('Users read failed', err);
-      // What was read before stays under the error
-      setError(getClientUsersErrorLabel(
-        err instanceof GbApiError ? err.status : undefined,
-        err instanceof Error ? err.message : String(err),
-      ));
+      const status = err instanceof GbApiError ? err.status : undefined;
+      isRefused = REFUSAL_STATUSES.has(status);
+      newError = getClientUsersErrorLabel(status, err instanceof Error ? err.message : String(err));
     }
+
+    // An answer that comes after the answer to a later reading is older than what is shown
+    if (reading < shownRef.current) return;
+    shownRef.current = reading;
+
+    // What was read before stays under the error, unless it is not for this account to see any more
+    if (newList || isRefused) setList(newList);
+    setError(newError);
   });
 
   useInterval(load, REFRESH_INTERVAL_MS);
 
+  // What was read before the tab went out of sight is as old as that
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) void load();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [load]);
+
   const users = useMemo(() => list && sortClientUsers(list.users), [list]);
 
-  const handleUsernameClick = useLastCallback((username: string) => {
-    onClose();
-    getActions().openChatByUsername({ username });
+  // The username in the list may be somebody else's by now, and an admin would write to that somebody. So the
+  // chat is opened by the id, once Telegram has said that the username leads there.
+  const handleUsernameClick = useLastCallback(async ({ telegram_user_id: id, username }: GbClientUser) => {
+    pressedIdRef.current = id;
+
+    let user;
+    let message = getUserNotFoundLabel(username);
+    try {
+      user = (await findNamedUser(String(id), username))?.user;
+    } catch (err) {
+      logGb('Username not resolved', err);
+      message = getUserSearchErrorLabel(username, getErrorText(err));
+    }
+
+    // Another user was pressed meanwhile, or the window was closed: Teact empties the refs of what it unmounts
+    if (pressedIdRef.current !== id) return;
+
+    if (user) {
+      onClose();
+      getActions().openChat({ id: user.id });
+    } else {
+      getActions().showNotification({ message });
+    }
   });
 
   return (

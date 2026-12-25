@@ -380,7 +380,7 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   is open the bar stays over it, so another link changes what the window shows without closing it, and
   the link of the open window is marked. Its own link, clicked again, leaves the window as it is.
 - A fourth one, "Список пользователей", for an admin of the service (`is_admin` of the config). Its words
-  are the longest of the row, so in a window up to 850 pixels wide a sign of two people stands for them,
+  are the longest of the row, so in a window up to 990 pixels wide a sign of two people stands for them,
   and the words are its title and its name for a screen reader. The bar of an admin also goes over to the
   short numbers and to the short name of the site in wider windows than the bar of the rest does, and on a
   narrow phone its links stand closer (`withUsers`): the bar has the same height with five links.
@@ -469,10 +469,19 @@ which one is shown:
   to the server within the last minutes, as many as the server says (`online_seconds`). A client that is
   open makes one every minute, and the server hears nothing of a tab that was closed, of an account that
   was signed out or of a page a phone has put to sleep: all of them read "Офлайн" a few minutes later.
+  One who is online may still answer nobody (a phone with the page off the screen, a client without a
+  connection to Telegram), and the row says that rather than that the client is not there.
   Those who are online come first, by name, and the rest by how lately they were here (`ui/usersList.ts`).
-  The list is read when the window opens and every 30 seconds while it is open, and is kept nowhere in the
-  browser: these are names of people. A username opens the chat in the client, and the window closes for
-  that. Up to 900 pixels of width there is no room for the six columns, and each user is a card
+  The list is read when the window opens, every 30 seconds while the tab is on the screen, and at once when
+  it is back there. An answer that comes after the answer to a later reading is dropped. The list is kept
+  nowhere in the browser: these are names of people, and a refusal of the server (401, 403) takes them off
+  the screen, while any other failure leaves them there under its word.
+  A username opens the chat in the client, and the window closes for that. It may be an old one, and
+  somebody else's by now, so the chat is opened by the id of the user, once Telegram has said that the
+  username leads to it (`findNamedUser` in `resolve.ts`, by the same questions and the same wait after
+  `FLOOD_WAIT` as the search for a buyer); until then the username is dimmed. When it leads elsewhere, or
+  Telegram refuses to say, the window stays and a notice tells why.
+  Up to 900 pixels of width there is no room for the six columns, and each user is a card
   (`ui/UsersPanel.module.scss`).
 
 None of them shows the state of the seller's own service, of the server or of the bot: what holds the
