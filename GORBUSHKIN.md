@@ -22,7 +22,8 @@ While the page is open in the tab that holds the Telegram connection, the module
 The answers and the folder are off until the seller turns them on. The forwarding is not the seller's to
 switch: the server says which accounts forward (`ingest.allowed` of the config), and the client only tells
 the seller, on the first screen and in the settings, what may leave the device. `ingest_enabled` of the
-settings is not looked at. All three stop when the tab is closed. A reconnect does not
+settings is not looked at. All three stop when the tab is closed, and a seller who closes it while the
+answers are on is asked first ("The question before the tab is closed" below). A reconnect does not
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over, when the account signs out, and when the app is locked with its passcode
 (`lifecycle.ts`). A lock empties the state of the app down to the lock screen, so there is no account to
@@ -255,12 +256,15 @@ tried against the live Telegram either.
 A bar across the top of the window tells how the answers are doing (`ui/GorbushkinStatusBar.tsx`,
 `ui/StatusBarContent.tsx`). It is shown with the chats of a signed-in account, in every tab:
 
-- A dot and a line: "Автоматические ответы работают" with a green dot that pulses, or what holds the
+- A dot and a line: that the answers go out, with a green dot that pulses, or what holds the
   answers back: the seller's own pause, the hours, a limit of Telegram, a wait Telegram has named, a lost
   connection, a server that gives no answer, an account that is not bound to the bot, or one the client
-  is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). In the tab that sends the answers the
-  line does not say that they work while the client knows that none goes out; a tab that does not send
-  them knows of no pause and of no wait, and says in its second line that another tab answers. Every
+  is binding by itself (`getStatusBarStatus` in `ui/labels.ts`). The tab that sends the answers says what
+  keeps them going, "Автоответы работают, пока открыта эта вкладка", and in the browser of a phone or a
+  tablet "Автоответы работают, пока вы видите эту вкладку": such a device stops a page it does not show.
+  That line does not say that they work while the client knows that none goes out. A tab that does not send
+  them may be closed, so it says only "Автоматические ответы работают"; it
+  knows of no pause and of no wait, and says in its second line that another tab answers. Every
   time the module names is a time of Moscow, as
   the hours of the answers are, and says so ("мск"): the end of a pause and of a wait in the bar, the
   window of "Проверить", the question about what was missed, the journal. The hours are counted in the browser
@@ -303,12 +307,16 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   the answers are paused, wait for their hours or lose the connection. The line and the dot are large.
   The line is as large as the width of the window lets it be in one row: the bar tells the stylesheet
   how long its line is (`--gb-status-chars`, never less than the 30 letters of "Автоматические ответы
-  работают"), and the letters are counted from that: three times the usual for 30 letters from about
-  875 pixels of width, smaller for a longer line or a narrower window, never under the usual size. On a
-  phone the line has two rows, and the bar is as tall as its three parts need. Under the line is how
+  на паузе"), and the letters are counted from that: three times the usual for 30 letters from about
+  875 pixels of width, smaller for a longer line or a narrower window, never under the usual size. In a
+  window of 600 pixels and less the line has two rows, and the bar is as tall as its three parts need. The
+  line of the tab that sends the answers is the exception: it stands in one row in a window of any width
+  (`isOneRow` of the status, `.oneRow` of the stylesheet). There it has the width of the bar to itself, the
+  button stands under it, at the end of the row of the numbers, and the letters are counted from the width
+  of the window alone, 12.8 pixels at 375. Under the line is how
   many answers went out within the last hour and since the start of the seller's day
-  (`ui/StatusBarStats.tsx`), in every state of a bound account. The line is the same in a tab that
-  does not send the answers, and the second line names that tab (`note` of the status). A change that
+  (`ui/StatusBarStats.tsx`), in every state of a bound account. In a tab that does not send the answers
+  the second line names the one that does (`note` of the status). A change that
   failed is told in place of the line, in red, for eight seconds or until the next press
   (`ERROR_SHOWN_MS` in `ui/StatusBarContent.tsx`): the line is the only place the bar has for the state
   of the answers, and an error that stayed there hid it for hours.
@@ -811,6 +819,36 @@ that is not Telegram's is what a phishing page looks like: two days after the fi
 Browsing marked the address as deceptive, and browsers put a red warning in front of it. The step past the
 page is remembered for the browser tab only (`landingGate.ts`), so every new visit starts from it.
 
+## The question before the tab is closed
+
+A seller who closes the tab the answers go from, or the whole browser, while the answers are on is asked by
+the browser whether to leave (`closeGuard.ts`). It is asked whatever holds the answers at that moment, a
+pause of Telegram or the hours: they would go on by themselves in an open tab.
+
+- The words of the question are the browser's own. No browser shows those of a page there any more (Chrome
+  since 51, Firefox since 44, Safari since 9.1), so what closing the tab comes to is said by the line of the
+  bar, and by the page once the seller has stayed: "Автоответы отключатся при закрытии этой вкладки".
+- A browser asks nothing about a page that has not been touched since it was loaded, and a phone closes
+  pages without asking.
+- Nothing is asked in a tab that does not send the answers, while the seller holds them back, or when they
+  come back by themselves: the page reloads itself, the seller presses F5 or Ctrl/Cmd+R. A reload by the
+  button of the browser looks to the page like the closing of the tab, and is asked about. So is another
+  account opened in the same tab, which does stop the answers of this one.
+- A link to a phone number or an address of mail leaves the page where it is, and the browser announces it
+  to the page like any departure. Nothing is asked about it either. A browser without the Navigation API does
+  not tell a page where it is going, and there the question comes with these links and with the page's own
+  reload.
+- The page stands still while the question is open, and the answers with it.
+
+The app was not made for a seller who stays. It tells its other tabs that this one is gone as soon as the
+browser announces the departure, and a tab cannot take that back: the others go on without it, and the next
+one connects to Telegram next to it, for the same account. The lock of the service still keeps the answers in
+the first tab, but the two no longer hear of each other. A click on a phone number in a chat was enough for
+that. While the service runs the module moves that word (`signalTokenDead` of
+`src/util/establishMultitabRole.ts`) to the moment the page goes, and once the seller has stayed it puts back
+the mark of an open tab and the state of a page somebody looks at. A call that was on is not put back: the app
+hangs up when the browser announces the departure, whatever the seller answers.
+
 ## Setup
 
 ```sh
@@ -1037,7 +1075,8 @@ is that a break is loud:
   fails `check:ts`.
 - A line of the module that a merge has dropped from a file of upstream without a conflict fails
   `src/gorbushkin/upstream.test.ts`, which names every such line. The same test names what the stylesheet
-  of the bar takes for granted about the app: the `#Main` element, `--vh`, `#portals`.
+  of the bar takes for granted about the app: the `#Main` element, `--vh`, `#portals`, and what the question
+  before the closing of the tab does: the way the app registers `signalTokenDead`.
 - What the tests cannot see is the look. After an update the bar is worth one glance at a wide window, at
   a window under 926 pixels, where the app pins the chat list to the window, and at a phone.
 

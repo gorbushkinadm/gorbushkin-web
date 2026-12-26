@@ -631,7 +631,9 @@ describe('Bar over the page', () => {
   const DENIED = { ...CONFIG, autoreply: { ...CONFIG.autoreply, enabled: false, denied: true } };
 
   test.each([
-    ['works', {}, 'working', 'Автоматические ответы работают', 'pause'],
+    ['works', {}, 'working', 'Автоответы работают, пока открыта эта вкладка', 'pause'],
+    ['works in the browser of a phone', { isMobile: true }, 'working',
+      'Автоответы работают, пока вы видите эту вкладку', 'pause'],
     ['is held back by the seller', { settings: PAUSED_BY_SELLER }, 'paused',
       'Автоматические ответы на паузе', 'enable'],
     ['is held back by the seller, whatever the service does', { settings: PAUSED_BY_SELLER, serviceStatus: 'offline' },
@@ -658,13 +660,15 @@ describe('Bar over the page', () => {
       { isBound: false, isBindingAhead: true, config: undefined, settings: undefined }, 'waiting',
       'Бот подключается', undefined],
     ['works, whatever is thought of binding an account that is bound', { isBindingAhead: true }, 'working',
-      'Автоматические ответы работают', 'pause'],
+      'Автоответы работают, пока открыта эта вкладка', 'pause'],
     ['is built without a server', { isConfigured: false, isBound: false }, 'problem',
       'Автоматические ответы не настроены', undefined],
   ])('Says that the auto-reply %s', (_, change, tone, text, action) => {
-    const { extraAction, ...status } = getStatusBarStatus({ ...KNOWN, ...change });
+    const { extraAction, isOneRow, ...status } = getStatusBarStatus({ ...KNOWN, ...change });
 
     expect(status).toEqual({ tone, text, action });
+    // The line that names the tab is the only one that keeps to one row on a phone
+    expect(isOneRow).toBe(tone === 'working' ? true : undefined);
     // @SpamBot can be asked only about a limit of Telegram that holds the answers back
     expect(extraAction).toBe('pausedUntil' in change ? 'check' : undefined);
   });
@@ -789,8 +793,12 @@ describe('Bar over the page', () => {
     expect(getSpamCheckLabel(outcome)).toBeUndefined();
   });
 
-  test('Says the same of the answers in a tab that does not send them, and names the tab apart', () => {
-    expect(getStatusBarStatus({ ...KNOWN, serviceStatus: 'otherTab' })).toEqual({
+  // Closing such a tab stops nothing, so the line does not ask to keep it open
+  test.each([
+    ['of a computer', false],
+    ['of a phone', true],
+  ])('Says only that the answers go out in a tab %s that does not send them, and names the other', (_, isMobile) => {
+    expect(getStatusBarStatus({ ...KNOWN, serviceStatus: 'otherTab', isMobile })).toEqual({
       tone: 'working',
       text: 'Автоматические ответы работают',
       note: 'Отвечает другая вкладка',

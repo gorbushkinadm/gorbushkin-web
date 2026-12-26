@@ -7,6 +7,7 @@ import { awaitRebinding, startAutoBinding, stopAutoBinding } from './autoBinding
 import { handleAutoReplyMessage, startAutoReply, stopAutoReply } from './autoReply';
 import { setRebindHandler } from './backend';
 import { handleBindingMessage } from './binding';
+import { startCloseGuard, stopCloseGuard } from './closeGuard';
 import { exchangeDevAuthToken } from './devAuth';
 import {
   handleFolderUpdate, noteNewMessage, startFolder, stopFolder,
@@ -84,8 +85,10 @@ function handleServiceChange() {
     startIngest();
     startFolder();
     startAutoBinding();
+    startCloseGuard();
     void exchangeDevAuthToken();
   } else {
+    stopCloseGuard();
     stopAutoBinding();
     stopFolder();
     stopIngest();

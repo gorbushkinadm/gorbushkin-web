@@ -42,11 +42,19 @@ export type StatusBarStatus = {
   note?: string;
   // Words of the text that lead to a window of the module
   link?: { words: string; view: ModuleView };
+  // The text stands in one row in a window of any width, a phone included, where the others may take two
+  isOneRow?: boolean;
   action?: StatusBarAction;
   extraAction?: StatusBarExtraAction;
 };
 
 export const STATUS_BAR_LABEL = 'Автоматические ответы';
+// The line of the tab the answers go from names what keeps them going: closed, it stops them. On a phone it is
+// not enough that the tab is open, because a phone stops a page it does not show.
+export const WORKING_TEXT = 'Автоответы работают, пока открыта эта вкладка';
+export const WORKING_MOBILE_TEXT = 'Автоответы работают, пока вы видите эту вкладку';
+// What the page says to a seller who was closing that tab and has stayed
+export const CLOSE_NOTICE = 'Автоответы отключатся при закрытии этой вкладки';
 // The line a phone shows over the bar
 export const MOBILE_NOTICE = 'Автоответы на телефоне работают только пока вы держите этот сайт открытым на телефоне';
 export const MISSED_TITLE = 'Пропущенные автоответы';
@@ -346,7 +354,7 @@ export function getServiceStatus({
 // hours old.
 export function getStatusBarStatus({
   isConfigured, isBound, isBindingAhead, config, settings, serviceStatus, isServerSilent, pausedUntil, pausedBy,
-  waitUntil, isScheduleOpen, now,
+  waitUntil, isScheduleOpen, now, isMobile,
 }: {
   isConfigured: boolean;
   isBound: boolean;
@@ -364,6 +372,8 @@ export function getStatusBarStatus({
   isScheduleOpen: boolean;
   // The moment the hours were counted at, by the clock of the server and in milliseconds
   now?: number;
+  // The client is in the browser of a phone or a tablet
+  isMobile?: boolean;
 }): StatusBarStatus {
   if (!isConfigured) return { tone: 'problem', text: 'Автоматические ответы не настроены' };
   if (!isBound) {
@@ -432,13 +442,17 @@ export function getStatusBarStatus({
     };
   }
 
-  // The line is drawn large and has to stay short, so it is the same in every tab. The tab of the service
-  // knows about its own connection and pause, any other tab only that it is not the one.
-  const text = 'Автоматические ответы работают';
+  // Closing a tab that does not send the answers stops nothing. The tab of the service knows about its own
+  // connection and pause, any other tab only that it is not the one.
+  if (serviceStatus === 'otherTab') {
+    return {
+      tone: 'working', text: 'Автоматические ответы работают', note: 'Отвечает другая вкладка', action,
+    };
+  }
 
-  return serviceStatus === 'otherTab'
-    ? { tone: 'working', text, note: 'Отвечает другая вкладка', action }
-    : { tone: 'working', text, action };
+  return {
+    tone: 'working', text: isMobile ? WORKING_MOBILE_TEXT : WORKING_TEXT, isOneRow: true, action,
+  };
 }
 
 export function getStatsLabel({ sent_last_hour: lastHour, sent_today: today }: GbAutoreplyStats) {

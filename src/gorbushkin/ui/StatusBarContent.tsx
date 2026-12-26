@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from '../../lib/teact/teact';
 import type { GbClientSettings, GbSettingsField } from '../types';
 
 import { GB_SITE_URL, IS_GB_CONFIGURED } from '../config';
+import { IS_MOBILE } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
 import { addAutoBindingListener, getIsAutoBindingAhead } from '../autoBinding';
 import {
@@ -50,8 +51,8 @@ import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
 
-// The letters of the line are as large as a line of this length lets them be: "Автоматические ответы
-// работают". A longer line gets smaller letters and takes the same room; a shorter one is not made larger.
+// The letters of the line are as large as a line of this length lets them be: "Автоматические ответы на
+// паузе". A longer line gets smaller letters and takes the same room; a shorter one is not made larger.
 const LINE_LENGTH = 30;
 
 // The hours of the answers open and close on a minute
@@ -165,7 +166,7 @@ const StatusBarContent = () => {
 
   const serviceStatus = getServiceStatus({ isActive: isServiceActive, isOnline, isMasterTab });
   const {
-    tone, text, note, link, action, extraAction,
+    tone, text, note, link, isOneRow, action, extraAction,
   } = getStatusBarStatus({
     isConfigured: IS_GB_CONFIGURED,
     isBound,
@@ -182,6 +183,7 @@ const StatusBarContent = () => {
     isScheduleOpen: shownSettings
       ? getIsScheduleOpen(shownSettings.schedule, SCHEDULE_TIMEZONE, now) : true,
     now,
+    isMobile: IS_MOBILE,
   });
 
   // The bar is as tall whatever it says, so the app under it never moves. Only the letters of the line
@@ -270,7 +272,12 @@ const StatusBarContent = () => {
   return (
     <div
       className={buildClassName(
-        styles.root, isModalOpen && styles.raised, extraAction && styles.twoActions, isAdmin && styles.withUsers,
+        styles.root,
+        isModalOpen && styles.raised,
+        // What a failed press came to stands in place of the line, and is as long as it is
+        isOneRow && !error && styles.oneRow,
+        extraAction && styles.twoActions,
+        isAdmin && styles.withUsers,
       )}
       style={`--gb-status-chars: ${lineLength}`}
       role="region"

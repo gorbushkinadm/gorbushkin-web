@@ -56,8 +56,8 @@
   // The letters of the line of the state: as large as the width of the window lets them be in one row
   // with the dot and the button, from the usual size of the bar to three times that. `--gb-status-chars`
   // is how long the line is, set on the bar; 0.5733 of the size is the width of a letter. A line of 30
-  // letters, "Автоматические ответы работают", is at its largest from about 875 pixels of width, and a
-  // longer one from a wider window.
+  // letters, "Автоматические ответы на паузе", is at its largest from about 875 pixels of width, and a
+  // longer one from a wider window: "Автоответы работают, пока открыта эта вкладка" from about 1235.
   // `--gb-status-room` is what the row holds besides the line: the dot, the button and the gaps.
   --gb-status-room: 9.5rem;
   --gb-status-text-font:
@@ -136,6 +136,24 @@
   background: #c62828;
 }
 
+// The line of the tab the answers go from is in one row on a phone too, where the others take two. It gets
+// the width of the bar to itself, and the button stands under it, at the end of the row of the numbers: next
+// to the button the letters would be too small to read. What the row holds besides the line is the padding
+// of the bar, the dot and the gap after it.
+.oneRow {
+  @media (max-width: 600px) {
+    --gb-status-text-font: calc((100vw - 2rem) / (var(--gb-status-chars) * 0.56 + 0.57));
+
+    grid-template-areas:
+      "dot text text"
+      "stats stats actions"
+      "links links links";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
+    align-items: center;
+  }
+}
+
 // A second button stands next to the first: "Проверить" next to "Пауза", while a limit of Telegram holds
 // the answers back. The line gives it the room, and its letters get smaller for that.
 .twoActions {
@@ -181,6 +199,13 @@
   }
 }
 
+// Its parts are placed by the grid of the bar
+.oneRow .state {
+  @media (max-width: 600px) {
+    display: contents;
+  }
+}
+
 // The dot keeps up with the letters it stands next to
 .dot {
   // A ring three times the large dot would reach the edge of the window and the line
@@ -195,6 +220,12 @@
   border-radius: 50%;
 
   background: var(--gb-bar-text-secondary);
+}
+
+.oneRow .dot {
+  @media (max-width: 600px) {
+    grid-area: dot;
+  }
 }
 
 .working {
@@ -255,6 +286,14 @@
   }
 }
 
+.oneRow .text {
+  @media (max-width: 600px) {
+    display: block;
+    grid-area: text;
+    white-space: nowrap;
+  }
+}
+
 .failure {
   color: var(--gb-bar-error);
 }
@@ -273,6 +312,13 @@
 
   @media (max-width: 600px) {
     padding-inline-start: calc(var(--gb-status-text-font) * 0.57 + 0.5rem);
+  }
+}
+
+// Not larger than the line it stands under, which is small on a narrow phone
+.oneRow .stats {
+  @media (max-width: 600px) {
+    font-size: clamp(0.75rem, var(--gb-status-text-font), 0.875rem);
   }
 }
 
@@ -310,6 +356,12 @@
   flex-shrink: 0;
   gap: 0.5rem;
   align-items: center;
+}
+
+.oneRow .actions {
+  @media (max-width: 600px) {
+    grid-area: actions;
+  }
 }
 
 // On a phone the line has two rows, and two buttons stand one over the other next to it, each as tall

@@ -54,6 +54,16 @@ const BAR_GROUNDS: [string, string[]][] = [
   ['index.html', ['<div id="portals"></div>']],
 ];
 
+// What the question at the closing of the tab takes for granted (`closeGuard.ts`): it takes this listener of
+// the app off the event and puts the call on another one. Registered in another way, the listener would stay,
+// and the other tabs would be told that this one is gone while the seller may still stay.
+const CLOSE_GROUNDS: [string, string[]][] = [
+  ['src/util/establishMultitabRole.ts', [
+    'window.addEventListener(\'beforeunload\', signalTokenDead);',
+    'export function signalTokenDead() {',
+  ]],
+];
+
 // Files of upstream that the module once had a line in and has left
 const FREED_FILES = [
   'src/components/left/main/LeftMain.tsx',
@@ -83,8 +93,8 @@ describe('Lines of the module in the files of upstream', () => {
   });
 });
 
-describe('What the bar over the page takes for granted about the app', () => {
-  test.each(BAR_GROUNDS)('%s still has it', (fileName, lines) => {
+describe('What the module takes for granted about the app', () => {
+  test.each([...BAR_GROUNDS, ...CLOSE_GROUNDS])('%s still has it', (fileName, lines) => {
     const source = read(fileName);
 
     lines.forEach((line) => {

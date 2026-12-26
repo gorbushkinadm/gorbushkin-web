@@ -65,6 +65,10 @@ const STATS: GbAutoreplyStats = { sent_last_hour: 32, sent_today: 174 };
 const MISSED: GbMissedRequests = {
   watch: 7, since: '2026-12-07T08:05:00Z', since_seconds: 3600, total: 12, recent: 2, window_seconds: 900,
 };
+// The line of the tab the answers go from, on a computer and on a phone
+const WORKING = 'Автоответы работают, пока открыта эта вкладка';
+const WORKING_ON_PHONE = 'Автоответы работают, пока вы видите эту вкладку';
+const WORKING_ELSEWHERE = 'Автоматические ответы работают';
 const MOBILE_NOTICE = 'Автоответы на телефоне работают только пока вы держите этот сайт открытым на телефоне';
 const PHONE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile';
 const PAGE_CLASS = 'gb-has-status-bar';
@@ -331,7 +335,7 @@ describe('Bar over the page', () => {
 
     const bar = container.querySelector('[role="region"]')!;
     expect(bar.getAttribute('aria-label')).toBe('Автоматические ответы');
-    expect(bar.textContent).toContain('Автоматические ответы работают');
+    expect(bar.textContent).toContain(WORKING);
     // While the answers go out, how many did is told under the line
     expect(bar.textContent).toContain('За последний час отвечено на 32 запроса, с начала дня — на 174 запроса');
     expect(Array.from(bar.querySelectorAll('button')).map((button) => button.textContent)).toEqual([
@@ -358,7 +362,7 @@ describe('Bar over the page', () => {
     changeGlobal({ passcode: {} });
 
     await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
-    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).toContain(WORKING);
   });
 
   test('Asks for the numbers while it is shown, and stops with it', async () => {
@@ -377,7 +381,7 @@ describe('Bar over the page', () => {
   // The app under the bar must not move when the state changes: the bar has one look, and the page is
   // told nothing but that the bar is there
   test.each([
-    ['go out', {}, 'Автоматические ответы работают'],
+    ['go out', {}, WORKING],
     ['are held back by the seller', { settings: { ...SETTINGS, autoreply_enabled: false } },
       'Автоматические ответы на паузе'],
     // Eleven in the evening in Moscow
@@ -396,8 +400,10 @@ describe('Bar over the page', () => {
 
   test.each([
     // The line the size of the letters is picked for
-    ['Автоматические ответы работают', {}, 30],
+    ['Автоматические ответы на паузе', { settings: { ...SETTINGS, autoreply_enabled: false } }, 30],
     ['a longer line', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 }, 35],
+    [WORKING, {}, 45],
+    [WORKING_ON_PHONE, { isMobile: true }, 47],
     // A short line is not made larger than the others
     ['a shorter line', { isBound: false }, 30],
   ])('Tells the stylesheet how long its line is, for the size of the letters: %s', async (_, scene, length) => {
@@ -411,7 +417,7 @@ describe('Bar over the page', () => {
     const { container } = await render({ stats: undefined });
     await waitForPage();
 
-    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).toContain(WORKING);
     expect(container.textContent).not.toContain('отвечено');
   });
 
@@ -429,12 +435,39 @@ describe('Bar over the page', () => {
     expect(getButton(container, 'Журнал')).toBeDefined();
   });
 
-  test('Says the same in a tab that does not send the answers, and names the tab under the line', async () => {
-    const { container } = await render({ isMasterTab: false });
+  // Such a tab may be closed: the answers do not go from it
+  test.each([
+    ['on a computer', {}],
+    ['on a phone', { isMobile: true }],
+  ])('Asks nobody to keep open a tab that does not send the answers, and names the other one, %s', async (_, scene) => {
+    const { container } = await render({ isMasterTab: false, ...scene });
     await waitForPage();
 
-    expect(container.textContent).toContain('Автоматические ответы работают');
-    expect(container.textContent).toContain('Отвечает другая вкладка · За последний час отвечено на 32 запроса');
+    expect(getBar(container).textContent).toContain(WORKING_ELSEWHERE);
+    expect(getBar(container).textContent).not.toContain('эту вкладку');
+    expect(getBar(container).textContent).not.toContain('эта вкладка');
+    expect(getBar(container).textContent)
+      .toContain('Отвечает другая вкладка · За последний час отвечено на 32 запроса');
+    expect(getBar(container).className).not.toMatch(/oneRow/);
+  });
+
+  // The stylesheet gives the line the whole width of a phone by this class, where the other lines have two rows
+  test.each([
+    ['of a computer', {}, WORKING],
+    ['of a phone', { isMobile: true }, WORKING_ON_PHONE],
+  ])('Keeps the line of the tab the answers go from to one row in a browser %s', async (_, scene, line) => {
+    const { container } = await render(scene);
+    await waitForPage();
+
+    expect(getBar(container).textContent).toContain(line);
+    expect(getBar(container).className).toMatch(/oneRow/);
+  });
+
+  test('Leaves a line that says something else its two rows', async () => {
+    const { container } = await render({ isMobile: true, settings: { ...SETTINGS, autoreply_enabled: false } });
+    await waitForPage();
+
+    expect(getBar(container).className).not.toMatch(/oneRow/);
   });
 
   test.each([
@@ -567,7 +600,8 @@ describe('Bar over the page', () => {
     getButton(container, 'Пауза')!.click();
 
     await vi.waitFor(() => expect(container.textContent).toContain('Не удалось сохранить: boom'));
-    expect(container.textContent).not.toContain('Автоматические ответы работают');
+    expect(container.textContent).not.toContain(WORKING);
+    expect(getBar(container).className).not.toMatch(/oneRow/);
   });
 
   test('Counts the letters of what went wrong, when that is what the line says', async () => {
@@ -599,9 +633,10 @@ describe('Bar over the page', () => {
     // Eight seconds have passed
     (waits()[0][0] as () => void)();
 
-    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    await vi.waitFor(() => expect(container.textContent).toContain(WORKING));
     expect(container.textContent).not.toContain('Не удалось сохранить');
-    expect(getLineLength(container)).toBe('30');
+    expect(getLineLength(container)).toBe('45');
+    expect(getBar(container).className).toMatch(/oneRow/);
   });
 
   test('Drops what went wrong at the next press, before the seller has answered the question', async () => {
@@ -767,7 +802,7 @@ describe('Bar over the page', () => {
     // Noon in Moscow and four in the morning in New York, the zone a seller once took from his laptop
     const { container } = await render({ settings: { ...SETTINGS, timezone: 'America/New_York' } });
 
-    expect(getBar(container).textContent).toContain('Автоматические ответы работают');
+    expect(getBar(container).textContent).toContain(WORKING);
   });
 
   test('Says nothing of the time while the hours are open', async () => {
@@ -798,7 +833,7 @@ describe('Bar over the page', () => {
 
     endWait(true);
 
-    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    await vi.waitFor(() => expect(container.textContent).toContain(WORKING));
     expect(getButton(container, 'Пауза')).toBeDefined();
   });
 
@@ -814,7 +849,7 @@ describe('Bar over the page', () => {
 
   test('Says that the settings have not come once the wait for the server is given up', async () => {
     const { container, endWait } = await render({ isAwaited: true, keptConfig: CONFIG, keptSettings: SETTINGS });
-    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).toContain(WORKING);
 
     endWait(false);
 
@@ -862,19 +897,19 @@ describe('Bar over the page', () => {
 
   test('Says that the server gives no answer, and that the answers work again once it does', async () => {
     const { container, setServerSilent } = await render();
-    expect(container.textContent).toContain('Автоматические ответы работают');
+    expect(container.textContent).toContain(WORKING);
 
     setServerSilent(true);
 
     await vi.waitFor(() => expect(container.textContent).toContain('Сервер автоответов не отвечает, ответы ждут'));
-    expect(container.textContent).not.toContain('Автоматические ответы работают');
+    expect(container.textContent).not.toContain(WORKING);
     // The seller can still hold the answers back
     expect(getButton(container, 'Пауза')).toBeDefined();
     expect(getLineLength(container)).toBe(String('Сервер автоответов не отвечает, ответы ждут'.length));
 
     setServerSilent(false);
 
-    await vi.waitFor(() => expect(container.textContent).toContain('Автоматические ответы работают'));
+    await vi.waitFor(() => expect(container.textContent).toContain(WORKING));
   });
 
   test('Says that the server gives no answer in a tab that does not send the answers as well', async () => {
@@ -1045,10 +1080,10 @@ describe('Check of a limit of Telegram', () => {
 
   test('Counts the second button into the room the line is given', async () => {
     const { container } = await render({ pausedUntil: PAUSED_UNTIL });
-    const { container: working } = await render();
+    const { container: withOneButton } = await render({ settings: { ...SETTINGS, autoreply_enabled: false } });
 
     // The stylesheet takes the room of two buttons from the line by this class
-    expect(getBar(container).className).not.toBe(getBar(working).className);
+    expect(getBar(container).className).not.toBe(getBar(withOneButton).className);
     expect(getLineLength(container)).toBe(String(LINE.length));
   });
 
@@ -1058,14 +1093,14 @@ describe('Check of a limit of Telegram', () => {
     ['the server keeps it as a pause', { pausedUntil: PAUSED_UNTIL, pausedBy: 'flood_wait' as const }],
   ])('Is not offered for a wait Telegram has named, which the line tells, when %s', async (_, scene) => {
     const { container } = await render(scene);
-    const { container: working } = await render();
+    const { container: withOneButton } = await render({ settings: { ...SETTINGS, autoreply_enabled: false } });
 
     expect(getBar(container).textContent).toContain(WAIT_LINE);
-    expect(getBar(container).textContent).not.toContain('Автоматические ответы работают');
+    expect(getBar(container).textContent).not.toContain(WORKING);
     expect(getButton(container, 'Проверить')).toBeUndefined();
     expect(getButton(container, 'Пауза')).toBeDefined();
     // One button, and the room of one
-    expect(getBar(container).className).toBe(getBar(working).className);
+    expect(getBar(container).className).toBe(getBar(withOneButton).className);
     expect(getLineLength(container)).toBe(String(WAIT_LINE.length));
   });
 });
