@@ -3,10 +3,14 @@ import { getActions } from '../global';
 import { signalTokenDead } from '../util/establishMultitabRole';
 import { MULTITAB_STORAGE_KEY } from '../util/multiaccount';
 import { CLOSE_NOTICE } from './ui/labels';
-import { getAutoReplyState } from './autoReply';
+import { getIsAnswering } from './answering';
 
 // The answers go out of this tab and stop when it is closed. A seller who closes it, or the whole browser,
-// while they are on is asked by the browser first.
+// while they go out is asked by the browser first.
+//
+// Nothing is asked while they do not: switched off by the seller, or held back by a pause of Telegram, by
+// the hours or by a lost connection. They would go on by themselves in an open tab, and the question was
+// asked then at first; the owner wants it only where closing the tab stops answers there and then.
 //
 // The words of that question are the browser's own: no browser shows those of a page there. What closing the
 // tab comes to is said by the line of the bar, and by the page itself once the seller has stayed.
@@ -49,7 +53,7 @@ export function stopCloseGuard() {
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
   const isHarmless = harmlessAt !== undefined && performance.now() - harmlessAt < HARMLESS_MS;
-  const shouldAsk = !isHarmless && getAutoReplyState().isEnabled;
+  const shouldAsk = !isHarmless && getIsAnswering();
   harmlessAt = undefined;
   isAnnounced = true;
 

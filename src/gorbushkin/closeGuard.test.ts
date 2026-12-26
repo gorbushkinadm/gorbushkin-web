@@ -11,7 +11,7 @@ const PAGE_URL = 'https://chat.example/';
 const STAY_MS = 600;
 
 const mocks = vi.hoisted(() => ({
-  isEnabled: true,
+  isAnswering: true,
   onTabFocusChange: vi.fn(),
   showNotification: vi.fn(),
   signalTokenDead: vi.fn(),
@@ -22,7 +22,7 @@ vi.mock('../global', () => ({
 }));
 vi.mock('../util/establishMultitabRole', () => ({ signalTokenDead: mocks.signalTokenDead }));
 vi.mock('../util/multiaccount', () => ({ MULTITAB_STORAGE_KEY: 'tt-multitab_1' }));
-vi.mock('./autoReply', () => ({ getAutoReplyState: () => ({ isEnabled: mocks.isEnabled }) }));
+vi.mock('./answering', () => ({ getIsAnswering: () => mocks.isAnswering }));
 
 let navigation: EventTarget;
 
@@ -53,7 +53,7 @@ function setTouched(isTouched: boolean) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  mocks.isEnabled = true;
+  mocks.isAnswering = true;
   navigation = new EventTarget();
   vi.stubGlobal('navigation', navigation);
   setTouched(true);
@@ -74,7 +74,7 @@ afterEach(() => {
 });
 
 describe('Closing the tab the answers go from', () => {
-  test('Is asked about while the answers are on', () => {
+  test('Is asked about while the answers go out', () => {
     expect(announceLeaving()).toBe(true);
   });
 
@@ -85,16 +85,18 @@ describe('Closing the tab the answers go from', () => {
     expect(announceLeaving()).toBe(true);
   });
 
-  test('Is not asked about while the seller holds the answers back', () => {
-    mocks.isEnabled = false;
+  // Switched off, or on and held back by a pause of Telegram, by the hours, by a lost connection: closing
+  // the tab takes no answer away at that moment
+  test('Is not asked about while no answers go out', () => {
+    mocks.isAnswering = false;
 
     expect(announceLeaving()).toBe(false);
   });
 
-  test('Goes by what the answers are at that moment, not when the service started', () => {
-    mocks.isEnabled = false;
+  test('Goes by that very moment: a pause that is over is asked about again', () => {
+    mocks.isAnswering = false;
     announceLeaving();
-    mocks.isEnabled = true;
+    mocks.isAnswering = true;
 
     expect(announceLeaving()).toBe(true);
   });
@@ -173,7 +175,7 @@ describe('The page after the seller has stayed', () => {
 
   test.each([
     ['nothing was to be asked', () => {
-      mocks.isEnabled = false;
+      mocks.isAnswering = false;
     }],
     ['a phone number was pressed', () => navigate('tel:+70000000000')],
     // The browser asks nothing about a page nobody has touched, whatever the page wants
@@ -232,7 +234,7 @@ describe('The other tabs of the client', () => {
   });
 
   test('Are told when it goes with nothing to ask about', () => {
-    mocks.isEnabled = false;
+    mocks.isAnswering = false;
 
     announceLeaving();
     leave();

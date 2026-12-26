@@ -23,7 +23,7 @@ The answers and the folder are off until the seller turns them on. The forwardin
 switch: the server says which accounts forward (`ingest.allowed` of the config), and the client only tells
 the seller, on the first screen and in the settings, what may leave the device. `ingest_enabled` of the
 settings is not looked at. All three stop when the tab is closed, and a seller who closes it while the
-answers are on is asked first ("The question before the tab is closed" below). A reconnect does not
+answers go out is asked first ("The question before the tab is closed" below). A reconnect does not
 stop them: while Telegram is out of reach the module only holds its work back, and it stops when another tab
 takes the connection over, when the account signs out, and when the app is locked with its passcode
 (`lifecycle.ts`). A lock empties the state of the app down to the lock screen, so there is no account to
@@ -821,24 +821,37 @@ page is remembered for the browser tab only (`landingGate.ts`), so every new vis
 
 ## The question before the tab is closed
 
-A seller who closes the tab the answers go from, or the whole browser, while the answers are on is asked by
-the browser whether to leave (`closeGuard.ts`). It is asked whatever holds the answers at that moment, a
-pause of Telegram or the hours: they would go on by themselves in an open tab.
+A seller who closes the tab the answers go from, or the whole browser, while the answers go out is asked by
+the browser whether to leave (`closeGuard.ts`). "Go out" is the moment the line of the bar says that they
+work while the tab is open, and it is read off that very line (`answering.ts`), so the two cannot part
+ways. Answers that are on and held back, by a pause or a wait of Telegram, by the hours, by a lost
+connection or by a server that is silent, would go on by themselves in an open tab, and the question was
+asked then at first. The owner did not want it there: it is for the moment closing the tab stops the answers.
 
 - The words of the question are the browser's own. No browser shows those of a page there any more (Chrome
   since 51, Firefox since 44, Safari since 9.1), so what closing the tab comes to is said by the line of the
   bar, and by the page once the seller has stayed: "Автоответы отключатся при закрытии этой вкладки".
 - A browser asks nothing about a page that has not been touched since it was loaded, and a phone closes
   pages without asking.
-- Nothing is asked in a tab that does not send the answers, while the seller holds them back, or when they
+- Nothing is asked in a tab that does not send the answers, while they are off or held back, or when they
   come back by themselves: the page reloads itself, the seller presses F5 or Ctrl/Cmd+R. A reload by the
-  button of the browser looks to the page like the closing of the tab, and is asked about. So is another
-  account opened in the same tab, which does stop the answers of this one.
+  button of the browser cannot be told from the closing of the tab: the browser announces both to the page
+  with the same event and says of neither what it is (the Navigation API is silent about a reload the
+  browser starts, tried in Chrome and in Yandex Browser), and both buttons are outside the page. So it is
+  asked about, and the answers come back with the page when the seller goes on with the reload. So is
+  another account opened in the same tab, which does stop the answers of this one.
 - A link to a phone number or an address of mail leaves the page where it is, and the browser announces it
   to the page like any departure. Nothing is asked about it either. A browser without the Navigation API does
   not tell a page where it is going, and there the question comes with these links and with the page's own
   reload.
-- The page stands still while the question is open, and the answers with it.
+- The page stands still while the question is open, and the answers with it: a browser runs nothing of a
+  page that waits for the answer to its question. A worker goes on under it (tried in Chrome and in Yandex
+  Browser), and the connection with Telegram is in the worker of the app, so what the bot sends meanwhile
+  reaches the page when the question is closed: a seller who
+  stays answers it then, without being asked while the silence was shorter than the server's grace of
+  three minutes, and through the question about what was missed after a longer one. Answers that go on
+  under an open question would have to be written in that worker, apart from the page and its state: all
+  of `autoReply.ts` a second time, in a file of the app.
 
 The app was not made for a seller who stays. It tells its other tabs that this one is gone as soon as the
 browser announces the departure, and a tab cannot take that back: the others go on without it, and the next
