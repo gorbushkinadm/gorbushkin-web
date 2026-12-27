@@ -56,7 +56,7 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
 
   const {
     enabled: isAutoreplyEnabled, min_interval_seconds: minIntervalSeconds, max_age_seconds: maxAgeSeconds, protocol,
-    denied: isDenied, unpaid: isUnpaid, one_text_allowed: isOneTextAllowed,
+    denied: isDenied, unpaid: isUnpaid, one_text_allowed: isOneTextAllowed, close_warning: isCloseWarning,
   } = value.autoreply;
   const {
     allowed: isIngestAllowed, interval_seconds: intervalSeconds, max_batch: maxBatch, resync_seconds: resyncSeconds,
@@ -78,6 +78,9 @@ export function parseClientConfig(value: unknown): GbClientConfig | undefined {
       ...(isDenied === true && { denied: true }),
       ...(isUnpaid === true && { unpaid: true }),
       ...(isOneTextAllowed === true && { one_text_allowed: true }),
+      // The other way round: a server from before this switch says nothing, and the question it switches
+      // off was asked then. Only a plain "no" takes it away.
+      ...(isCloseWarning === false && { close_warning: false }),
       min_interval_seconds: minIntervalSeconds,
       max_age_seconds: maxAgeSeconds,
       ...(isPositiveInteger(protocol) && { protocol }),

@@ -10,8 +10,15 @@ const PAGE_URL = 'https://chat.example/';
 // Longer than the page waits to see whether it has stayed
 const STAY_MS = 600;
 
+type Config = { autoreply: { close_warning?: boolean } };
+
+// What the server says of the question: nothing, as one from before the switch
+const SILENT: Config = { autoreply: {} };
+const SWITCHED_OFF: Config = { autoreply: { close_warning: false } };
+
 const mocks = vi.hoisted(() => ({
   isAnswering: true,
+  config: undefined as Config | undefined,
   onTabFocusChange: vi.fn(),
   showNotification: vi.fn(),
   signalTokenDead: vi.fn(),
@@ -23,6 +30,7 @@ vi.mock('../global', () => ({
 vi.mock('../util/establishMultitabRole', () => ({ signalTokenDead: mocks.signalTokenDead }));
 vi.mock('../util/multiaccount', () => ({ MULTITAB_STORAGE_KEY: 'tt-multitab_1' }));
 vi.mock('./answering', () => ({ getIsAnswering: () => mocks.isAnswering }));
+vi.mock('./serverState', () => ({ getServerConfig: () => mocks.config }));
 
 let navigation: EventTarget;
 
@@ -54,6 +62,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.isAnswering = true;
+  mocks.config = SILENT;
   navigation = new EventTarget();
   vi.stubGlobal('navigation', navigation);
   setTouched(true);
@@ -97,6 +106,28 @@ describe('Closing the tab the answers go from', () => {
     mocks.isAnswering = false;
     announceLeaving();
     mocks.isAnswering = true;
+
+    expect(announceLeaving()).toBe(true);
+  });
+
+  test('Is not asked about when the owner of the service has switched the question off', () => {
+    mocks.config = SWITCHED_OFF;
+
+    expect(announceLeaving()).toBe(false);
+  });
+
+  test('Is asked about again once the owner has switched the question back on', () => {
+    mocks.config = SWITCHED_OFF;
+    announceLeaving();
+    mocks.config = { autoreply: { close_warning: true } };
+
+    expect(announceLeaving()).toBe(true);
+  });
+
+  // The module itself never asks before the config has come: no answers go out then. The guard does not
+  // stumble over its absence all the same.
+  test('Does not take a config that has not come for a switch that is off', () => {
+    mocks.config = undefined;
 
     expect(announceLeaving()).toBe(true);
   });
@@ -178,6 +209,9 @@ describe('The page after the seller has stayed', () => {
       mocks.isAnswering = false;
     }],
     ['a phone number was pressed', () => navigate('tel:+70000000000')],
+    ['the owner has switched the question off', () => {
+      mocks.config = SWITCHED_OFF;
+    }],
     // The browser asks nothing about a page nobody has touched, whatever the page wants
     ['the browser did not ask', () => setTouched(false)],
   ])('Says nothing when %s', (_, act) => {
@@ -239,6 +273,21 @@ describe('The other tabs of the client', () => {
     announceLeaving();
     leave();
 
+    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
+  });
+
+  // The switch of the owner takes the question away and nothing else: a click on a phone number in a chat is
+  // announced like a departure whether or not anything is asked
+  test('Are told when it goes, and not before, with the question switched off', () => {
+    mocks.config = SWITCHED_OFF;
+
+    announceLeaving();
+    vi.advanceTimersByTime(STAY_MS);
+    expect(mocks.signalTokenDead).not.toHaveBeenCalled();
+    expect(localStorage.getItem(MULTITAB_KEY)).toBe('1');
+
+    announceLeaving();
+    leave();
     expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
   });
 

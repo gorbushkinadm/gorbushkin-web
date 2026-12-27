@@ -298,6 +298,17 @@ describe('Client config parsing', () => {
     expect(parseClientConfig(config)).toEqual(CONFIG);
   });
 
+  // The one word of the config whose absence is "yes": the question was there before the switch was
+  test('Keeps that the browser is not to ask before the tab of the answers is closed', () => {
+    const config = { ...CONFIG, autoreply: { ...CONFIG.autoreply, close_warning: false } };
+
+    expect(parseClientConfig(config)).toEqual(config);
+  });
+
+  test.each([true, undefined, 0, 'false'])('Reads a close_warning of %j as a question left on', (value) => {
+    expect(parseClientConfig({ ...CONFIG, autoreply: { ...CONFIG.autoreply, close_warning: value } })).toEqual(CONFIG);
+  });
+
   test.each([0, -1, 1.5, '2'])('Reads a protocol of %j as none: such a server is asked the old way', (protocol) => {
     expect(parseClientConfig({ ...CONFIG, autoreply: { ...CONFIG.autoreply, protocol } })).toEqual(CONFIG);
   });

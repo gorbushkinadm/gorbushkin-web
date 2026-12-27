@@ -24,6 +24,9 @@ export type GbClientConfig = {
     unpaid?: boolean;
     // Whether the seller may answer with one text of their own (`autoreply_mode` of the settings)
     one_text_allowed?: boolean;
+    // `false` when the owner of the service has switched off the question of the browser before the tab of
+    // the answers is closed (`closeGuard.ts`). Absent otherwise, and from a server that has no such switch.
+    close_warning?: false;
     min_interval_seconds: number;
     max_age_seconds: number;
     // The way of asking the server speaks. From 2 on it keeps a watch (`GbWatchResponse`). Absent from a

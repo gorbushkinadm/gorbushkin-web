@@ -828,6 +828,11 @@ ways. Answers that are on and held back, by a pause or a wait of Telegram, by th
 connection or by a server that is silent, would go on by themselves in an open tab, and the question was
 asked then at first. The owner did not want it there: it is for the moment closing the tab stops the answers.
 
+- The owner of the service can take the question from every seller at once: `CLIENT_CLOSE_WARNING_ENABLED=0`
+  in the environment of the server, which its config carries as `autoreply.close_warning`. Only a "no" of the
+  server counts: one from before the switch says nothing, and the question stays. The config is read when the
+  page loads and every five minutes after, so an open tab follows the switch within that time. What the
+  module does for the other tabs of the app (below) does not depend on it.
 - The words of the question are the browser's own. No browser shows those of a page there any more (Chrome
   since 51, Firefox since 44, Safari since 9.1), so what closing the tab comes to is said by the line of the
   bar, and by the page once the seller has stayed: "Автоответы отключатся при закрытии этой вкладки".
