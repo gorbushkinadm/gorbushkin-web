@@ -635,17 +635,17 @@ describe('Bar over the page', () => {
     ['works in the browser of a phone', { isMobile: true }, 'working',
       'Автоответы работают, пока вы видите эту вкладку', 'pause'],
     ['is held back by the seller', { settings: PAUSED_BY_SELLER }, 'paused',
-      'Автоматические ответы на паузе', 'enable'],
+      'Автоответы на паузе', 'enable'],
     ['is held back by the seller, whatever the service does', { settings: PAUSED_BY_SELLER, serviceStatus: 'offline' },
-      'paused', 'Автоматические ответы на паузе', 'enable'],
+      'paused', 'Автоответы на паузе', 'enable'],
     ['is off on the server', { config: OFF_ON_SERVER }, 'paused',
-      'Автоматические ответы выключены на сервере', undefined],
+      'Автоответы выключены на сервере', undefined],
     ['is denied to this account', { config: DENIED }, 'paused',
-      'Автоматические ответы для вашего аккаунта отключены', undefined],
+      'Автоответы для вашего аккаунта отключены', undefined],
     ['is denied to this account, with nothing for the seller to turn on',
       { config: DENIED, settings: PAUSED_BY_SELLER }, 'paused',
-      'Автоматические ответы для вашего аккаунта отключены', undefined],
-    ['is starting', { serviceStatus: 'starting' }, 'waiting', 'Автоматические ответы подключаются', 'pause'],
+      'Автоответы для вашего аккаунта отключены', undefined],
+    ['is starting', { serviceStatus: 'starting' }, 'waiting', 'Автоответы подключаются', 'pause'],
     ['has lost Telegram', { serviceStatus: 'offline' }, 'problem', 'Нет связи с Telegram, ответы ждут', 'pause'],
     ['sits out a limit of Telegram', { pausedUntil: PAUSED_UNTIL }, 'paused',
       'Пауза до 21:30 27.11 мск после ограничения Telegram', 'pause'],
@@ -662,7 +662,7 @@ describe('Bar over the page', () => {
     ['works, whatever is thought of binding an account that is bound', { isBindingAhead: true }, 'working',
       'Автоответы работают, пока открыта эта вкладка', 'pause'],
     ['is built without a server', { isConfigured: false, isBound: false }, 'problem',
-      'Автоматические ответы не настроены', undefined],
+      'Автоответы не настроены', undefined],
   ])('Says that the auto-reply %s', (_, change, tone, text, action) => {
     const { extraAction, isOneRow, ...status } = getStatusBarStatus({ ...KNOWN, ...change });
 
@@ -685,7 +685,7 @@ describe('Bar over the page', () => {
 
     expect(getStatusBarStatus({ ...KNOWN, ...change, config })).toEqual({
       tone: 'paused',
-      text: 'Автоматические ответы работают только на Pro-тарифе',
+      text: 'Автоответы работают только на Pro-тарифе',
       note: 'Подключить или продлить: /pay в боте',
     });
   });
@@ -750,7 +750,7 @@ describe('Bar over the page', () => {
   });
 
   test.each([
-    ['the answers the seller holds back', { settings: PAUSED_BY_SELLER }, 'Автоматические ответы на паузе'],
+    ['the answers the seller holds back', { settings: PAUSED_BY_SELLER }, 'Автоответы на паузе'],
     ['an account that is not bound', { isBound: false }, 'Бот не подключён'],
     ['a service that has lost Telegram', { serviceStatus: 'offline' as ServiceStatus },
       'Нет связи с Telegram, ответы ждут'],
@@ -800,7 +800,7 @@ describe('Bar over the page', () => {
   ])('Says only that the answers go out in a tab %s that does not send them, and names the other', (_, isMobile) => {
     expect(getStatusBarStatus({ ...KNOWN, serviceStatus: 'otherTab', isMobile })).toEqual({
       tone: 'working',
-      text: 'Автоматические ответы работают',
+      text: 'Автоответы работают',
       note: 'Отвечает другая вкладка',
       action: 'pause',
     });

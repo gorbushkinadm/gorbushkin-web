@@ -263,7 +263,7 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   keeps them going, "Автоответы работают, пока открыта эта вкладка", and in the browser of a phone or a
   tablet "Автоответы работают, пока вы видите эту вкладку": such a device stops a page it does not show.
   That line does not say that they work while the client knows that none goes out. A tab that does not send
-  them may be closed, so it says only "Автоматические ответы работают"; it
+  them may be closed, so it says only "Автоответы работают"; it
   knows of no pause and of no wait, and says in its second line that another tab answers. Every
   time the module names is a time of Moscow, as
   the hours of the answers are, and says so ("мск"): the end of a pause and of a wait in the bar, the
@@ -282,13 +282,13 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
   what time it is in Moscow, where the hours are read, "Сейчас 23:57 по Москве": in few words, a phone
   has room for some forty letters there. A seller the server hands
   out no answers to (`autoreply.denied` of the config, the server's list of such sellers) reads
-  "Автоматические ответы для вашего аккаунта отключены" and has no button: nothing in the client turns
+  "Автоответы для вашего аккаунта отключены" and has no button: nothing in the client turns
   them on. The server answers `denied` to such a seller's sign of life and claims, and the client then
   asks for nothing for a minute, as it does when the answers are off for everybody.
 - A server that answers only for the sellers who pay for the bot (`IS_CLIENT_AUTOREPLY_ACCESS_FREE=0`
   there) denies the answers to a seller whose paid access is not in force, and says why in the config
-  (`autoreply.unpaid`, with `denied` beside it for the older builds). The line then reads "Автоматические
-  ответы работают только на Pro-тарифе", with "Подключить или продлить: /pay в боте" under it, and there is
+  (`autoreply.unpaid`, with `denied` beside it for the older builds). The line then reads "Автоответы
+  работают только на Pro-тарифе", with "Подключить или продлить: /pay в боте" under it, and there is
   no button either: the payment is made in the bot, and the answers come back with it. The seller's own
   switch stays as it was. The tab of the service reads the config every minute meanwhile
   (`refreshWhileOff` in `serverState.ts`) and nothing else, so the answers go on within a minute of the
@@ -306,8 +306,9 @@ A bar across the top of the window tells how the answers are doing (`ui/Gorbushk
 - The bar is as tall whatever it says, three times a usual row, so the app under it does not move when
   the answers are paused, wait for their hours or lose the connection. The line and the dot are large.
   The line is as large as the width of the window lets it be in one row: the bar tells the stylesheet
-  how long its line is (`--gb-status-chars`, never less than the 30 letters of "Автоматические ответы
-  на паузе"), and the letters are counted from that: three times the usual for 30 letters from about
+  how long its line is (`--gb-status-chars`, never less than 30 letters, so that a short line such as
+  "Автоответы на паузе" is not made larger than the rest), and the letters are counted from that: three
+  times the usual for 30 letters from about
   875 pixels of width, smaller for a longer line or a narrower window, never under the usual size. In a
   window of 600 pixels and less the line has two rows, and the bar is as tall as its three parts need. The
   line of the tab that sends the answers is the exception: it stands in one row in a window of any width

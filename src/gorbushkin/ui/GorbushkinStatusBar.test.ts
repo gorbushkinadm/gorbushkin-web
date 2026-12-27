@@ -68,7 +68,7 @@ const MISSED: GbMissedRequests = {
 // The line of the tab the answers go from, on a computer and on a phone
 const WORKING = 'Автоответы работают, пока открыта эта вкладка';
 const WORKING_ON_PHONE = 'Автоответы работают, пока вы видите эту вкладку';
-const WORKING_ELSEWHERE = 'Автоматические ответы работают';
+const WORKING_ELSEWHERE = 'Автоответы работают';
 const MOBILE_NOTICE = 'Автоответы на телефоне работают только пока вы держите этот сайт открытым на телефоне';
 const PHONE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile';
 const PAGE_CLASS = 'gb-has-status-bar';
@@ -334,7 +334,7 @@ describe('Bar over the page', () => {
     const { container } = await render();
 
     const bar = container.querySelector('[role="region"]')!;
-    expect(bar.getAttribute('aria-label')).toBe('Автоматические ответы');
+    expect(bar.getAttribute('aria-label')).toBe('Автоответы');
     expect(bar.textContent).toContain(WORKING);
     // While the answers go out, how many did is told under the line
     expect(bar.textContent).toContain('За последний час отвечено на 32 запроса, с начала дня — на 174 запроса');
@@ -383,11 +383,11 @@ describe('Bar over the page', () => {
   test.each([
     ['go out', {}, WORKING],
     ['are held back by the seller', { settings: { ...SETTINGS, autoreply_enabled: false } },
-      'Автоматические ответы на паузе'],
+      'Автоответы на паузе'],
     // Eleven in the evening in Moscow
     ['are outside their hours', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 },
       'Сейчас время вне расписания ответов'],
-    ['wait for the service to start', { isServiceActive: false }, 'Автоматические ответы подключаются'],
+    ['wait for the service to start', { isServiceActive: false }, 'Автоответы подключаются'],
   ])('Is the same bar, with the numbers under the line, while the answers %s', async (_, scene, line) => {
     const { container } = await render(scene);
     await vi.waitFor(() => expect(document.documentElement.classList.contains(PAGE_CLASS)).toBe(true));
@@ -399,13 +399,12 @@ describe('Bar over the page', () => {
   });
 
   test.each([
-    // The line the size of the letters is picked for
-    ['Автоматические ответы на паузе', { settings: { ...SETTINGS, autoreply_enabled: false } }, 30],
+    // No line counts as shorter than 30 letters: a short one is not made larger than the others
+    ['Автоответы на паузе', { settings: { ...SETTINGS, autoreply_enabled: false } }, 30],
+    ['another short line', { isBound: false }, 30],
     ['a longer line', { serverTime: Date.UTC(2026, 11, 7, 20) / 1000 }, 35],
     [WORKING, {}, 45],
     [WORKING_ON_PHONE, { isMobile: true }, 47],
-    // A short line is not made larger than the others
-    ['a shorter line', { isBound: false }, 30],
   ])('Tells the stylesheet how long its line is, for the size of the letters: %s', async (_, scene, length) => {
     const { container } = await render(scene);
     await waitForPage();
@@ -427,7 +426,7 @@ describe('Bar over the page', () => {
     });
     await waitForPage();
 
-    expect(getBar(container).textContent).toContain('Автоматические ответы работают только на Pro-тарифе');
+    expect(getBar(container).textContent).toContain('Автоответы работают только на Pro-тарифе');
     expect(getBar(container).textContent)
       .toContain('Подключить или продлить: /pay в боте · За последний час отвечено на 32 запроса');
     expect(getButton(container, 'Пауза')).toBeUndefined();
@@ -540,7 +539,7 @@ describe('Bar over the page', () => {
 
   test('Turns the answers on only after the seller has agreed', async () => {
     const { container } = await render({ settings: { ...SETTINGS, autoreply_enabled: false } });
-    expect(container.textContent).toContain('Автоматические ответы на паузе');
+    expect(container.textContent).toContain('Автоответы на паузе');
 
     getButton(container, 'Включить')!.click();
 
@@ -654,7 +653,7 @@ describe('Bar over the page', () => {
 
     await vi.waitFor(() => expect(container.querySelector('.consent')).not.toBeNull());
     expect(container.textContent).not.toContain('Не удалось сохранить');
-    expect(container.textContent).toContain('Автоматические ответы на паузе');
+    expect(container.textContent).toContain('Автоответы на паузе');
     expect(mocks.saveClientSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -828,7 +827,7 @@ describe('Bar over the page', () => {
 
     // Not "the settings have not come yet", which the seller would see flash by at every reload
     expect(container.textContent).not.toContain('Настройки ещё не получены');
-    expect(container.textContent).toContain('Автоматические ответы на паузе');
+    expect(container.textContent).toContain('Автоответы на паузе');
     expect(getButton(container, 'Включить')).toBeDefined();
 
     endWait(true);

@@ -56,8 +56,9 @@
   // The letters of the line of the state: as large as the width of the window lets them be in one row
   // with the dot and the button, from the usual size of the bar to three times that. `--gb-status-chars`
   // is how long the line is, set on the bar; 0.5733 of the size is the width of a letter. A line of 30
-  // letters, "Автоматические ответы на паузе", is at its largest from about 875 pixels of width, and a
-  // longer one from a wider window: "Автоответы работают, пока открыта эта вкладка" from about 1235.
+  // letters is at its largest from about 875 pixels of width, and so is a shorter one, "Автоответы на
+  // паузе", which the bar counts as 30; a longer one from a wider window: "Автоответы работают, пока
+  // открыта эта вкладка" from about 1235.
   // `--gb-status-room` is what the row holds besides the line: the dot, the button and the gaps.
   --gb-status-room: 9.5rem;
   --gb-status-text-font:

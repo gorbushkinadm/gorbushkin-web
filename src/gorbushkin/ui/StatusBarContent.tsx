@@ -51,8 +51,9 @@ import StatusBarStats from './StatusBarStats';
 
 import styles from './GorbushkinStatusBar.module.scss';
 
-// The letters of the line are as large as a line of this length lets them be: "Автоматические ответы на
-// паузе". A longer line gets smaller letters and takes the same room; a shorter one is not made larger.
+// The letters of the line are as large as a line of this length lets them be. A longer line gets smaller
+// letters and takes the same room; a shorter one, as "Автоответы на паузе" is, is not made larger. That
+// line was this long when the size was picked, and its letters have kept the size since it reads shorter.
 const LINE_LENGTH = 30;
 
 // The hours of the answers open and close on a minute

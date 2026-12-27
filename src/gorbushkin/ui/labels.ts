@@ -48,7 +48,7 @@ export type StatusBarStatus = {
   extraAction?: StatusBarExtraAction;
 };
 
-export const STATUS_BAR_LABEL = 'Автоматические ответы';
+export const STATUS_BAR_LABEL = 'Автоответы';
 // The line of the tab the answers go from names what keeps them going: closed, it stops them. On a phone it is
 // not enough that the tab is open, because a phone stops a page it does not show.
 export const WORKING_TEXT = 'Автоответы работают, пока открыта эта вкладка';
@@ -88,10 +88,10 @@ export const MODULE_VIEW_TITLES: Record<ModuleView, string> = {
 
 export const NO_SETTINGS_HINT = 'Настройки ещё не получены с сервера.';
 // A seller the server hands out no answer to. Nothing here turns the answers on, so the bar has no button.
-export const AUTOREPLY_DENIED_TEXT = 'Автоматические ответы для вашего аккаунта отключены';
+export const AUTOREPLY_DENIED_TEXT = 'Автоответы для вашего аккаунта отключены';
 // A seller who has to pay for them first. The payment is made in the bot, and the answers come back with it,
 // so there is no button here either. The tariff and the command are named as the bot names them.
-export const AUTOREPLY_UNPAID_TEXT = 'Автоматические ответы работают только на Pro-тарифе';
+export const AUTOREPLY_UNPAID_TEXT = 'Автоответы работают только на Pro-тарифе';
 export const AUTOREPLY_UNPAID_NOTE = 'Подключить или продлить: /pay в боте';
 // What an answer is made of, for the sellers the server lets choose
 export const ANSWER_MODE_TITLE = 'Что отправлять';
@@ -375,7 +375,7 @@ export function getStatusBarStatus({
   // The client is in the browser of a phone or a tablet
   isMobile?: boolean;
 }): StatusBarStatus {
-  if (!isConfigured) return { tone: 'problem', text: 'Автоматические ответы не настроены' };
+  if (!isConfigured) return { tone: 'problem', text: 'Автоответы не настроены' };
   if (!isBound) {
     // While the client binds the account by itself there is nothing for the seller to press
     return isBindingAhead
@@ -392,14 +392,14 @@ export function getStatusBarStatus({
   // One who has to pay is denied the answers too, and is told what gives them back.
   if (config.autoreply.unpaid) return { tone: 'paused', text: AUTOREPLY_UNPAID_TEXT, note: AUTOREPLY_UNPAID_NOTE };
   if (config.autoreply.denied) return { tone: 'paused', text: AUTOREPLY_DENIED_TEXT };
-  if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоматические ответы выключены на сервере' };
+  if (!config.autoreply.enabled) return { tone: 'paused', text: 'Автоответы выключены на сервере' };
   if (!settings.autoreply_enabled) {
-    return { tone: 'paused', text: 'Автоматические ответы на паузе', action: 'enable' };
+    return { tone: 'paused', text: 'Автоответы на паузе', action: 'enable' };
   }
 
   // Whatever holds the answers back from here on, the seller may still turn them off
   const action = 'pause';
-  if (serviceStatus === 'starting') return { tone: 'waiting', text: 'Автоматические ответы подключаются', action };
+  if (serviceStatus === 'starting') return { tone: 'waiting', text: 'Автоответы подключаются', action };
   if (serviceStatus === 'offline') return { tone: 'problem', text: 'Нет связи с Telegram, ответы ждут', action };
   // Nothing is handed out by a server that is not there, and what the client knows of a pause or of the
   // hours is what the server said before it went silent. The line used to say that the answers worked.
@@ -446,7 +446,7 @@ export function getStatusBarStatus({
   // connection and pause, any other tab only that it is not the one.
   if (serviceStatus === 'otherTab') {
     return {
-      tone: 'working', text: 'Автоматические ответы работают', note: 'Отвечает другая вкладка', action,
+      tone: 'working', text: 'Автоответы работают', note: 'Отвечает другая вкладка', action,
     };
   }
 
