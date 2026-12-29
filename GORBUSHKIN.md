@@ -1071,6 +1071,14 @@ is added with `git add -f`.
 | `public/favicon*`, `public/apple-touch-icon*`, `public/icon-*`, `src/assets/telegram-logo*.svg` | Placeholder icons under the upstream names |
 | `.env.example`, `.gitignore` | Own variables and the build folder |
 
+A commit of upstream may be taken before the next merge, unchanged and with the line
+`(cherry picked from commit …)` in its message. The merge then finds the same change on both sides and has
+nothing to resolve in it. Taken so far:
+
+| Commit of upstream | Why it could not wait |
+| --- | --- |
+| `fba430bb7` "Auth: Support login codes of any length" | By December 2026 Telegram sends login codes of six digits as well as of five. The code screen cut what was typed to five and sent it by itself, so nobody with a longer code could sign in by a phone number. `src/gorbushkin/loginCode.test.ts` follows the length from the answer of Telegram to the input field |
+
 ## Updating from upstream
 
 ```sh
