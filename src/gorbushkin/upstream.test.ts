@@ -54,14 +54,18 @@ const BAR_GROUNDS: [string, string[]][] = [
   ['index.html', ['<div id="portals"></div>']],
 ];
 
-// What the question at the closing of the tab takes for granted (`closeGuard.ts`): it takes this listener of
-// the app off the event and puts the call on another one. Registered in another way, the listener would stay,
-// and the other tabs would be told that this one is gone while the seller may still stay.
+// What the question at the closing of the tab takes for granted (`closeGuard.ts`): the app gives a tab up
+// for gone when its page goes, and not when the browser announces that it may, so a seller who answers the
+// question with "stay" keeps the tab the answers go from. `closeGuardTabs.test.ts` holds what that comes to;
+// these lines tell which of the two has changed when it fails.
 const CLOSE_GROUNDS: [string, string[]][] = [
   ['src/util/establishMultitabRole.ts', [
-    'window.addEventListener(\'beforeunload\', signalTokenDead);',
-    'export function signalTokenDead() {',
+    'window.addEventListener(\'pagehide\', signalTokenDead);',
+    'window.addEventListener(\'pagehide\', () => tabClosed.resolve());',
   ]],
+  // A page the browser is about to leave is marked as one nobody looks at, which the module takes back
+  // once the page has stayed
+  ['src/components/main/Main.tsx', ['useBeforeUnload(handleBlur);']],
 ];
 
 // Files of upstream that the module once had a line in and has left

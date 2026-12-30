@@ -5,7 +5,6 @@ import {
 import { startCloseGuard, stopCloseGuard } from './closeGuard';
 
 const NOTICE = 'Автоответы отключатся при закрытии этой вкладки';
-const MULTITAB_KEY = 'tt-multitab_1';
 const PAGE_URL = 'https://chat.example/';
 // Longer than the page waits to see whether it has stayed
 const STAY_MS = 600;
@@ -21,14 +20,11 @@ const mocks = vi.hoisted(() => ({
   config: undefined as Config | undefined,
   onTabFocusChange: vi.fn(),
   showNotification: vi.fn(),
-  signalTokenDead: vi.fn(),
 }));
 
 vi.mock('../global', () => ({
   getActions: () => ({ onTabFocusChange: mocks.onTabFocusChange, showNotification: mocks.showNotification }),
 }));
-vi.mock('../util/establishMultitabRole', () => ({ signalTokenDead: mocks.signalTokenDead }));
-vi.mock('../util/multiaccount', () => ({ MULTITAB_STORAGE_KEY: 'tt-multitab_1' }));
 vi.mock('./answering', () => ({ getIsAnswering: () => mocks.isAnswering }));
 vi.mock('./serverState', () => ({ getServerConfig: () => mocks.config }));
 
@@ -67,19 +63,14 @@ beforeEach(() => {
   vi.stubGlobal('navigation', navigation);
   setTouched(true);
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-  localStorage.setItem(MULTITAB_KEY, '1');
-  // As the app does once the tabs have settled which of them is the master one
-  window.addEventListener('beforeunload', mocks.signalTokenDead);
   startCloseGuard();
 });
 
 afterEach(() => {
   stopCloseGuard();
-  window.removeEventListener('beforeunload', mocks.signalTokenDead);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  localStorage.clear();
 });
 
 describe('Closing the tab the answers go from', () => {
@@ -222,12 +213,10 @@ describe('The page after the seller has stayed', () => {
     expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
-  test('Is an open page again for the app, which has taken it for one that goes', () => {
+  test('Is a page somebody looks at again for the app, which has taken it for one that goes', () => {
     announceLeaving();
-    localStorage.removeItem(MULTITAB_KEY);
     vi.advanceTimersByTime(STAY_MS);
 
-    expect(localStorage.getItem(MULTITAB_KEY)).toBe('1');
     expect(mocks.onTabFocusChange).toHaveBeenCalledTimes(1);
     expect(mocks.onTabFocusChange).toHaveBeenCalledWith({ isBlurred: false });
   });
@@ -240,63 +229,21 @@ describe('The page after the seller has stayed', () => {
 
     expect(mocks.onTabFocusChange).not.toHaveBeenCalled();
   });
-});
 
-// A tab that has told the others that it is gone cannot take it back. They go on without it, and the next one
-// connects to Telegram next to it.
-describe('The other tabs of the client', () => {
-  test('Are not told that the tab is gone while the seller may still stay', () => {
+  test('Is left as the app has it once the page has gone', () => {
     announceLeaving();
+    leave();
     vi.advanceTimersByTime(STAY_MS);
 
-    expect(mocks.signalTokenDead).not.toHaveBeenCalled();
+    expect(mocks.onTabFocusChange).not.toHaveBeenCalled();
   });
 
-  test('Are told when it goes', () => {
+  test('Is left as the app has it once the service has stopped in the tab', () => {
     announceLeaving();
-    leave();
-
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
-  });
-
-  test('Are told when it goes slowly: the page lives until the next one has begun to come', () => {
-    announceLeaving();
-    vi.advanceTimersByTime(5000);
-    leave();
-
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
-  });
-
-  test('Are told when it goes with nothing to ask about', () => {
-    mocks.isAnswering = false;
-
-    announceLeaving();
-    leave();
-
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
-  });
-
-  // The switch of the owner takes the question away and nothing else: a click on a phone number in a chat is
-  // announced like a departure whether or not anything is asked
-  test('Are told when it goes, and not before, with the question switched off', () => {
-    mocks.config = SWITCHED_OFF;
-
-    announceLeaving();
-    vi.advanceTimersByTime(STAY_MS);
-    expect(mocks.signalTokenDead).not.toHaveBeenCalled();
-    expect(localStorage.getItem(MULTITAB_KEY)).toBe('1');
-
-    announceLeaving();
-    leave();
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
-  });
-
-  test('Are told by the app again, in its own way, once the service has stopped', () => {
     stopCloseGuard();
+    vi.advanceTimersByTime(STAY_MS);
 
-    announceLeaving();
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
-    leave();
-    expect(mocks.signalTokenDead).toHaveBeenCalledTimes(1);
+    expect(mocks.onTabFocusChange).not.toHaveBeenCalled();
+    expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 });

@@ -8,8 +8,8 @@ import Deferred from '../util/Deferred';
 import { getCurrentTabId } from '../util/establishMultitabRole';
 import { logGb } from './log';
 
-// A fresh tab considers itself the master one for about 100 ms before it hears from the real master,
-// so the service waits for the roles to settle
+// The master tab changes when one is closed or takes the connection over from another, and a tab can be
+// the master one for a moment only. The service waits for the roles to settle.
 const START_DELAY_MS = 1500;
 // One service per account: the lock covers the moments when two tabs both believe they are the master.
 // The name of the lock ends with the account, as the app has one master tab per account: a browser holds

@@ -1,7 +1,5 @@
 import { getActions } from '../global';
 
-import { signalTokenDead } from '../util/establishMultitabRole';
-import { MULTITAB_STORAGE_KEY } from '../util/multiaccount';
 import { CLOSE_NOTICE } from './ui/labels';
 import { getIsAnswering } from './answering';
 import { getServerConfig } from './serverState';
@@ -14,13 +12,17 @@ import { getServerConfig } from './serverState';
 // asked then at first; the owner wants it only where closing the tab stops answers there and then.
 //
 // The owner can also take the question from every seller at once, on the server and without a new build of
-// the client (`getIsWanted`). What is done here for the other tabs of the app does not depend on that.
+// the client (`getIsWanted`).
 //
 // The words of that question are the browser's own: no browser shows those of a page there. What closing the
 // tab comes to is said by the line of the bar, and by the page itself once the seller has stayed.
 //
 // The browser asks nothing about a page that has not been touched since it was loaded, and a phone closes
 // pages without telling them.
+//
+// A seller who stays keeps the connection with Telegram, and the answers with it: the app gives the tab up
+// for gone when its page goes, and not when the browser announces that it may. Nothing here may say so to
+// the app any earlier (`closeGuardTabs.test.ts`).
 
 // A page that is still here so long after the question was answered has stayed
 const STAY_CHECK_MS = 500;
@@ -31,15 +33,9 @@ const PAGE_ADDRESS_RE = /^https?:/;
 
 // `performance.now()` of the last thing that takes no answers away and that the browser announces all the same
 let harmlessAt: number | undefined;
-// This browser tells a page that it is about to leave it: one of a phone may not
-let isAnnounced = false;
 let stayTimeout: number | undefined;
 
 export function startCloseGuard() {
-  // The app tells its other tabs that this one is gone when the browser announces it, before the seller has
-  // answered, and never takes that back. The tab of a seller who stays would go on answering while the others
-  // take it for dead, and the next one connects to Telegram next to it. So the word waits for the page to go.
-  window.removeEventListener('beforeunload', signalTokenDead);
   window.addEventListener('beforeunload', handleBeforeUnload);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('keydown', handleKeyDown, true);
@@ -47,7 +43,6 @@ export function startCloseGuard() {
 }
 
 export function stopCloseGuard() {
-  window.addEventListener('beforeunload', signalTokenDead);
   window.removeEventListener('beforeunload', handleBeforeUnload);
   window.removeEventListener('pagehide', handlePageHide);
   window.removeEventListener('keydown', handleKeyDown, true);
@@ -59,7 +54,6 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   const isHarmless = harmlessAt !== undefined && performance.now() - harmlessAt < HARMLESS_MS;
   const shouldAsk = !isHarmless && getIsWanted() && getIsAnswering();
   harmlessAt = undefined;
-  isAnnounced = true;
 
   if (shouldAsk) {
     e.preventDefault();
@@ -79,9 +73,8 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 // it lives until the next one has begun to come, and on a bad connection that takes a while. So nothing here
 // may count on the page to stay.
 function handleStay(isAsked: boolean) {
-  // What else the app did for a page that was to go: it took away the mark the next tab knows an open one by,
-  // and it holds this one for a page nobody looks at, in which nothing is marked as read
-  localStorage.setItem(MULTITAB_STORAGE_KEY, '1');
+  // The app holds a page the browser is about to leave for one nobody looks at, in which nothing is marked
+  // as read, and does not take that back when the page stays
   if (document.hasFocus()) getActions().onTabFocusChange({ isBlurred: false });
 
   if (isAsked) getActions().showNotification({ message: CLOSE_NOTICE, duration: NOTICE_DURATION_MS });
@@ -95,8 +88,6 @@ function getIsWanted() {
 
 function handlePageHide() {
   clearTimeout(stayTimeout);
-  // Where nothing is announced, in Safari of a phone, the app has never said the word
-  if (isAnnounced) signalTokenDead();
 }
 
 function handleNavigate(e: NavigateEvent) {
