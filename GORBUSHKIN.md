@@ -153,7 +153,7 @@ words and in the colour of a note: "Не отправлено: заявка ус
 to the buyer, and the line used to read "Ошибка skipped: stale" in red. A text cut short between its
 parts stays a failure: the buyer has its beginning.
 
-Three more things of the same flow:
+Four more things of the same flow:
 
 - Telegram answers `RANDOM_ID_DUPLICATE` to a request it has had already: the app sends a request again
   when the connection breaks before the answer, and this is the answer to the second copy. The message
@@ -164,6 +164,12 @@ Three more things of the same flow:
   (`sendOutcome.ts`); the buyer whose account is gone is `INPUT_USER_DEACTIVATED`.
 - A claim names the first 32 links of a message at the most (`CLAIM_LINK_LIMIT` in `backend.ts`), which
   is as many as the server reads.
+- An answer takes the draft of the chat with it: Telegram drops what it keeps of a message the seller has
+  begun to write to that buyer and has not sent (`shouldClearDraft` in `telegram.ts`). Up to 13.0.5 of
+  upstream the app asked Telegram for that with every message, whoever sent it; since 13.0.9 it does only
+  when the one who sends says so, and an answer would have left the draft where it was. The owner had looked
+  at this in December 2026 and left it as it was, so the answers say so themselves.
+  `telegramRequest.test.ts` holds the request an answer comes to, with the sending code of the app as it is.
 
 The clocks (`elapsed.ts`, `clock.ts`). The device has a clock that anybody can set, and the page has one
 that nobody moves but that stands still while the computer sleeps (`performance.now()`). What has to
@@ -833,7 +839,7 @@ asked then at first. The owner did not want it there: it is for the moment closi
   in the environment of the server, which its config carries as `autoreply.close_warning`. Only a "no" of the
   server counts: one from before the switch says nothing, and the question stays. The config is read when the
   page loads and every five minutes after, so an open tab follows the switch within that time. What the
-  module does for the other tabs of the app (below) does not depend on it.
+  module puts back in a page that has stayed (below) does not depend on it.
 - The words of the question are the browser's own. No browser shows those of a page there any more (Chrome
   since 51, Firefox since 44, Safari since 9.1), so what closing the tab comes to is said by the line of the
   bar, and by the page once the seller has stayed: "Автоответы отключатся при закрытии этой вкладки".
@@ -859,14 +865,23 @@ asked then at first. The owner did not want it there: it is for the moment closi
   under an open question would have to be written in that worker, apart from the page and its state: all
   of `autoReply.ts` a second time, in a file of the app.
 
-The app was not made for a seller who stays. It tells its other tabs that this one is gone as soon as the
-browser announces the departure, and a tab cannot take that back: the others go on without it, and the next
-one connects to Telegram next to it, for the same account. The lock of the service still keeps the answers in
-the first tab, but the two no longer hear of each other. A click on a phone number in a chat was enough for
-that. While the service runs the module moves that word (`signalTokenDead` of
-`src/util/establishMultitabRole.ts`) to the moment the page goes, and once the seller has stayed it puts back
-the mark of an open tab and the state of a page somebody looks at. A call that was on is not put back: the app
-hangs up when the browser announces the departure, whatever the seller answers.
+A seller who stays keeps the tab as it was. The tab that holds the connection with Telegram holds a lock of
+the browser for it (`src/util/establishMultitabRole.ts`), and since 13.0.9 of upstream the app lets the lock
+go, and tells its other tabs that this one is gone, when the page goes (`pagehide`) and not when the browser
+announces that it may (`beforeunload`). A call that is on is hung up at the same moment and no earlier.
+
+Up to 13.0.5 the app said so at the announcement, and a tab could not take that back: the others went on
+without it, and the next one connected to Telegram next to it, for the same account. A click on a phone
+number in a chat was enough for that. The module moved that word to the going of the page while the service
+ran, and handed it back when the service stopped. That part of the module is gone, and it must not come
+back: with the lock, the word at the announcement gives the connection to the next tab while this one stays
+and goes on answering. `closeGuardTabs.test.ts` holds, with the app's own file, that a tab that stays keeps
+the lock and tells nobody anything, with the service running and after it has stopped, and that a tab that
+goes does both.
+
+What is left to the module is the state of a page somebody looks at: the app marks a page the browser is
+about to leave as one nobody looks at, in which nothing is marked as read, and does not take that back when
+the page stays.
 
 ## Setup
 
@@ -1077,7 +1092,7 @@ nothing to resolve in it. Taken so far:
 
 | Commit of upstream | Why it could not wait |
 | --- | --- |
-| `fba430bb7` "Auth: Support login codes of any length" | By December 2026 Telegram sends login codes of six digits as well as of five. The code screen cut what was typed to five and sent it by itself, so nobody with a longer code could sign in by a phone number. `src/gorbushkin/loginCode.test.ts` follows the length from the answer of Telegram to the input field |
+| `fba430bb7` "Auth: Support login codes of any length" | By December 2026 Telegram sends login codes of six digits as well as of five. The code screen cut what was typed to five and sent it by itself, so nobody with a longer code could sign in by a phone number. `src/gorbushkin/loginCode.test.ts` follows the length from the answer of Telegram to the input field. The merge of 13.0.9 brought the same commit and had nothing to resolve in it |
 
 ## Updating from upstream
 
@@ -1097,13 +1112,28 @@ is that a break is loud:
 - A conflict can arise only in the files of the table above, in the few lines the module has there. The
   merge of 13.0.2 to 13.0.5, about a hundred commits with a redesign among them, gave two, both in the
   line that titles a dialog: upstream's new line is taken, with `PAGE_TITLE` in place of
-  `lang('Telegram')`.
+  `lang('Telegram')`. The merge of 13.0.5 to 13.0.9, 85 commits with a news feed among them, gave two more,
+  in the two lists the module is added to at the end (`src/global/actions/all.ts`,
+  `src/api/gramjs/methods/index.ts`): upstream had added a line of its own at the same end. Both lines stay,
+  the module's last.
 - A function of the app that the module calls and upstream has renamed, removed or given other arguments
   fails `check:ts`.
 - A line of the module that a merge has dropped from a file of upstream without a conflict fails
   `src/gorbushkin/upstream.test.ts`, which names every such line. The same test names what the stylesheet
-  of the bar takes for granted about the app: the `#Main` element, `--vh`, `#portals`, and what the question
-  before the closing of the tab does: the way the app registers `signalTokenDead`.
+  of the bar takes for granted about the app: the `#Main` element, `--vh`, `#portals`, what the question
+  before the closing of the tab does: the event the app gives a tab up at, and what the answers do: the way
+  the app decides about the draft of a chat.
+- A function of the app that keeps its name and its arguments and does something else fails neither. Three
+  tests run the module with the app's own code in place of a stand-in, with only the wire to Telegram cut,
+  and fail when that code begins to behave otherwise: `telegramRequest.test.ts` (an answer, up to the request
+  to Telegram and back to its outcome), `botMessageUpdate.test.ts` (a notification of the bot and a message
+  of a chat, from what Telegram sends to what the module reads in them) and `closeGuardTabs.test.ts` (which
+  tab holds the connection when a seller stays). The merge of 13.0.9 changed two such things, and neither
+  was a conflict: the app stopped asking Telegram to drop the draft of a chat with every message, and it
+  began to give a tab up for gone when its page goes. The first is answered in `telegram.ts`; the second
+  made a part of `closeGuard.ts` unnecessary and, left in, harmful (see "The question before the tab is
+  closed"). Before such a merge is taken, the functions the module calls are worth comparing between the
+  two versions one by one.
 - What the tests cannot see is the look. After an update the bar is worth one glance at a wide window, at
   a window under 926 pixels, where the app pins the chat list to the window, and at a phone.
 
