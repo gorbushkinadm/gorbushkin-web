@@ -43,6 +43,11 @@ export async function sendText(chat: ApiChat, text: string): Promise<SendTextRes
     chat,
     text,
     lastMessageId: selectChatLastMessageId(getGlobal(), chat.id),
+    // Telegram drops the draft it keeps for the chat when it is told to with the message. Up to 13.0.5 of
+    // upstream the app told it so with every message, and an answer took what the seller had begun to write
+    // to that buyer with it; since 13.0.9 the one who sends decides. The owner has left the answers as they
+    // were (GORBUSHKIN.md).
+    shouldClearDraft: true,
   };
 
   const localMessage = await callApi('sendMessageLocal', params);

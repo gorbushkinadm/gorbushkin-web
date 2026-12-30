@@ -55,8 +55,31 @@ describe('A message written behind the screen', () => {
     tell({ '@type': 'updateMessageSendSucceeded', message: SENT });
 
     expect(await promise).toEqual({ status: 'sent', message: SENT });
-    expect(mocks.callApi).toHaveBeenCalledWith('sendMessageLocal', { chat: CHAT, text: 'Hello', lastMessageId: 41 });
+    expect(mocks.callApi).toHaveBeenCalledWith('sendMessageLocal', expect.objectContaining({
+      chat: CHAT, text: 'Hello', lastMessageId: 41,
+    }));
     expect(mocks.callApi).toHaveBeenCalledWith('sendMessage', expect.objectContaining({ chat: CHAT, text: 'Hello' }));
+  });
+
+  // What the request to Telegram comes to is held by `telegramRequest.test.ts`
+  test('Is sent with the word to drop the draft of the chat, which the app no longer adds by itself', async () => {
+    const promise = write();
+    await vi.advanceTimersByTimeAsync(0);
+    tell({ '@type': 'updateMessageSendSucceeded', message: SENT });
+    await promise;
+
+    expect(mocks.callApi).toHaveBeenCalledWith('sendMessage', expect.objectContaining({ shouldClearDraft: true }));
+  });
+
+  // The app pays for a message to a chat that asks for stars only when it is told the price
+  test('Is sent without a price, so Telegram refuses a chat that asks for stars instead of charging', async () => {
+    const promise = write();
+    await vi.advanceTimersByTimeAsync(0);
+    tell({ '@type': 'updateMessageSendSucceeded', message: SENT });
+    await promise;
+
+    const [, params] = mocks.callApi.mock.calls.find(([method]) => method === 'sendMessage')!;
+    expect(params).not.toHaveProperty('messagePriceInStars');
   });
 
   test('Has failed with the words of Telegram when it is refused', async () => {

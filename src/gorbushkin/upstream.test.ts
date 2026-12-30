@@ -68,6 +68,12 @@ const CLOSE_GROUNDS: [string, string[]][] = [
   ['src/components/main/Main.tsx', ['useBeforeUnload(handleBlur);']],
 ];
 
+// What the answers take for granted about the sending of the app (`telegram.ts`): the draft of the chat is
+// dropped only when the one who sends says so. `telegramRequest.test.ts` holds the request itself.
+const SEND_GROUNDS: [string, string[]][] = [
+  ['src/api/gramjs/methods/messages.ts', ['clearDraft: shouldClearDraft || undefined,']],
+];
+
 // Files of upstream that the module once had a line in and has left
 const FREED_FILES = [
   'src/components/left/main/LeftMain.tsx',
@@ -98,7 +104,7 @@ describe('Lines of the module in the files of upstream', () => {
 });
 
 describe('What the module takes for granted about the app', () => {
-  test.each([...BAR_GROUNDS, ...CLOSE_GROUNDS])('%s still has it', (fileName, lines) => {
+  test.each([...BAR_GROUNDS, ...CLOSE_GROUNDS, ...SEND_GROUNDS])('%s still has it', (fileName, lines) => {
     const source = read(fileName);
 
     lines.forEach((line) => {
