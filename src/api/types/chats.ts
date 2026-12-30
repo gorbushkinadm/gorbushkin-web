@@ -67,6 +67,8 @@ export interface ApiChat {
   linkedMonoforumId?: string;
   linkedCommunityId?: string;
   isCollapsedInDialogs?: boolean;
+  isInNews?: boolean;
+  isSpam?: boolean;
   areChannelMessagesAllowed?: boolean;
   boostLevel?: number;
   botVerificationIconId?: string;

@@ -2,7 +2,7 @@
 // Types only (plus a few constants): no code here runs with any privilege.
 
 import { PROFILE_EVENTS } from './profile-tables';
-import type { ChatType, ContentSafeArea, RequestError, StorageCommit, ThemeParams, WidgetTheme, WidgetUser } from './sdk-policy';
+import type { ChatType, ContentSafeArea, RequestError, SafeAreaInset, StorageCommit, ThemeParams, WidgetSurface, WidgetTheme, WidgetUser } from './sdk-policy';
 import type { BubbleAction, Gesture } from './gesture-policy';
 import type { PaintLimitCode } from './paint-policy';
 
@@ -146,6 +146,79 @@ export interface WidgetEvent {
  */
 export const EVENT_TYPES: readonly string[] = PROFILE_EVENTS;
 
+/**
+ * What the user does to the widget (as tweb): a press, its release, a click and the renderer's gestures made of them,
+ * and a pointer's move with a button down (a drag). Only these run whatever the CPU quota says (`isInput`). Every
+ * other event is the page's: load, toggle, an animation's, a transition's, and a pointer's hover and moves with no
+ * button down, which the page fires for a resting pointer too as the widget's content moves under it. The widget sets
+ * those off itself, so they wait for the quota (`lifecycle` in widgetSandbox.worker.ts).
+ */
+export const INPUT_EVENTS: ReadonlySet<string> = new Set(['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']);
+/** A pointer's moves: the renderer sends one a frame for each pointer. */
+export const MOVE_EVENTS: ReadonlySet<string> = new Set(['pointermove', 'mousemove']);
+export const isInput = (ev: { type: string; buttons?: number }): boolean => INPUT_EVENTS.has(ev.type) || (MOVE_EVENTS.has(ev.type) && !!ev.buttons);
+/** What the next one of them says again: a full queue drops these first. */
+const SUPERSEDED_EVENTS: ReadonlySet<string> = new Set(['animationiteration', 'pointermove', 'mousemove']);
+/** A pointer's hover: dropped next, as the next crossing fires it again (a lost leave leaves a tooltip open). */
+const HOVER_EVENTS: ReadonlySet<string> = new Set(['pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave']);
+/**
+ * What the shim keeps an element's state by (`img.complete` and its natural size, `<details>`' `open`): an element's
+ * newest takes the place of the one that waits (as the page, which fires `toggle` once for what is queued and `load`
+ * for the src that finished), and only past MAX_DEFERRED_STATE elements is one dropped (cpu-budget.ts).
+ */
+export const STATE_EVENTS: ReadonlySet<string> = new Set(['load', 'error', 'toggle']);
+const eventDropRank = (type: string): number => (SUPERSEDED_EVENTS.has(type) ? 0 : HOVER_EVENTS.has(type) ? 1 : 2);
+/**
+ * The item a full `lifecycle` queue drops for one of type `incoming`: the oldest of the first kind that waits
+ * (`eventDropRank`), or the incoming one (-1) when it is of a kind before all that wait; `typeOf` gives an item's
+ * event type, undefined for one that is not counted (`STATE_EVENTS`, which are never dropped).
+ */
+export function eventToDrop<T>(queue: readonly T[], typeOf: (item: T) => string | undefined, incoming: string): number {
+  let drop = -1, rank = 3;
+  for (let i = 0; i < queue.length && rank > 0; i++) {
+    const type = typeOf(queue[i]);
+    if (type === undefined) continue;
+    const r = eventDropRank(type);
+    if (r < rank) { drop = i; rank = r; }
+  }
+  return eventDropRank(incoming) < rank ? -1 : drop;
+}
+/** The pointer an event is of: the mouse for a compatibility mouse event (no `pointerId`) and a mouse's pointer event. */
+const pointerOf = (ev: { pointerId?: number; pointerType?: string }): number | 'mouse' =>
+  (ev.pointerId === undefined || ev.pointerType === 'mouse' ? 'mouse' : ev.pointerId);
+/** The input a touch or pen fires after its compatibility mouse events, whose hovers carry no pointer. */
+const AFTER_COMPAT_MOUSE: ReadonlySet<string> = new Set(['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']);
+/**
+ * Takes the waiting moves of `input`'s pointer out of `queue`: the input says where the pointer is, they where it was.
+ * A click and a press's mouse events take the mouse events' moves too (not the mouse's pointer events), as a touch's
+ * compatibility `mousemove` is one.
+ */
+export function dropMovesOf<T>(queue: T[], eventOf: (item: T) => WidgetEvent | null, input: WidgetEvent): void {
+  const pointer = pointerOf(input), mouseToo = AFTER_COMPAT_MOUSE.has(input.type);
+  for (let i = queue.length; i--;) {
+    const ev = eventOf(queue[i]);
+    if (ev && MOVE_EVENTS.has(ev.type) && (pointerOf(ev) === pointer || (mouseToo && ev.pointerId === undefined))) {
+      queue.splice(i, 1);
+    }
+  }
+}
+/**
+ * Takes the waiting hovers of `input`'s pointer out of `queue` and returns them, in order: they go before it. A click
+ * and a press's mouse events take the mouse's too, which a touch's compatibility events are.
+ */
+export function takeHoversOf<T>(queue: T[], eventOf: (item: T) => WidgetEvent | null, input: WidgetEvent): WidgetEvent[] {
+  const pointer = pointerOf(input), mouseToo = AFTER_COMPAT_MOUSE.has(input.type), taken: WidgetEvent[] = [];
+  let kept = 0;
+  for (const item of queue) {
+    const ev = eventOf(item);
+    const of = ev && HOVER_EVENTS.has(ev.type) ? pointerOf(ev) : null;
+    if (of !== null && (of === pointer || (mouseToo && of === 'mouse'))) taken.push(ev!);
+    else queue[kept++] = item;
+  }
+  queue.length = kept;
+  return taken;
+}
+
 // ───────────── host ⇄ renderer envelope ─────────────
 
 export type HostToRenderer =
@@ -162,6 +235,16 @@ export type HostToRenderer =
    * `--tg-content-safe-area-*` variables `contentSafeAreaVariables` makes of it on the widget's root (0 until then).
    */
   | { type: 'safeArea'; inset: ContentSafeArea }
+  /**
+   * The device's edges over the widget (docs/sdk-v1.md §2.17, §3.4): the renderer sets the `--tg-safe-area-inset-*`
+   * variables `safeAreaVariables` makes of it (0 until then, and always 0 in a bubble).
+   */
+  | { type: 'deviceSafeArea'; inset: SafeAreaInset }
+  /**
+   * Where the widget is shown and, on a profile page, its whole area edge to edge (docs/sdk-v1.md §2.19, §3.4): the
+   * ranges of both safe-area layers and `--tg-viewport-height` follow it. A bubble until the host sends it.
+   */
+  | { type: 'surface'; surface: WidgetSurface; viewportHeight: number }
   /** The runtime is gone (fatal) or paused: keep the last render, stop forwarding events and frames, show a badge with `reason`. */
   | { type: 'frozen'; reason: string; fatal: boolean }
   /** Client-owned protection and focus policy, independent of widget CSS */
@@ -246,13 +329,18 @@ export interface SandboxConfig {
   locale?: string;
   /** What the client draws over the widget (docs/sdk-v1.md §2.17), logical px; all 0 when absent. The shim checks it. */
   contentSafeArea?: ContentSafeArea;
+  /** The device's edges over the widget (docs/sdk-v1.md §2.17), logical px; all 0 when absent and in a bubble. The shim checks it. */
+  deviceSafeArea?: SafeAreaInset;
+  /** Where the widget is shown (`WidgetContext.surface`, docs/sdk-v1.md §2.19): `TelegramWidget.surface`; a message when absent. */
+  surface?: WidgetSurface;
   /** The widget profile the glue enforces (`PROFILE_VERSION`); the shim reports a mismatch with its own. */
   profile?: number;
   /** The client's preload of Web Storage (docs/sdk-v1.md §2.8), checked by the glue (`checkStorageCommit`). */
   storage?: StorageCommit;
   /**
    * The bot's two strings and where the widget is (docs/sdk-v1.md §2.13), checked by the glue: null for none; a
-   * forwarded copy (`isCopy`) gets no `chatData` and no `chatType`, and no `viewer` unless it may request (`canQuery`).
+   * forwarded copy (`isCopy`) gets no `chatData` and no `chatType`, and no `viewer` unless it may request (`canQuery`);
+   * a profile page (`surface`) gets no `chatType`.
    */
   chatData?: string | null;
   publicData?: string | null;
@@ -302,13 +390,16 @@ export const LIMIT_DEFAULTS = {
 export const MAX_TIMER_DELAY_MS = 86_400_000;
 
 /**
- * Web only: the QuickJS wasm module imports its memory, and the glue hands it one
- * whose `maximum` is INITIAL + memoryLimitBytes. INITIAL mirrors the variant's
- * INITIAL_MEMORY (16 MB: static data, C stack and dlmalloc's first arena); the
- * runtime's heap may grow memoryLimitBytes beyond it. See src/host/worker.ts.
+ * Web only: the Nova wasm module imports its memory, and the glue hands it one of
+ * WASM_INITIAL_PAGES (the module's static data and stack, at least what
+ * nova/prebuilt/nova.wasm declares) whose `maximum` adds WASM_BOOT_BYTES, which
+ * compiling and evaluating the sandbox bundle takes and Rust's allocator keeps
+ * (about 21 MB), and twice memoryLimitBytes: the engine stops the widget's heap at
+ * the limit, the rest is the allocator's slack. See src/host/widgetSandbox.worker.ts.
  */
 export const WASM_PAGE_BYTES = 65_536;
-export const WASM_INITIAL_PAGES = (16 * 1024 * 1024) / WASM_PAGE_BYTES;
+export const WASM_INITIAL_PAGES = (2 * 1024 * 1024) / WASM_PAGE_BYTES;
+export const WASM_BOOT_BYTES = 32 * 1024 * 1024;
 
 export type HostToWorker =
   | { type: 'init'; html: string; config: SandboxConfig }
@@ -318,7 +409,7 @@ export type HostToWorker =
   /** The answer to the layout query the widget's code waits for (local patch, NOTICE.md: a message instead of the SAB). */
   | { type: 'answer'; seq: number; json: string; binary?: ArrayBuffer }
   /** What the host's thread spent on the widget's messages, measured, for the main-thread window (local patch, NOTICE.md). */
-  | { type: 'hostCost'; ms: number }
+  | { type: 'hostCost'; ms: number; messages: number }
   /** Pool: load the widget into a warmed worker (`config` is the real one). */
   | { type: 'start'; html: string; config: SandboxConfig }
   | { type: 'event'; ev: WidgetEvent; gesture?: number }
@@ -328,6 +419,8 @@ export type HostToWorker =
   | { type: 'theme'; theme: 'light' | 'dark'; themeParams?: Partial<ThemeParams> }
   /** The shim's `safeArea` dispatch: `TelegramWidget.contentSafeAreaInset` and `contentSafeAreaChanged` (docs/sdk-v1.md §2.17). */
   | { type: 'safeArea'; inset: ContentSafeArea }
+  /** The shim's `deviceSafeArea` dispatch: `TelegramWidget.safeAreaInset` and `safeAreaChanged` (docs/sdk-v1.md §2.17). */
+  | { type: 'deviceSafeArea'; inset: SafeAreaInset }
   | { type: 'visibility'; visible: boolean }
   /** Into the widget (the shim's `bridge` dispatch): the bot's data changed, or the answer to a request. */
   | { type: 'bridge'; event: BridgeEvent };

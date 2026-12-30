@@ -1,16 +1,16 @@
 import type { TabState } from '../../global/types';
+import type { P2pConnectionState } from '../../lib/calls/p2p/connectionMonitor';
+import type { P2pVideoRotation, P2pVideoState } from '../../lib/calls/p2p/messages';
 import type {
   GroupCallConnectionData,
   GroupCallConnectionState,
   GroupCallParticipant,
-  VideoRotation,
-  VideoState,
 } from '../../lib/vibecalls';
 import type { ThreadId, ThreadReadState, TranslationTone } from '../../types';
 import type { RegularLangFnParameters } from '../../util/localization';
 import type { ApiBotCommand, ApiBotMenuButton } from './bots';
 import type {
-  ApiGroupCall, ApiPhoneCall,
+  ApiGroupCall, ApiPhoneCall, ApiPhoneCallLocalMedia,
 } from './calls';
 import type {
   ApiChat,
@@ -20,6 +20,7 @@ import type {
   ApiDraft,
   ApiTypingStatus,
 } from './chats';
+import type { ApiFeedPosition, ApiFeedSettings } from './feed';
 import type {
   ApiAiComposeStyle,
   ApiChatTopicsState,
@@ -54,7 +55,7 @@ import type { ApiPrivacyKey, LangPackStringValue, PrivacyVisibility } from './se
 import type { ApiStarGiftAuctionUserState, ApiTypeCurrencyAmount, ApiTypeStarGiftAuctionState } from './stars';
 import type { ApiStealthMode, ApiStory, ApiStorySkipped } from './stories';
 import type {
-  ApiUser, ApiUserFullInfo, ApiUserStatus,
+  ApiBotProfileWidget, ApiUser, ApiUserFullInfo, ApiUserStatus,
 } from './users';
 import type { ApiTonConnectSession, ApiWalletGaslessInfo, ApiWalletStateResult, ApiWalletTransaction } from './wallet';
 
@@ -269,7 +270,6 @@ export type ApiUpdateNewMessage = {
   chatId: string;
   id: number;
   message: ApiMessage;
-  shouldForceReply?: boolean;
   wasDrafted?: boolean;
   poll?: ApiMessagePoll;
   webPages?: ApiWebPage[];
@@ -278,7 +278,6 @@ export type ApiUpdateNewMessage = {
 export type ApiUpdateNewEphemeralMessage = {
   '@type': 'newEphemeralMessage';
   message: ApiMessage;
-  shouldForceReply?: boolean;
   webPages?: ApiWebPage[];
 };
 
@@ -300,7 +299,6 @@ export type ApiUpdateMessage = {
   id: number;
   poll?: ApiMessagePoll;
   webPages?: ApiWebPage[];
-  shouldForceReply?: boolean;
   isFromNew?: true;
 } & (
   {
@@ -438,6 +436,18 @@ export type ApiUpdateMessageWidgetData = {
   chatData?: string;
   publicData?: string;
   publicDataHash?: string;
+};
+
+export type ApiUpdateBotProfileWidget = {
+  '@type': 'updateBotProfileWidget';
+  botId: string;
+  widget?: ApiBotProfileWidget;
+};
+
+export type ApiUpdateBotProfileWidgetData = {
+  '@type': 'updateBotProfileWidgetData';
+  botId: string;
+  chatData: string;
 };
 
 export type ApiUpdateMessagePollUnread = {
@@ -791,15 +801,20 @@ export type ApiUpdatePhoneCallSignalingData = {
 export type ApiUpdatePhoneCallMediaState = {
   '@type': 'updatePhoneCallMediaState';
   isMuted: boolean;
-  videoState: VideoState;
-  videoRotation: VideoRotation;
-  screencastState: VideoState;
+  videoState: P2pVideoState;
+  videoRotation: P2pVideoRotation;
+  screencastState: P2pVideoState;
   isBatteryLow: boolean;
+};
+
+export type ApiUpdatePhoneCallLocalMedia = {
+  '@type': 'updatePhoneCallLocalMedia';
+  localMedia: ApiPhoneCallLocalMedia;
 };
 
 export type ApiUpdatePhoneCallConnectionState = {
   '@type': 'updatePhoneCallConnectionState';
-  connectionState: RTCPeerConnectionState;
+  connectionState: P2pConnectionState;
 };
 
 export type ApiUpdateWebViewResultSent = {
@@ -901,6 +916,11 @@ export type ApiUpdateFailedMessageTranslations = {
 export type ApiUpdateFetchingDifference = {
   '@type': 'updateFetchingDifference';
   isFetching: boolean;
+};
+
+export type ApiUpdateSimBindState = {
+  '@type': 'updateSimBindState';
+  isRestricted: boolean;
 };
 
 export type ApiRequestReconnectApi = {
@@ -1080,6 +1100,17 @@ export type ApiUpdateWebPage = {
   webPage: ApiWebPage;
 };
 
+export type ApiUpdateReadFeed = {
+  '@type': 'updateReadFeed';
+  filterId: number;
+  maxPosition: ApiFeedPosition;
+};
+
+export type ApiUpdateNewsFeedSettings = {
+  '@type': 'updateNewsFeedSettings';
+  settings: ApiFeedSettings;
+};
+
 export type ApiUpdate = (
   ApiUpdateReady | ApiUpdateSession | ApiUpdateWebAuthTokenFailed | ApiUpdateRequestUserUpdate |
   ApiUpdateAuthorizationState | ApiUpdateAuthorizationError | ApiUpdateConnectionState | ApiUpdateCurrentUser |
@@ -1089,7 +1120,7 @@ export type ApiUpdate = (
   ApiUpdateChatListType | ApiUpdateChatFolder | ApiUpdateChatFoldersOrder | ApiUpdateRecommendedChatFolders |
   ApiUpdateNewMessage | ApiUpdateMessage | ApiUpdateNewEphemeralMessage | ApiUpdateEphemeralMessage
   | ApiUpdateDeleteEphemeralMessages | ApiUpdateThreadInfo | ApiUpdateCommonBoxMessages | ApiUpdatePasskeyOption |
-  ApiUpdateDeleteMessages | ApiUpdateMessageWidgetData |
+  ApiUpdateDeleteMessages | ApiUpdateMessageWidgetData | ApiUpdateBotProfileWidget | ApiUpdateBotProfileWidgetData |
   ApiUpdateMessagePoll | ApiUpdateMessagePollUnread | ApiUpdateMessagePollVote |
   ApiUpdateDeleteHistory |
   ApiDeleteParticipantHistory | ApiUpdateMessageSendSucceeded | ApiUpdateMessageSendFailed |
@@ -1114,12 +1145,13 @@ export type ApiUpdate = (
   ApiUpdateGroupCallConnectionState | ApiUpdateGroupCallLeavePresentation | ApiUpdateGroupCallChatId |
   ApiUpdatePendingJoinRequests | ApiUpdatePaymentStateCompleted |
   ApiUpdatePhoneCall | ApiUpdatePhoneCallSignalingData | ApiUpdatePhoneCallMediaState |
-  ApiUpdatePhoneCallConnectionState | ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |
+  ApiUpdatePhoneCallConnectionState | ApiUpdatePhoneCallLocalMedia |
+  ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |
   ApiUpdateMessageExtendedMedia | ApiUpdateConfig | ApiUpdateTopicNotifySettings | ApiUpdatePinnedTopic |
   ApiUpdatePinnedTopicsOrder | ApiUpdateTopic | ApiUpdateTopicEdit | ApiUpdateTopics | ApiUpdateRecentEmojiStatuses |
   ApiUpdateRecentReactions | ApiUpdateStory | ApiUpdateReadStories | ApiUpdateDeleteStory | ApiUpdateSentStoryReaction |
   ApiRequestReconnectApi | ApiRequestSync | ApiRequestChatSync |
-  ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
+  ApiUpdateFetchingDifference | ApiUpdateSimBindState | ApiUpdateChannelMessages |
   ApiUpdateStealthMode | ApiUpdateAttachMenuBots | ApiUpdateNewAuthorization | ApiUpdateGroupInvitePrivacyForbidden |
   ApiUpdateViewForumAsMessages | ApiUpdateSavedDialogPinned | ApiUpdatePinnedSavedDialogIds | ApiUpdateChatLastMessage |
   ApiUpdateDeleteSavedHistory | ApiUpdatePremiumFloodWait | ApiUpdateStarsBalance | ApiUpdateStarGiftAuctionState
@@ -1131,6 +1163,7 @@ export type ApiUpdate = (
   | ApiUpdateAiComposeTones | ApiUpdateWalletState | ApiUpdateWalletActivity
   | ApiUpdateWalletSentTransaction | ApiUpdateWalletGaslessInfo
   | ApiUpdateWalletTonConnectSession | ApiUpdateWalletTonConnectPendingDisconnect
+  | ApiUpdateReadFeed | ApiUpdateNewsFeedSettings
 );
 
 export type OnApiUpdate = (update: ApiUpdate) => void;

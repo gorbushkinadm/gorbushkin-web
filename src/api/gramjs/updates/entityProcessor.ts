@@ -52,8 +52,9 @@ export function processAndUpdateEntities(response?: GramJs.AnyRequest['__respons
     chatById = buildCollectionByKey(chats, 'id');
   }
 
-  if ('messages' in response && Array.isArray(response.messages) && TYPE_MESSAGE.has(response.messages[0]?.className)) {
-    response.messages.forEach((message: GramJs.TypeMessage) => {
+  const messages = getResponseMessages(response);
+  if (messages) {
+    messages.forEach((message) => {
       addMessageToLocalDb(message);
 
       const threadInfo = buildApiThreadInfoFromMessage(message);
@@ -75,12 +76,14 @@ export function processAndUpdateEntities(response?: GramJs.AnyRequest['__respons
     });
   }
 
-  if ('topics' in response && Array.isArray(response.topics) && TYPE_TOPIC.has(response.topics[0]?.className)) {
-    const messages: GramJs.TypeMessage[] = response instanceof GramJs.updates.Difference
+  // Callers store requested topics themselves, as they know what changed during the request
+  if (!(response instanceof GramJs.messages.ForumTopics)
+    && 'topics' in response && Array.isArray(response.topics) && TYPE_TOPIC.has(response.topics[0]?.className)) {
+    const topicMessages: GramJs.TypeMessage[] = response instanceof GramJs.updates.Difference
       || response instanceof GramJs.updates.DifferenceSlice || response instanceof GramJs.updates.ChannelDifference
       ? response.newMessages
       : 'messages' in response && Array.isArray(response.messages) ? response.messages : [];
-    topics = buildApiChatTopicsStates(response.topics, messages);
+    topics = buildApiChatTopicsStates(response.topics, topicMessages);
   }
 
   if (!userById && !chatById && !threadInfos?.length && !polls?.length && !webPages?.length && !topics?.length) {
@@ -96,6 +99,22 @@ export function processAndUpdateEntities(response?: GramJs.AnyRequest['__respons
     webPages: webPages?.length ? webPages : undefined,
     topics: topics?.length ? topics : undefined,
   });
+}
+
+function getResponseMessages(response: object): GramJs.TypeMessage[] | undefined {
+  if (response instanceof GramJs.feed.ForYouFeed) {
+    return response.items.flatMap((item) => {
+      if (item instanceof GramJs.FeedItemMessage) return item.message;
+      if (item instanceof GramJs.FeedItemMessageGroup) return item.messages;
+      return [];
+    });
+  }
+
+  if ('messages' in response && Array.isArray(response.messages) && TYPE_MESSAGE.has(response.messages[0]?.className)) {
+    return response.messages;
+  }
+
+  return undefined;
 }
 
 export function processMessageAndUpdateThreadInfo(message: GramJs.TypeMessage) {

@@ -17,6 +17,7 @@ import useScrollNotch from '../../../hooks/useScrollNotch';
 import useSyncEffect from '../../../hooks/useSyncEffect';
 import useSettingsHighlight from './hooks/useSettingsHighlight';
 
+import NewsSettings from '../../middle/news/NewsSettings';
 import Transition from '../../ui/Transition';
 import SettingsFolders from './folders/SettingsFolders';
 import SettingsKeyboardShortcuts from './keyboardShortcuts/SettingsKeyboardShortcuts';
@@ -45,6 +46,7 @@ import SettingsPrivacyBlockedUsers from './SettingsPrivacyBlockedUsers';
 import SettingsPrivacyVisibility from './SettingsPrivacyVisibility';
 import SettingsPrivacyVisibilityExceptionList from './SettingsPrivacyVisibilityExceptionList';
 import SettingsQuickReaction from './SettingsQuickReaction';
+import SettingsSpeech from './SettingsSpeech';
 import SettingsStickers from './SettingsStickers';
 import SettingsTwoFa from './twoFa/SettingsTwoFa';
 
@@ -332,7 +334,10 @@ const Settings = ({
         );
       case SettingsScreens.DataStorage:
         return (
-          <SettingsDataStorage isActive={isScreenActive} onReset={handleReset} />
+          <SettingsDataStorage
+            isActive={isScreenActive || activeScreen === SettingsScreens.Speech}
+            onReset={handleReset}
+          />
         );
       case SettingsScreens.Privacy:
         return (
@@ -373,6 +378,10 @@ const Settings = ({
             isActive={isScreenActive || activeScreen === SettingsScreens.GeneralChatBackgroundColor}
             onReset={handleReset}
           />
+        );
+      case SettingsScreens.Speech:
+        return (
+          <SettingsSpeech isActive={isScreenActive} onReset={handleReset} />
         );
       case SettingsScreens.GeneralChatBackgroundColor:
         return (
@@ -568,6 +577,11 @@ const Settings = ({
           />
         );
 
+      case SettingsScreens.News:
+        return (
+          <NewsSettings isActive={isActive && isScreenActive} onClose={handleReset} />
+        );
+
       default:
         return undefined;
     }
@@ -581,16 +595,19 @@ const Settings = ({
   ) {
     return (
       <>
-        <SettingsHeader
-          currentScreen={currentScreen}
-          onReset={handleReset}
-          editedFolderId={foldersState.folderId}
-          hasProfileBackground={hasProfileBackground}
-          searchSessionId={searchSessionId}
-          getSearchQuery={getSearchQuery}
-          onSearchOpen={handleSearchOpen}
-          onSearchQueryChange={setSearchQuery}
-        />
+        {/* News settings have a header of their own, with the titles of the screens inside them */}
+        {currentScreen !== SettingsScreens.News && (
+          <SettingsHeader
+            currentScreen={currentScreen}
+            onReset={handleReset}
+            editedFolderId={foldersState.folderId}
+            hasProfileBackground={hasProfileBackground}
+            searchSessionId={searchSessionId}
+            getSearchQuery={getSearchQuery}
+            onSearchOpen={handleSearchOpen}
+            onSearchQueryChange={setSearchQuery}
+          />
+        )}
         {renderCurrentSectionContent(isScreenActive, activeKey)}
       </>
     );
@@ -603,6 +620,8 @@ const Settings = ({
       name={resolveTransitionName('layers', animationLevel, shouldSkipTransition)}
       activeKey={currentScreen}
       renderCount={TRANSITION_RENDER_COUNT}
+      shouldCleanup
+      cleanupOnlyKey={SettingsScreens.News}
       shouldWrap
       withSwipeControl
     >

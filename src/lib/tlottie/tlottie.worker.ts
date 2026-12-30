@@ -2,6 +2,8 @@ import type { EmojiFitzModifier } from '../../util/emoji/skinTone';
 import type { CancellableCallback } from '../../util/PostMessageConnector';
 import type { GpuCanvasFrame } from '../gpuCanvas/types';
 
+import { MAX_LOTTIE_DECOMPRESSED_SIZE } from '../../config';
+import { IS_WASM_SIMD_SUPPORTED } from '../../util/browser/wasmSimd';
 import { createWorkerInterface } from '../../util/createPostMessageInterface';
 import { readStreamWithLimit } from '../../util/encoding/readStreamWithLimit';
 import simdWasmUrl from './tlottie.wasm?url';
@@ -33,15 +35,6 @@ interface TLottieExports {
 const HIGH_PRIORITY_MAX_FPS = 60;
 const LOW_PRIORITY_MAX_FPS = 30;
 const RGBA_BYTES_PER_PIXEL = 4;
-// Same cap as Telegram iOS, macOS and tweb; guards against gzip bombs
-const MAX_DECOMPRESSED_SIZE = 8 * 1024 * 1024;
-// This module uses `i8x16.splat` and `i8x16.popcnt` to detect SIMD support
-const SIMD_TEST = new Uint8Array([
-  0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
-  0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7B, 0x03,
-  0x02, 0x01, 0x00, 0x0A, 0x0A, 0x01, 0x08, 0x00,
-  0x41, 0x00, 0xFD, 0x0F, 0xFD, 0x62, 0x0B,
-]);
 
 let tlottie: TLottieExports | undefined;
 const tlottiePromise = loadTLottie().then((wasmExports) => {
@@ -49,7 +42,7 @@ const tlottiePromise = loadTLottie().then((wasmExports) => {
 });
 
 async function loadTLottie(): Promise<TLottieExports> {
-  const wasmUrl = WebAssembly.validate(SIMD_TEST) ? simdWasmUrl : noSimdWasmUrl;
+  const wasmUrl = IS_WASM_SIMD_SUPPORTED ? simdWasmUrl : noSimdWasmUrl;
   let result: WebAssembly.WebAssemblyInstantiatedSource;
   try {
     result = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
@@ -151,7 +144,7 @@ async function fetchAnimationData(tgsUrl: string) {
 
   // Prefer native gzip decompression over library. This use case has ~same speed
   const decompressionStream = response.body.pipeThrough(new DecompressionStream('gzip'));
-  return await readStreamWithLimit(decompressionStream, MAX_DECOMPRESSED_SIZE) || new Uint8Array(0);
+  return await readStreamWithLimit(decompressionStream, MAX_LOTTIE_DECOMPRESSED_SIZE) || new Uint8Array(0);
 }
 
 function createInstance(animationData: Uint8Array, fitzModifier?: EmojiFitzModifier) {

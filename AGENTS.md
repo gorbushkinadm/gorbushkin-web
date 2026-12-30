@@ -9,6 +9,7 @@ Telegram web app using TypeScript and Teact, a custom React-like UI library. Cod
 - Make routine implementation decisions from the code and task context. Ask when ambiguity materially changes the work; continue independent, authorized work meanwhile.
 - Only write tests when directly prompted to do so.
 - Review the change for the smallest coherent design that satisfies the requirements. Fix substantive findings and repeat until none remain; avoid speculative abstractions, unused exports, and unrelated cleanup.
+- Before finishing a change, reread every comment you added and delete each one that fails the comment rules in @CODESTYLE.md.
 - Keep responses concise: summarize the result, verification, and any unresolved issue. If deeper debugging needs user involvement, provide concrete steps. Remove temporary debug code when resolved.
 - Before adding complexity for a speculative or vanishingly unlikely race or security edge case, explain the concrete failure mode, likelihood, and complexity cost to the user and get their buy-in. Do not silently expand scope for theoretical robustness.
 
@@ -44,6 +45,13 @@ Teact and Fasterdom separate DOM measurement from mutation. The frame order is e
 - Reuse existing signal and scheduling hooks. `useSyncEffect` runs during render; `useLayoutEffectWithPrevDeps` runs in the layout-effect phase. Respect the corresponding DOM phase rules.
 - Components rendered through `Portal` can move into Document Picture-in-Picture. Use `useWindow()` in portable components for the current rendering window and its `document`, and rebind window and document listeners when it changes. In plain DOM utilities, derive `ownerDocument` and `ownerDocument.defaultView` from the element for queries, focus/`activeElement`, viewport measurements, and drag/menu listeners, or accept an explicit document. Prefer the element's owner when adoption timing matters. Global `document`/`window` remain appropriate for code intentionally managing the main app, its history, or shared playback.
 - Protect animation performance, especially in `Message`, `Chat`, and `Sticker`. Use `beginHeavyAnimation` to pause non-critical updates during heavy animations and `onFullyIdle` for work that can wait until animations and browser activity are idle.
+
+## Nested controls
+
+- A nested control is an element inside a clickable host (a row, list item, pane, card, or embed) that has its own action instead of the host's. Mark it with `data-nested-control`, or with `isNestedControl` on `Button`, `BadgeButton`, `Icon`, and `SafeLink`. When its action is conditional, set the attribute under the same condition, such as `onClick ? true : undefined`. Do not mark an element whose press runs the host's action, and do not detect controls by `role="button"`: `FullNameTitle` renders every chat name with it.
+- `RippleEffect` skips presses on nested controls and on any nested `<button>`. Its native `mousedown` listener runs before delegated Teact handlers, so `stopPropagation` in the control cannot stop the host ripple.
+- Host hover and pressed fills skip the host while the pointer is over a nested control: `&:hover:where(:not(:has([data-nested-control]:hover)))`, and the same with `:active`. Keep `:has()` inside `:where()` so the selector keeps its specificity. Apply the same condition to styles that follow the host state, such as chips or cut-out outlines colored for a hovered row.
+- A `<label>` without `for` passes `:hover` to the first labelable element inside it, so keep the input before nested buttons in a label host.
 
 ## Design variable documentation
 

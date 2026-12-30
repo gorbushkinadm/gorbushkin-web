@@ -7,7 +7,7 @@ import { getActions, getGlobal, withGlobal } from '../../../global';
 import type { GlobalState } from '../../../global/types';
 import type { AnimationLevel, ThreadId } from '../../../types';
 
-import { PEER_PICKER_ITEM_HEIGHT_PX } from '../../../config';
+import { PEER_PICKER_ITEM_HEIGHT_PX, TOPICS_SLICE } from '../../../config';
 import {
   getCanPostInChat, getGroupStatus, getOrderedTopics, getUserStatus, isUserOnline,
 } from '../../../global/helpers';
@@ -66,7 +66,6 @@ export type OwnProps = {
   subheader?: TeactNode;
   renderSearchRow?: (props: SearchRowRenderProps) => TeactNode;
   footer?: TeactNode;
-  viewportFooter?: TeactNode;
   selectedIds?: ChatSelectionKey[];
   loadMore?: NoneToVoidFunction;
   onSearchChange: (search: string) => void;
@@ -107,7 +106,6 @@ const ChatOrUserPicker = ({
   subheader,
   renderSearchRow,
   footer,
-  viewportFooter,
   listActiveKey,
   selectedIds,
   animationLevel,
@@ -146,6 +144,13 @@ const ChatOrUserPicker = ({
   }, [forumId]);
 
   const topicsInfo = useSelector(selectForumTopicsInfo);
+  const listedTopicsCount = topicsInfo?.listedTopicIds?.length || 0;
+
+  // The first page is short, and the search covers only loaded topics, so the second one is also needed
+  useEffect(() => {
+    if (!forumId || (listedTopicsCount > TOPICS_SLICE && !topicsInfo?.isCache)) return;
+    loadTopics({ chatId: forumId });
+  }, [forumId, listedTopicsCount, topicsInfo?.isCache]);
 
   const selectTopicThreads = useCallback((global: GlobalState) => {
     if (!forumId) {
@@ -204,7 +209,6 @@ const ChatOrUserPicker = ({
       const chatId = viewportIds[index === -1 ? 0 : index];
       const chat = chatsById[chatId];
       if (chat?.isForum) {
-        if (!topicsInfo || topicsInfo.isCache) loadTopics({ chatId });
         setForumId(chatId);
       } else {
         onSelectChatOrUser(chatId);
@@ -228,7 +232,6 @@ const ChatOrUserPicker = ({
     const chatsById = getGlobal().chats.byId;
     const chat = chatsById?.[chatId];
     if (chat?.isForum) {
-      if (!topicsInfo || topicsInfo.isCache) loadTopics({ chatId });
       setForumId(chatId);
       resetSearch();
     } else {
@@ -384,13 +387,11 @@ const ChatOrUserPicker = ({
                 />
               );
             })}
-            {Boolean(viewportFooter) && (
-              <div
-                key="spacer"
-                className="picker-list-spacer"
-                style={`top: ${topicIds.length * TOPIC_ITEM_HEIGHT_PX}px`}
-              />
-            )}
+            <div
+              key="spacer"
+              className="picker-list-spacer"
+              style={`top: ${topicIds.length * TOPIC_ITEM_HEIGHT_PX}px`}
+            />
           </InfiniteScroll>
         ) : topicIds && !topicIds.length ? (
           <p className="no-results">{lang('NothingFound')}</p>
@@ -433,7 +434,6 @@ const ChatOrUserPicker = ({
             isOpen={isOpen}
             viewportIds={viewportIds}
             maxHeight={chatOrUserIds.length * PEER_PICKER_ITEM_HEIGHT_PX}
-            viewportFooter={viewportFooter}
             onLoadMore={getMore}
             onSelect={handleChatSelect}
             renderItem={renderChatItem}
@@ -479,7 +479,6 @@ type ChatListContentProps = {
   isOpen: boolean;
   viewportIds?: string[];
   maxHeight: number;
-  viewportFooter?: TeactNode;
   onLoadMore: InfiniteScrollProps['onLoadMore'];
   onSelect: (index: number) => void;
   renderItem: (id: string, index: number) => TeactNode;
@@ -490,7 +489,6 @@ function ChatListContent({
   isOpen,
   viewportIds,
   maxHeight,
-  viewportFooter,
   onLoadMore,
   onSelect,
   onKeyDownHandlerUpdate,
@@ -519,9 +517,7 @@ function ChatListContent({
           onKeyDown={handleKeyDown}
         >
           {viewportIds.map(renderItem)}
-          {Boolean(viewportFooter) && (
-            <div key="spacer" className="picker-list-spacer" style={`top: ${maxHeight}px`} />
-          )}
+          <div key="spacer" className="picker-list-spacer" style={`top: ${maxHeight}px`} />
         </InfiniteScroll>
       ) : viewportIds && !viewportIds.length ? (
         <p className="no-results">{lang('NothingFound')}</p>

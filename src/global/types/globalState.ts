@@ -17,7 +17,9 @@ import type {
   ApiCountryCode,
   ApiEmojiGroup,
   ApiEmojiStatusType,
+  ApiFeedSettings,
   ApiGroupCall,
+  ApiInterestCategory,
   ApiMessage,
   ApiMessagePoll,
   ApiNotifyPeerType,
@@ -29,6 +31,7 @@ import type {
   ApiPeerPhotos,
   ApiPeerStories,
   ApiPhoneCall,
+  ApiPhoneCallDiscardReason,
   ApiPrivacyKey,
   ApiPrivacySettings,
   ApiPromoData,
@@ -67,6 +70,7 @@ import type {
   ApiWalletCollectible,
   ApiWalletGaslessInfo,
   ApiWalletSavedWallet,
+  ApiWalletStakingInfo,
   ApiWalletState,
   ApiWalletStatus,
   ApiWalletTransaction,
@@ -84,6 +88,7 @@ import type {
   EmojiKeywords,
   OrderMode,
   RepeatMode,
+  ResaleGiftsRecentSearch,
   ServiceNotification,
   SimilarBotsInfo,
   StarGiftCategory,
@@ -124,6 +129,8 @@ export type GlobalState = {
   isCacheApiSupported?: boolean;
   connectionState?: ApiUpdateConnectionStateType;
   currentUserId?: string;
+  // The `local` area of each bot's profile widget, by bot id, kept across Start (widget-sandbox sdk-v1 §2.19)
+  botProfileWidgetStorage: Record<string, Record<string, string>>;
   messageWidgetStorage: Record<string, Record<number, {
     senderId: string;
     threadId: ThreadId;
@@ -142,6 +149,7 @@ export type GlobalState = {
   isAppUpdateAvailable?: boolean;
   isSynced?: boolean;
   isFetchingDifference?: boolean;
+  isSimBindRestricted?: boolean;
   leftColumnWidth?: number;
   lastIsChatInfoShown?: boolean;
   initialUnreadNotifications?: number;
@@ -165,6 +173,7 @@ export type GlobalState = {
   };
 
   recentlyFoundChatIds?: string[];
+  recentResaleGiftSearches?: ResaleGiftsRecentSearch[];
   recentlyFoundSettingIds?: string[];
 
   twoFaSettings: {
@@ -362,6 +371,12 @@ export type GlobalState = {
   };
 
   phoneCall?: ApiPhoneCall;
+  // A call of a tab that is gone, which the master tab still has to end for the peer
+  orphanedPhoneCall?: {
+    call: ApiPhoneCall;
+    reason: ApiPhoneCallDiscardReason;
+    duration: number;
+  };
 
   fileUploads: {
     byMessageKey: Record<string, {
@@ -599,6 +614,28 @@ export type GlobalState = {
     savedWallets?: ApiWalletSavedWallet[];
     // Present while the former wallet bot still holds money
     existingWaltBalanceUrl?: string;
+    // The position in the staking pool, loaded only while `isWalletStakingAvailable` is set
+    staking?: ApiWalletStakingInfo;
+    // Present while the position is asked for until it differs from `base`, the position before the last request to
+    // stake or unstake. `expiresAt` is in server seconds. Not cached, as the polling stops with the page.
+    stakingPoll?: { id: string; base: ApiWalletStakingInfo; expiresAt: number };
+  };
+
+  newsFeed?: {
+    interestCategories?: ApiInterestCategory[];
+    selectedInterestIds?: number[];
+    isSavedInSession?: boolean;
+    hasCategoriesError?: boolean;
+    savingInterests?: { ids: number[]; ownerTabId: number };
+    settings?: ApiFeedSettings;
+    hasSettingsError?: boolean;
+    hiddenChannels?: {
+      chatIds: string[];
+      count: number;
+      nextOffset?: string;
+      loadingTabId?: number;
+      hasError?: boolean;
+    };
   };
 
   // Against USD

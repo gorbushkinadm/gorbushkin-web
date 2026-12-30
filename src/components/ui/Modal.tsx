@@ -8,6 +8,7 @@ import type { TextPart } from '../../types';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { disableDirectTextInput, enableDirectTextInput } from '../../util/directInputManager';
+import { showModalDialog } from '../../util/modalDialogs';
 import { countOpenModal } from '../../util/openModals';
 import trapFocus from '../../util/trapFocus';
 
@@ -55,6 +56,7 @@ export type OwnProps = {
   moreMenuItems?: TeactNode;
   headerRightToolBar?: TeactNode;
   withBalanceBar?: boolean;
+  isBalanceBarHidden?: boolean;
   currencyInBalanceBar?: 'TON' | 'XTR';
   isCondensedHeader?: boolean;
   noFreezeOnClose?: boolean;
@@ -109,6 +111,7 @@ const Modal = (props: OwnProps) => {
     moreMenuItems,
     headerRightToolBar: headerToolBar,
     withBalanceBar,
+    isBalanceBarHidden,
     isCondensedHeader,
     currencyInBalanceBar = 'XTR',
   } = useFrozenProps(props, shouldFreeze);
@@ -172,7 +175,7 @@ const Modal = (props: OwnProps) => {
     }
 
     if (!dialog.open) {
-      dialog.showModal();
+      showModalDialog(dialog);
     }
 
     return () => {
@@ -287,6 +290,7 @@ const Modal = (props: OwnProps) => {
           {withBalanceBar && (
             <ModalStarBalanceBar
               isModalOpen={isOpen}
+              isHidden={isBalanceBarHidden}
               currency={currencyInBalanceBar}
             />
           )}
@@ -336,7 +340,12 @@ const Modal = (props: OwnProps) => {
   }
 
   return (
-    <Portal>
+    // A modal dialog makes the rest of the page inert, so portals opened from it mount inside it.
+    // It is in the top layer from anywhere, so it stays out of a parent dialog and its styles
+    <Portal
+      containerSelector={isNativeDialog ? '#portals' : undefined}
+      nestedContainerRef={isNativeDialog ? nativeDialogRef : undefined}
+    >
       {isNativeDialog ? (
         <dialog
           ref={nativeDialogRef}

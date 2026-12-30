@@ -42,6 +42,7 @@ import {
   selectTabState,
   selectTopic,
 } from '../../selectors';
+import { selectIsInPhoneCall } from '../../selectors/calls';
 import { selectSharedSettings } from '../../selectors/sharedState';
 
 import { getIsMobile, getIsTablet } from '../../../hooks/useAppLayout';
@@ -49,6 +50,14 @@ import { getIsMobile, getIsTablet } from '../../../hooks/useAppLayout';
 export const APP_VERSION_URL = 'version.txt';
 const FLOOD_PREMIUM_WAIT_NOTIFICATION_DURATION = 6000;
 const MAX_STORED_EMOJIS = 8 * 4; // Represents four rows of recent emojis
+
+addActionHandler('closeBotProfileWidget', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+  const { chatInfo } = selectTabState(global, tabId);
+  const closedBotProfileWidgetId = selectCurrentMessageList(global, tabId)?.chatId;
+
+  return updateTabState(global, { chatInfo: { ...chatInfo, closedBotProfileWidgetId } }, tabId);
+});
 
 addActionHandler('toggleChatInfo', (global, actions, payload): ActionReturnType => {
   const { force, tabId = getCurrentTabId() } = payload || {};
@@ -60,6 +69,8 @@ addActionHandler('toggleChatInfo', (global, actions, payload): ActionReturnType 
       chatInfo: {
         ...chatInfo,
         isOpen: willChatInfoBeShown,
+        // A bot's profile opens with its widget again
+        closedBotProfileWidgetId: undefined,
       },
     }, tabId);
   }
@@ -160,8 +171,10 @@ addActionHandler('processOpenChatOrThread', (global, actions, payload): ActionRe
     return undefined;
   }
 
+  const tabState = selectTabState(global, tabId);
+
   return updateTabState(global, {
-    isLeftColumnShown: selectTabState(global, tabId).messageLists.length === 0,
+    isLeftColumnShown: tabState.messageLists.length === 0 && !tabState.newsFeed.isOpen,
   }, tabId);
 });
 
@@ -225,9 +238,9 @@ addActionHandler('toggleStoryStatistics', (global, actions, payload): ActionRetu
 });
 
 addActionHandler('toggleLeftColumn', (global, actions, payload): ActionReturnType => {
-  const { tabId = getCurrentTabId() } = payload || {};
+  const { force, tabId = getCurrentTabId() } = payload || {};
   return updateTabState(global, {
-    isLeftColumnShown: !selectTabState(global, tabId).isLeftColumnShown,
+    isLeftColumnShown: force ?? !selectTabState(global, tabId).isLeftColumnShown,
   }, tabId);
 });
 
@@ -541,6 +554,24 @@ addActionHandler('requestWave', (global, actions, payload): ActionReturnType => 
   }, tabId);
 });
 
+addActionHandler('requestNewYear', (global, actions, payload): ActionReturnType => {
+  const { year, tabId = getCurrentTabId() } = payload;
+
+  if (!selectCanAnimateInterface(global)) return undefined;
+
+  return updateTabState(global, {
+    newYearCelebration: { year },
+  }, tabId);
+});
+
+addActionHandler('closeNewYear', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  return updateTabState(global, {
+    newYearCelebration: undefined,
+  }, tabId);
+});
+
 addActionHandler('updateAttachmentSettings', (global, actions, payload): ActionReturnType => {
   return {
     ...global,
@@ -789,8 +820,16 @@ addActionHandler('checkAppVersion', (global): ActionReturnType => {
     });
 });
 
-addActionHandler('afterHangUp', (global): ActionReturnType => {
-  if (!selectTabState(global, getCurrentTabId()).multitabNextAction) return;
+addActionHandler('afterHangUp', (global, actions): ActionReturnType => {
+  const tabId = getCurrentTabId();
+  if (!selectTabState(global, tabId).multitabNextAction) return;
+
+  // Another call can start while the request that ends the previous one is still on its way
+  if (selectIsInPhoneCall(global) || global.groupCalls.activeGroupCallId) {
+    actions.clearMultitabNextAction({ tabId });
+    return;
+  }
+
   reestablishMasterToSelf();
 });
 

@@ -14,6 +14,7 @@ import type {
   ApiAudio,
   ApiChat,
   ApiComposedMessageWithAI,
+  ApiFeedEventVia,
   ApiFormattedText,
   ApiGlobalMessageSearchType,
   ApiInputAiComposeTone,
@@ -26,6 +27,7 @@ import type {
   ApiMessageReadMetric,
   ApiMessageSearchContext,
   ApiMessageSearchType,
+  ApiMessageWebPage,
   ApiNewMediaTodo,
   ApiOnProgress,
   ApiPeer,
@@ -98,6 +100,7 @@ import {
   buildPreparedInlineMessage,
   incrementLocalMessageCounter,
 } from '../apiBuilders/messages';
+import { buildApiTranscriptionModel } from '../apiBuilders/misc';
 import { getApiChatIdFromMtpPeer } from '../apiBuilders/peers';
 import { buildApiUser, buildApiUserStatuses } from '../apiBuilders/users';
 import {
@@ -132,15 +135,18 @@ import {
 } from '../helpers/misc';
 import { buildInputPhotoFromPhoto, uploadAttachment, uploadVideoCover } from '../helpers/uploadMedia';
 import localDb from '../localDb';
-import { sendApiUpdate } from '../updates/apiUpdateEmitter';
+import { sendApiUpdate, sendImmediateApiUpdate } from '../updates/apiUpdateEmitter';
 import { processMessageAndUpdateThreadInfo } from '../updates/entityProcessor';
+import { addWebPageCallback } from '../updates/mtpUpdateHandler';
 import { processAffectedHistory, updateChannelState } from '../updates/updateManager';
 import { requestChatUpdate } from './chats';
 import {
   dispatchErrorUpdate, handleGramJsUpdate, invokeRequest, invokeRequestBeacon, repairFileReference,
 } from './client';
+import { buildFeedAttributionFields, buildFeedInputPeer } from './feed';
 
 const FAST_SEND_TIMEOUT = 1000;
+const PENDING_WEB_PAGE_TIMEOUT = 5000;
 
 type TranslateTextParams = ({
   text: ApiFormattedText[];
@@ -433,7 +439,7 @@ export function sendApiMessage(
     attachment, sticker, story, gif, audio, poll, todo, contact, dice,
 
     isSilent, scheduledAt, scheduleRepeatPeriod, groupedId, noWebPage, sendAs, shouldUpdateStickerSetOrder,
-    isInvertedMedia, effectId, webPageMediaSize, webPageUrl, messagePriceInStars,
+    isInvertedMedia, effectId, webPageMediaSize, webPageUrl, messagePriceInStars, shouldClearDraft,
   } = params;
 
   if (!chat) return undefined;
@@ -472,6 +478,7 @@ export function sendApiMessage(
       scheduledAt,
       scheduleRepeatPeriod,
       messagePriceInStars,
+      shouldClearDraft,
     }, randomId, localMessage, onProgress, cancelSendingStatusTimeout);
   }
 
@@ -495,6 +502,8 @@ export function sendApiMessage(
             spoiler: suggestedMedia.video.isSpoiler || undefined,
           });
         }
+      } else if (suggestedMedia.sticker) {
+        media = buildInputMediaDocument(suggestedMedia.sticker);
       } else if (suggestedMedia.document) {
         const document = suggestedMedia.document;
         if (document.id) {
@@ -597,7 +606,7 @@ export function sendApiMessage(
     const inputRichMessage = richMessage && buildInputRichMessage(richMessage);
 
     const args: SharedArgs = {
-      clearDraft: true,
+      clearDraft: shouldClearDraft || undefined,
       message: richMessage ? DEFAULT_PRIMITIVES.STRING : text || DEFAULT_PRIMITIVES.STRING,
       entities: richMessage ? undefined : entities ? entities.map(buildMtpMessageEntity) : undefined,
       peer: buildInputPeer(chat.id, chat.accessHash),
@@ -888,6 +897,7 @@ const groupedUploads: Record<string, {
   singleMediaByIndex: Record<number, GramJs.InputSingleMedia>;
   localMessages: Record<string, ApiMessage>;
   cancelSendingStatusTimeouts: Record<string, NoneToVoidFunction>;
+  droppedCaption?: ApiFormattedText;
 }> = {};
 
 function sendGroupedMedia(
@@ -904,6 +914,7 @@ function sendGroupedMedia(
     scheduleRepeatPeriod,
     sendAs,
     messagePriceInStars,
+    shouldClearDraft,
   }: {
     chat: ApiChat;
     text?: string;
@@ -917,6 +928,7 @@ function sendGroupedMedia(
     scheduleRepeatPeriod?: number;
     sendAs?: ApiPeer;
     messagePriceInStars?: number;
+    shouldClearDraft?: boolean;
   },
   randomId: GramJs.long,
   localMessage: ApiMessage,
@@ -942,62 +954,67 @@ function sendGroupedMedia(
     if (attachment.gif) {
       inputMedia = buildInputMediaDocument(attachment.gif, attachment.shouldSendAsSpoiler);
     } else {
-      let media;
       try {
-        media = await uploadMedia(chat, localMessage, attachment, onProgress!);
+        const media = await uploadMedia(chat, localMessage, attachment, onProgress!);
+        inputMedia = await fetchInputMedia(
+          buildInputPeer(chat.id, chat.accessHash),
+          media,
+        );
       } catch (err) {
         if (DEBUG) {
           // eslint-disable-next-line no-console
           console.warn(err);
         }
-
-        groupedUploads[groupedId].counter--;
-
-        await prevMediaQueue;
-
-        return;
       }
-
-      inputMedia = await fetchInputMedia(
-        buildInputPeer(chat.id, chat.accessHash),
-        media,
-      );
     }
 
     await prevMediaQueue;
 
-    if (!inputMedia) {
+    // An uploaded item can still be canceled while it waits for the previous ones
+    if (inputMedia && !onProgress?.isCanceled) {
+      groupedUploads[groupedId].singleMediaByIndex[groupIndex] = new GramJs.InputSingleMedia({
+        media: inputMedia,
+        randomId,
+        message: text,
+        entities: entities ? entities.map(buildMtpMessageEntity) : undefined,
+      });
+      groupedUploads[groupedId].localMessages[randomId.toString()] = localMessage;
+      groupedUploads[groupedId].cancelSendingStatusTimeouts[randomId.toString()] = cancelSendingStatusTimeout;
+    } else {
       groupedUploads[groupedId].counter--;
-
-      if (DEBUG) {
-        // eslint-disable-next-line no-console
-        console.warn('Failed to upload grouped media');
-      }
-
-      return;
+      if (text) groupedUploads[groupedId].droppedCaption = { text, entities };
     }
-
-    groupedUploads[groupedId].singleMediaByIndex[groupIndex] = new GramJs.InputSingleMedia({
-      media: inputMedia,
-      randomId,
-      message: text,
-      entities: entities ? entities.map(buildMtpMessageEntity) : undefined,
-    });
-    groupedUploads[groupedId].localMessages[randomId.toString()] = localMessage;
-    groupedUploads[groupedId].cancelSendingStatusTimeouts[randomId.toString()] = cancelSendingStatusTimeout;
 
     if (Object.keys(groupedUploads[groupedId].singleMediaByIndex).length < groupedUploads[groupedId].counter) {
       return;
     }
 
-    const { singleMediaByIndex, localMessages, cancelSendingStatusTimeouts } = groupedUploads[groupedId];
+    const {
+      singleMediaByIndex, localMessages, cancelSendingStatusTimeouts, droppedCaption,
+    } = groupedUploads[groupedId];
     delete groupedUploads[groupedId];
-    const count = Object.values(singleMediaByIndex).length;
+    const multiMedia = Object.values(singleMediaByIndex); // Object keys are usually ordered
+    const count = multiMedia.length;
+    if (!count) return;
+
+    if (droppedCaption) {
+      const isMediaAlbum = attachment.quick && !attachment.shouldSendAsFile;
+      const captionMedia = multiMedia[isMediaAlbum ? 0 : count - 1];
+      captionMedia.message = droppedCaption.text;
+      captionMedia.entities = droppedCaption.entities?.map(buildMtpMessageEntity);
+
+      const captionKey = captionMedia.randomId.toString();
+      const captionMessage = localMessages[captionKey];
+      localMessages[captionKey] = {
+        ...captionMessage,
+        content: { ...captionMessage.content, text: droppedCaption },
+      };
+    }
 
     const request = new GramJs.messages.SendMultiMedia({
-      clearDraft: true,
+      clearDraft: shouldClearDraft || undefined,
       peer: buildInputPeer(chat.id, chat.accessHash),
-      multiMedia: Object.values(singleMediaByIndex), // Object keys are usually ordered
+      multiMedia,
       replyTo: replyInfo && buildInputReplyTo(replyInfo),
       ...(isSilent && { silent: isSilent }),
       ...(scheduledAt && { scheduleDate: scheduledAt }),
@@ -1798,15 +1815,19 @@ export async function fetchMessageViews({
 }
 
 export async function reportMessageReadMetrics({
-  chat, metrics,
+  chat, via, metrics,
 }: {
   chat: ApiChat;
+  via?: ApiFeedEventVia;
   metrics: ApiMessageReadMetric[];
 }) {
+  const peer = buildFeedInputPeer(chat, via);
+  if (!peer) return undefined;
+
   const chunks = split(metrics, API_GENERAL_ID_LIMIT);
   const results = await Promise.all(chunks.map((chunkMetrics) => (
     invokeRequest(new GramJs.messages.ReportReadMetrics({
-      peer: buildInputPeer(chat.id, chat.accessHash),
+      peer,
       metrics: chunkMetrics.map(buildInputMessageReadMetric),
     }))
   )));
@@ -1824,6 +1845,9 @@ function buildInputMessageReadMetric(metric: ApiMessageReadMetric) {
     activeTimeInViewMs: metric.activeTimeInViewMs,
     heightToViewportRatioPermille: metric.heightToViewportRatioPermille,
     seenRangeRatioPermille: metric.seenRangeRatioPermille,
+    surface: metric.surface,
+    eventTime: metric.eventTime,
+    ...buildFeedAttributionFields(metric.attribution),
   });
 }
 
@@ -2880,6 +2904,19 @@ export async function transcribeAudio({
   return result.transcriptionId.toString();
 }
 
+export async function fetchTranscriptionModels({ version }: { version: number }) {
+  const result = await invokeRequest(new GramJs.messages.GetTranscriptionModels({ version }));
+  if (!result) return undefined;
+
+  return result.map(buildApiTranscriptionModel).filter(Boolean);
+}
+
+export function fetchTranscriptionLangs({ peer }: { peer?: ApiPeer }) {
+  return invokeRequest(new GramJs.messages.GetTranscriptionLangs({
+    peer: peer && buildInputPeer(peer.id, peer.accessHash),
+  }));
+}
+
 export async function translateText(params: TranslateTextParams) {
   let result;
   const isMessageTranslation = 'chat' in params;
@@ -3219,7 +3256,61 @@ export async function fetchPreparedInlineMessage({
   }));
   if (!result) return undefined;
 
-  return buildPreparedInlineMessage(result);
+  const preparedMessage = buildPreparedInlineMessage(result);
+
+  const inlineMessage = result.result.sendMessage;
+  if (inlineMessage instanceof GramJs.BotInlineMessageMediaWebPage) {
+    preparedMessage.result.sendMessage.content.webPage = await fetchPreparedMessageWebPage(inlineMessage);
+  }
+
+  return preparedMessage;
+}
+
+async function fetchPreparedMessageWebPage({
+  url, safe, forceLargeMedia, forceSmallMedia,
+}: GramJs.BotInlineMessageMediaWebPage): Promise<ApiMessageWebPage> {
+  let preview = await fetchWebPagePreview({ text: { text: url } });
+  if (preview?.webpageType === 'pending') {
+    preview = await waitForPendingWebPage(preview.id);
+  }
+
+  // The user must see where the link leads even without a preview
+  const webPage: ApiWebPage = preview?.webpageType === 'full' ? preview : {
+    mediaType: 'webpage',
+    webpageType: 'full',
+    id: url,
+    url,
+    displayUrl: url,
+    siteName: url,
+    hash: 0,
+  };
+
+  // A throttled update could arrive after the preview opens, hiding the link
+  sendImmediateApiUpdate({
+    '@type': 'updateWebPage',
+    webPage,
+  });
+
+  return {
+    id: webPage.id,
+    isSafe: safe,
+    mediaSize: forceSmallMedia ? 'small' : forceLargeMedia ? 'large' : undefined,
+  };
+}
+
+function waitForPendingWebPage(id: string) {
+  return new Promise<ApiWebPage | undefined>((resolve) => {
+    const finish = (webPage?: ApiWebPage) => {
+      removeCallback();
+      clearTimeout(timeout);
+      resolve(webPage);
+    };
+
+    const removeCallback = addWebPageCallback((webPage) => {
+      if (webPage.id === id && webPage.webpageType !== 'pending') finish(webPage);
+    });
+    const timeout = setTimeout(finish, PENDING_WEB_PAGE_TIMEOUT);
+  });
 }
 
 export function incrementLocalMessagesCounter() {

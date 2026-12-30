@@ -20,20 +20,21 @@ import { betterView } from './util/betterView';
 import { IS_TAURI } from './util/browser/globalEnvironment';
 import listenOtherClients from './util/browser/listenOtherClients';
 import { requestGlobal, subscribeToMultitabBroadcastChannel } from './util/browser/multitab';
-import { establishMultitabRole, subscribeToMasterChange } from './util/establishMultitabRole';
+import { establishMultitabRole, signalTokenDead, subscribeToMasterChange } from './util/establishMultitabRole';
 import { initGlobal } from './util/init';
-import { initLocalization } from './util/localization';
+import { initLocalization, loadFallbackPack } from './util/localization';
 import { Bundles, loadBundle } from './util/moduleLoader';
-import { MULTITAB_STORAGE_KEY } from './util/multiaccount';
 import { getDek, getDekGeneration } from './util/passcode';
 import { initAutolock } from './util/passcode/autolock';
 import { subscribeToPasscodeChannel } from './util/passcode/channel';
 import { initPasscodeNavigation } from './util/passcode/navigation';
 import { checkAndAssignPermanentWebVersion } from './util/permanentWebVersion';
-import { onBeforeUnload } from './util/schedulers';
+import { checkSessionLocked, hasStoredSession } from './util/sessions';
 import initTauriApi from './util/tauri/initTauriApi';
 import setupTauriListeners from './util/tauri/setupTauriListeners';
+import { keepUnloadRequests } from './util/unloadRequests';
 import updateWebmanifest from './util/updateWebmanifest';
+import { prepareApiWorker } from './api/gramjs';
 
 import App from './components/App';
 
@@ -49,7 +50,11 @@ if (IS_TAURI) {
   setupTauriListeners();
 }
 
-const initializationPromise = init();
+const initializationPromise = init().catch((err: unknown) => {
+  // A tab that failed to start would otherwise keep the master lock from the other tabs
+  signalTokenDead();
+  throw err;
+});
 
 async function init() {
   await webLoginHandoffPromise;
@@ -66,15 +71,14 @@ async function init() {
   subscribeToMultitabBroadcastChannel();
   subscribeToPasscodeChannel(loadPasscodeActions);
   initPasscodeNavigation(getDek, getDekGeneration);
-  await requestGlobal(APP_VERSION);
-  localStorage.setItem(MULTITAB_STORAGE_KEY, '1');
-  onBeforeUnload(() => {
-    const global = getGlobal();
-    if (Object.keys(global.byTabId).length === 1) {
-      localStorage.removeItem(MULTITAB_STORAGE_KEY);
-    }
-  });
+  const isFirstTab = await requestGlobal(APP_VERSION);
 
+  if (isFirstTab && !checkSessionLocked() && hasStoredSession()) {
+    // Load the worker while restoring the cache. Only `initApi` sends session data after the lock and role checks.
+    prepareApiWorker();
+  }
+
+  void loadFallbackPack();
   await initGlobal();
   getActions().init();
 
@@ -84,15 +88,15 @@ async function init() {
   getActions().updateShouldDebugExportedSenders();
 
   const global = getGlobal();
-
+  const isAuthorized = global.auth.state === 'authorizationStateReady';
+  if (isAuthorized) void loadBundle(Bundles.Main);
   initLocalization(selectSharedSettings(global).language, true);
 
   subscribeToMasterChange((isMasterTab) => {
     getActions()
       .switchMultitabRole({ isMasterTab }, { forceSyncOnIOs: true });
   });
-  const shouldReestablishMasterToSelf = Boolean(getPendingWebLogin())
-    || getGlobal().auth.state !== 'authorizationStateReady';
+  const shouldReestablishMasterToSelf = Boolean(getPendingWebLogin()) || !isAuthorized;
   establishMultitabRole(shouldReestablishMasterToSelf);
 
   if (DEBUG) {
@@ -142,7 +146,9 @@ async function loadPasscodeActions() {
   return getActions();
 }
 
-onBeforeUnload(() => {
+// Unlike `beforeunload`, the page cannot stay after `pagehide`
+window.addEventListener('pagehide', () => {
+  keepUnloadRequests();
   const actions = getActions();
   actions.leaveGroupCall?.({ isPageUnload: true });
   actions.hangUp?.({ isPageUnload: true });

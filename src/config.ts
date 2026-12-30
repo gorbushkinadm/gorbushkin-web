@@ -62,6 +62,8 @@ export const MEDIA_PROGRESSIVE_CACHE_DISABLED = false;
 export const MEDIA_PROGRESSIVE_CACHE_NAME = 'tt-media-progressive';
 export const DOWNLOAD_KEY_CACHE_NAME = 'tt-download-key';
 export const MEDIA_CACHE_MAX_BYTES = 512 * 1024; // 512 KB
+// OPFS folder for files of the current session only, cleared on startup
+export const OPFS_TEMP_DIRECTORY = 'tmp';
 export const CUSTOM_BG_CACHE_NAME = 'tt-custom-bg';
 export const ASSET_CACHE_NAME = 'tt-assets';
 // The stylesheets `index.html` links: the service worker serves them from this cache before any script runs
@@ -71,7 +73,6 @@ export const SKELETON_SNAPSHOT_PATH = 'skeleton-snapshot.css';
 export const AUTODOWNLOAD_FILESIZE_MB_LIMITS = [1, 5, 10, 50, 100, 500];
 export const DATA_BROADCAST_CHANNEL_PREFIX = 'tt-global';
 export const ESTABLISH_BROADCAST_CHANNEL_PREFIX = 'tt-establish';
-export const MULTITAB_LOCALSTORAGE_KEY_PREFIX = 'tt-multitab';
 export const LOCAL_DB_BROADCAST_CHANNEL_PREFIX = 'tt-local-db';
 export const INTERCLIENT_BROADCAST_CHANNEL = 'tgweb';
 export const DC_IDS = [1, 2, 3, 4, 5] as const;
@@ -100,6 +101,11 @@ export const PLAYLIST_NEWEST_ANCHOR_ID = 2 ** 31 - 1;
 export const MESSAGE_SEARCH_SLICE = 42;
 export const GLOBAL_SEARCH_SLICE = 20;
 export const GLOBAL_TOPIC_SEARCH_SLICE = 5;
+export const NEWS_FEED_SLICE = 30;
+export const NEWS_HIDDEN_CHANNELS_SLICE = 50;
+export const NEWS_FEED_DEBOUNCE_MS = 500;
+export const NEWS_FEED_OUTDATED_AFTER = 10 * 60 * 1000;
+export const NEWS_FEED_RELOAD_AFTER = 60 * 60 * 1000;
 export const MEMBERS_SLICE = 30;
 export const PROFILE_POLLS_SLICE = 20;
 export const SAVED_MUSIC_SLICE = 30;
@@ -260,6 +266,8 @@ export const MUTE_INDEFINITE_TIMESTAMP = MAX_INT_32;
 export const UNMUTE_TIMESTAMP = 0;
 
 export const ANIMATION_END_DELAY = 100;
+// The slide of a layer on a phone, such as the middle column over the chat list
+export const LAYER_ANIMATION_DURATION_MS = 450 + ANIMATION_END_DELAY;
 export const ANIMATION_WAVE_MIN_INTERVAL = 200;
 export const MESSAGE_APPEARANCE_DELAY = 10;
 
@@ -271,6 +279,7 @@ export const SCROLL_SHORT_TRANSITION_MAX_DISTANCE = 300; // px
 // Average duration of message sending animation
 export const API_UPDATE_THROTTLE = Math.round((SCROLL_MIN_DURATION + SCROLL_MAX_DURATION) / 2);
 export const API_THROTTLE_RESET_UPDATES = new Set([
+  'updateApiReady',
   'newMessage',
   'newScheduledMessage',
   'deleteMessages',
@@ -337,6 +346,10 @@ export const JPEG_MIME_TYPE = 'image/jpeg';
 export const GIF_MIME_TYPE = 'image/gif';
 
 export const LOTTIE_STICKER_MIME_TYPE = 'application/x-tgsticker';
+export const LOTTIE_STICKER_SIZE = 512; // px
+export const MAX_LOTTIE_STICKER_FILE_SIZE = 2 * 1024 ** 2; // 2 MB, same as in Telegram Desktop
+// Same cap as Telegram iOS, macOS and tweb; guards against gzip bombs
+export const MAX_LOTTIE_DECOMPRESSED_SIZE = 8 * 1024 ** 2;
 export const VIDEO_STICKER_MIME_TYPE = VIDEO_WEBM_TYPE;
 
 export const SUPPORTED_PHOTO_CONTENT_TYPES = new Set([
@@ -419,6 +432,17 @@ export const NFT_TRANSFER_FORWARD_NANOS = 10_000_000n;
 export const MIN_SHOWN_WALLET_NANOS = 10_000_000n;
 // The most a server-built gift deposit may attach; the item contract returns the unspent part
 export const GIFT_DEPOSIT_MAX_NANOS = 1_000_000_000n;
+// The staking pool keeps this much of a deposit for gas and returns what is left of it. The rest goes to the stake.
+export const STAKING_DEPOSIT_RESERVE_NANOS = 1_000_000_000n;
+// Staking everything leaves this much in the wallet for the fee of the deposit itself
+export const STAKING_STAKE_ALL_KEPT_NANOS = 60_000_000n;
+// The pool asks for about this much with a request to unstake and returns what is left of it. The server sets the
+// exact value, and the wallet refuses a request to attach more than the second one.
+export const STAKING_UNSTAKE_ATTACHED_NANOS = 1_050_000_000n;
+export const STAKING_UNSTAKE_ATTACHED_MAX_NANOS = 1_500_000_000n;
+// As in the Android app, the smallest amounts the form takes to stake, and to unstake while not unstaking everything
+export const STAKING_STAKE_MIN_NANOS = 1_000_000_000n;
+export const STAKING_UNSTAKE_MIN_NANOS = 100_000_000n;
 // The price range and the durations of an on-chain gift offer
 export const GIFT_ONCHAIN_OFFER_MIN_NANOS = 1_000_000_000n;
 export const GIFT_ONCHAIN_OFFER_MAX_NANOS = 1_000_000_000_000_000n;

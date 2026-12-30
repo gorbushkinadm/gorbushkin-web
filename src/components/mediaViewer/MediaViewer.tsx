@@ -33,11 +33,11 @@ import {
 } from '../../global/helpers';
 import { hasRichText } from '../../global/helpers/richMessage';
 import {
+  selectChatMediaSearch,
   selectChatMessage,
   selectChatMessageOrEphemeral,
   selectChatMessages,
   selectChatScheduledMessages,
-  selectCurrentChatMediaSearch,
   selectCurrentSharedMediaSearch,
   selectIsChatWithSelf,
   selectListedIds,
@@ -54,6 +54,7 @@ import { IS_MAC_OS } from '../../util/browser/windowEnvironment';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { disableDirectTextInput, enableDirectTextInput } from '../../util/directInputManager';
 import { isUserId } from '../../util/entities/ids';
+import { showModalDialog } from '../../util/modalDialogs';
 import { MEDIA_VIEWER_MEDIA_QUERY } from '../common/helpers/mediaDimensions';
 import { renderMessageText } from '../common/helpers/renderMessageText';
 import selectViewableMedia from './helpers/getViewableMedia';
@@ -92,6 +93,7 @@ type StateProps = {
   isChatWithSelf?: boolean;
   canUpdateMedia?: boolean;
   origin?: MediaViewerOrigin;
+  isNewsFeedPost?: boolean;
   avatar?: ApiPhoto;
   avatarOwner?: ApiPeer;
   profilePhotos?: ApiPeerPhotos;
@@ -123,6 +125,7 @@ const MediaViewer = ({
   isChatWithSelf,
   canUpdateMedia,
   origin,
+  isNewsFeedPost,
   avatar,
   avatarOwner,
   profilePhotos,
@@ -146,6 +149,7 @@ const MediaViewer = ({
     closeMediaViewer,
     openForwardMenu,
     focusMessage,
+    setNewsFeedChatPending,
     toggleChatInfo,
     searchChatMediaMessages,
     loadMoreProfilePhotos,
@@ -267,6 +271,8 @@ const MediaViewer = ({
   const sourceId = currentItem?.type === 'pageBlock'
     ? currentItem.pageMedia.sourceIds[currentItem.mediaIndex] : undefined;
   const prevSourceId = usePrevious(sourceId);
+  // Closed is a value of its own, so a chat opened after News does not inherit the News flag on its close
+  const prevIsNewsFeedPost = usePrevious(isOpen ? Boolean(isNewsFeedPost) : undefined);
   const [
     hasStartedOpeningAnimation,
     markOpeningAnimationStarted,
@@ -284,7 +290,7 @@ const MediaViewer = ({
       const animationDuration = ANIMATION_DURATION + ANIMATION_END_DELAY;
       beginHeavyAnimation(animationDuration);
       const hasQueuedOpeningAnimation = animateOpening(
-        hasFooter, origin!, bestImageData!, dimensions!, isVideo, message, mediaIndex, sourceId,
+        hasFooter, origin!, bestImageData!, dimensions!, isVideo, message, mediaIndex, sourceId, isNewsFeedPost,
       );
       if (hasQueuedOpeningAnimation) {
         requestMutation(() => {
@@ -301,6 +307,7 @@ const MediaViewer = ({
       beginHeavyAnimation(ANIMATION_DURATION + ANIMATION_END_DELAY);
       animateClosing(
         prevOrigin!, prevBestImageData!, prevDimensions, prevMessage, prevItem?.mediaIndex, prevSourceId,
+        prevIsNewsFeedPost,
       );
     }
 
@@ -312,7 +319,7 @@ const MediaViewer = ({
   }, [
     isOpen, isHidden, dimensions, bestImageData, hasFooter, isGhostAnimation, isVideo, message, origin,
     prevBestImageData, prevItem, prevMessage, prevOrigin, mediaIndex, sourceId, prevSourceId,
-    shouldLandInMediaEditor,
+    isNewsFeedPost, prevIsNewsFeedPost, shouldLandInMediaEditor,
   ]);
 
   const handleClose = useLastCallback(() => closeMediaViewer());
@@ -341,7 +348,7 @@ const MediaViewer = ({
 
     if (shouldKeepDialogOpen) {
       if (!dialog.open) {
-        dialog.showModal();
+        showModalDialog(dialog);
       }
       return;
     }
@@ -391,13 +398,18 @@ const MediaViewer = ({
     if (origin === MediaViewerOrigin.Ephemeral) return;
     if (!chatId || !messageId) return;
 
+    const openMessage = () => {
+      if (isNewsFeedPost) setNewsFeedChatPending({ isPending: true });
+      focusMessage({ chatId, threadId, messageId });
+    };
+
     if (isMobile) {
       setTimeout(() => {
         toggleChatInfo({ force: false }, { forceSyncOnIOs: true });
-        focusMessage({ chatId, threadId, messageId });
+        openMessage();
       }, ANIMATION_DURATION);
     } else {
-      focusMessage({ chatId, threadId, messageId });
+      openMessage();
     }
   });
 
@@ -535,6 +547,7 @@ const MediaViewer = ({
       pageMedia: itemPageMedia,
       mediaIndex: item.mediaIndex,
       isAvatarView: item.type === 'avatar',
+      isNewsFeedPost,
       withDynamicLoading,
     }, {
       forceOnHeavyAnimation: true,
@@ -594,6 +607,7 @@ const MediaViewer = ({
           <SenderInfo
             key={media?.id}
             item={currentItem}
+            isNewsFeedPost={isNewsFeedPost}
           />
         </Transition>
         <MediaViewerActions
@@ -677,6 +691,7 @@ export default memo(withGlobal(
       mediaIndex,
       isAvatarView,
       isSponsoredMessage,
+      isNewsFeedPost,
       shouldLandInMediaEditor,
     } = mediaViewer;
     const withAnimation = selectPerformanceSettingsValue(global, 'mediaViewerAnimations');
@@ -708,6 +723,7 @@ export default memo(withGlobal(
         canUpdateMedia,
         withAnimation,
         origin,
+        isNewsFeedPost: undefined,
         shouldSkipHistoryAnimations,
         shouldLandInMediaEditor,
         isHidden,
@@ -769,7 +785,7 @@ export default memo(withGlobal(
     if (chatId && threadId && messageId) {
       if (withDynamicLoading && (isOriginInline || isOriginAlbum)) {
         const isGif = viewableMedia && getMediaSearchType(viewableMedia.media) === 'gif';
-        const currentSearch = selectCurrentChatMediaSearch(global, isGif ? 'gif' : 'media');
+        const currentSearch = selectChatMediaSearch(global, chatId, threadId, isGif ? 'gif' : 'media');
         isLoadingMoreMedia = Boolean(currentSearch?.isLoading);
         const { foundIds } = (currentSearch?.currentSegment) || {};
         collectedMessageIds = foundIds;
@@ -791,6 +807,7 @@ export default memo(withGlobal(
       messageId,
       isChatWithSelf,
       origin,
+      isNewsFeedPost,
       message,
       chatMessages,
       sponsoredMessage,

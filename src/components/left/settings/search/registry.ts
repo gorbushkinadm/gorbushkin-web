@@ -4,7 +4,7 @@ import type { RegularLangKey } from '../../../../types/language';
 import type { IconBackdropColor } from '../../../gili/primitives/IconBackdrop';
 import { SettingsScreens } from '../../../../types';
 
-import { IS_IOS, IS_MAC_OS } from '../../../../util/browser/windowEnvironment';
+import { IS_IOS, IS_MAC_OS, IS_TRANSLATION_SUPPORTED } from '../../../../util/browser/windowEnvironment';
 import { uniqueByField } from '../../../../util/iteratees';
 import { getIsKeyboardShortcutAvailable } from '../../../../util/keyboardShortcuts';
 import { KEYBOARD_SHORTCUT_IDS, KEYBOARD_SHORTCUTS } from '../../../../util/keyboardShortcuts/registry';
@@ -142,6 +142,14 @@ export const SETTINGS_SEARCH_SECTIONS: SettingsSearchSection[] = [
     icon: 'devices-filled',
     iconBg: 'blue',
   },
+  {
+    screen: SettingsScreens.News,
+    parent: SettingsScreens.Main,
+    titleKey: 'NewsSettings',
+    icon: 'news',
+    iconBg: 'blue',
+    requires: 'isNewsFeedAvailable',
+  },
 
   {
     screen: SettingsScreens.GeneralChatBackground,
@@ -153,6 +161,13 @@ export const SETTINGS_SEARCH_SECTIONS: SettingsSearchSection[] = [
     screen: SettingsScreens.GeneralChatBackgroundColor,
     parent: SettingsScreens.GeneralChatBackground,
     titleKey: 'SetColor',
+  },
+  {
+    screen: SettingsScreens.Speech,
+    parent: SettingsScreens.DataStorage,
+    titleKey: 'SpeechToText',
+    keywordsKey: 'SettingsKeywordsSpeech',
+    requires: 'isSpeechToTextAvailable',
   },
   {
     screen: SettingsScreens.QuickReaction,
@@ -289,6 +304,9 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   }),
   ...buildEntries(SettingsScreens.Main, ['MenuStars'], { icon: 'stars-filled', iconBg: 'orange' }),
   ...buildEntries(SettingsScreens.Main, ['GramEarnings'], { icon: 'earnings', iconBg: 'blue' }),
+  ...buildEntries(SettingsScreens.Main, ['GiftMarket'], {
+    requires: 'isGiveawayAvailable', icon: 'market', iconBg: 'blue',
+  }),
   ...buildEntries(SettingsScreens.Main, ['MenuSendGift'], {
     requires: 'isGiveawayAvailable', icon: 'gift-filled', iconBg: 'orange',
   }),
@@ -323,6 +341,14 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     'UploadImage', 'ThemeResetToDefaults', 'BackgroundPatternIntensity', 'BackgroundBlurred',
     'ChatBackgroundColorThemes',
   ]),
+
+  ...buildEntries(SettingsScreens.Speech, [
+    'SpeechLiveText', 'SpeechEngine', 'SpeechEngineLocal', 'SpeechEngineBrowserLocal', 'SpeechEngineBrowserRemote',
+    'SpeechLanguages', 'SpeechAutoDetect', 'SpeechDeleteModels', 'SpeechVoiceTranscription', 'SpeechVoiceOnDevice',
+    'SpeechVoiceCloud', 'SpeechParagraphs',
+  ], {
+    requires: 'isSpeechToTextAvailable',
+  }),
 
   ...buildEntries(SettingsScreens.Notifications, [
     'NotificationsWeb', 'NotificationsOffline', 'NotificationsForPrivateChats', 'MessagePreview',
@@ -369,6 +395,14 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   ...buildEntries(SettingsScreens.ActiveSessions, ['AuthSessionsCurrentSession'], { requires: 'areSessionsLoaded' }),
   ...buildEntries(SettingsScreens.ActiveSessions, ['TerminateAllSessions'], { requires: 'hasOtherSessions' }),
   ...buildEntries(SettingsScreens.ActiveWebsites, ['WebSessionsTitle', 'AuthSessionsLogOutApplications']),
+
+  ...buildEntries(SettingsScreens.News, ['NewsSettingsInterests', 'NewsSettingsArchive']),
+  ...buildEntries(SettingsScreens.News, IS_TRANSLATION_SUPPORTED ? ['NewsSettingsTranslate'] : []),
+  ...buildEntries(SettingsScreens.News, ['NewsSettingsTranslateTo', 'DoNotTranslate'], {
+    requires: 'isNewsTranslationEnabled',
+  }),
+  ...buildEntries(SettingsScreens.News, ['NewsSettingsFolders'], { requires: 'hasChatFolders' }),
+  ...buildEntries(SettingsScreens.News, ['NewsHiddenChannels'], { requires: 'hasNewsHiddenChannels' }),
 
   ...buildEntries(SettingsScreens.Privacy, [
     'PrivacyTitle', 'SettingsWindowSystem', 'SettingsTitleChatName', 'DeleteMyAccount', 'DeleteAccountIfAwayFor',

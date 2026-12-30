@@ -2,7 +2,9 @@ import type { ApiTypeCurrencyAmount } from '../../api/types';
 import type { LangFn } from './types';
 
 import { STARS_ICON_PLACEHOLDER, TON_CURRENCY_CODE } from '../../config';
-import { convertTonFromNanos, formatTonFromNanos, formatTonShortFromNanos } from '../../util/formatCurrency';
+import {
+  convertTonFromNanos, formatTonFromNanos, formatTonShortFromNanos, getTonPluralValue,
+} from '../../util/formatCurrency';
 import buildClassName from '../buildClassName';
 
 import GramIcon from '../../components/common/icons/GramIcon';
@@ -23,13 +25,14 @@ export function formatStarsAsText(lang: LangFn, amount: number) {
 }
 
 export function formatTonAsText(lang: LangFn, nanos: bigint) {
-  const amount = convertTonFromNanos(nanos);
-  return lang('GramAmountText', { amount: lang.preciseNumber(amount) }, { pluralValue: amount });
+  return lang('GramAmountText', { amount: lang.preciseNumber(convertTonFromNanos(nanos)) }, {
+    pluralValue: getTonPluralValue(nanos),
+  });
 }
 
 export function formatTonTextFromNanos(lang: LangFn, nanos: bigint, isShort?: boolean) {
   return lang('GramAmountText', { amount: formatTonNumber(lang, nanos, isShort) }, {
-    pluralValue: convertTonFromNanos(nanos),
+    pluralValue: getTonPluralValue(nanos, isShort),
   });
 }
 
@@ -39,8 +42,19 @@ export function formatTonNumber(lang: LangFn, nanos: bigint, isShort?: boolean) 
 
 // The whole part is grouped as a `bigint`, so the full amount keeps every nanoton a float would round off
 export function formatTonParts(lang: LangFn, nanos: bigint, isShort?: boolean): [whole: string, fraction?: string] {
-  const formatter = lang.internalFormatters.preciseNumber;
   const [whole, fraction] = (isShort ? formatTonShortFromNanos(nanos) : formatTonFromNanos(nanos)).split('.');
+  return formatDecimalParts(lang, whole, fraction);
+}
+
+export function formatJettonAmount(lang: LangFn, amount: string, decimals: number) {
+  if (!decimals) return lang.internalFormatters.preciseNumber.format(BigInt(amount));
+
+  const digits = amount.padStart(decimals + 1, '0');
+  return formatDecimalParts(lang, digits.slice(0, -decimals), digits.slice(-decimals).replace(/0+$/, '')).join('');
+}
+
+function formatDecimalParts(lang: LangFn, whole: string, fraction: string): [whole: string, fraction?: string] {
+  const formatter = lang.internalFormatters.preciseNumber;
   const formattedWhole = formatter.format(BigInt(whole));
   if (!fraction) return [formattedWhole];
 

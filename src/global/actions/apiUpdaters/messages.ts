@@ -65,6 +65,7 @@ import {
   deleteTopic,
   moveMessageWidgetStorage,
   removeChatFromChatLists,
+  removeNewsFeedPosts,
   replaceWebPage,
   updateChatLastMessageId,
   updateChatMediaLoadingState,
@@ -257,23 +258,6 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       global = updateEphemeralMessage(global, message);
       setGlobal(global);
       scheduleEphemeralExpiration(global);
-
-      if (update['@type'] === 'newEphemeralMessage' && update.shouldForceReply && !message.anchorMsgId) {
-        Object.values(global.byTabId).forEach(({ id: tabId }) => {
-          if (!isEphemeralMessageInCurrentThread(global, tabId, message)) return;
-
-          setTimeout(() => {
-            global = getGlobal();
-            if (!isEphemeralMessageInCurrentThread(global, tabId, message)) return;
-
-            actions.updateDraftReplyInfo({
-              type: 'ephemeral',
-              replyToMsgId: message.id,
-              tabId,
-            });
-          }, ANIMATION_DELAY);
-        });
-      }
       break;
     }
 
@@ -284,7 +268,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
     case 'newMessage': {
       const {
-        chatId, id, message, shouldForceReply, wasDrafted, poll, webPages,
+        chatId, id, message, wasDrafted, poll, webPages,
       } = update;
       const chat = selectChat(global, chatId);
       const isLocal = isMessageLocal(message);
@@ -376,12 +360,6 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
           if (!isLocal) {
             setTimeout(() => {
               global = getGlobal();
-              if (shouldForceReply) {
-                actions.updateDraftReplyInfo({
-                  replyToMsgId: id,
-                  tabId,
-                });
-              }
               global = updateChatLastMessage(global, chatId, newMessage);
               setGlobal(global);
             }, ANIMATION_DELAY);
@@ -618,7 +596,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
     case 'updateMessage': {
       const {
-        chatId, id, message, poll, webPages, isFromNew, isFull, shouldForceReply,
+        chatId, id, message, poll, webPages, isFromNew, isFull,
       } = update;
 
       const currentMessage = selectChatMessage(global, chatId, id);
@@ -648,7 +626,6 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
             message: update.message,
             poll: update.poll,
             webPages: update.webPages,
-            shouldForceReply,
           });
         }
 
@@ -1516,7 +1493,7 @@ export function updateWithLocalMedia(
   // Preserve locally uploaded media.
   if (currentMessage && messageUpdate.content && !isLocalMessageId(id)) {
     const {
-      photo, video, document,
+      photo, video, sticker, document,
     } = getMessageContent(currentMessage);
 
     if (photo && messageUpdate.content.photo) {
@@ -1524,6 +1501,8 @@ export function updateWithLocalMedia(
       messageUpdate.content.photo.thumbnail ??= photo.thumbnail;
     } else if (video && messageUpdate.content.video) {
       messageUpdate.content.video.blobUrl ??= video.blobUrl;
+    } else if (sticker && messageUpdate.content.sticker) {
+      messageUpdate.content.sticker.blobUrl ??= sticker.blobUrl;
     } else if (document && messageUpdate.content.document) {
       messageUpdate.content.document.previewBlobUrl ??= document.previewBlobUrl;
     }
@@ -1712,6 +1691,10 @@ export function deleteMessages<T extends GlobalState>(
     const threadIdsToUpdate = new Set<ThreadId>();
     threadIdsToUpdate.add(MAIN_THREAD_ID);
 
+    const idsSet = new Set(ids);
+    global = removeNewsFeedPosts(
+      global, ['forYou', 'added', 'search'], (postChatId, id) => postChatId === chatId && idsSet.has(id),
+    );
     global = deleteChatMessagesWithAnimation(global, chatId, ids);
 
     ids.forEach((id) => {
@@ -1735,8 +1718,6 @@ export function deleteMessages<T extends GlobalState>(
     });
 
     actions.requestChatUpdate({ chatId });
-
-    const idsSet = new Set(ids);
 
     Object.values(global.byTabId).forEach(({ id: tabId }) => {
       const { activeItem, source } = selectTabState(global, tabId).audioPlayer;
@@ -1887,24 +1868,6 @@ export function deleteEphemeralMessagesWithAnimation<T extends GlobalState>(
     setGlobal(global);
     scheduleEphemeralExpiration(global);
   }, ANIMATION_DELAY);
-}
-
-function isEphemeralMessageInCurrentThread<T extends GlobalState>(
-  global: T,
-  tabId: number,
-  message: ApiMessage,
-) {
-  const currentMessageList = selectCurrentMessageList(global, tabId);
-  if (!currentMessageList
-    || currentMessageList.chatId !== message.chatId
-    || currentMessageList.type !== 'thread') {
-    return false;
-  }
-
-  const currentThreadId = Number(currentMessageList.threadId);
-  return currentThreadId === MAIN_THREAD_ID
-    ? message.ephemeralTopMsgId === undefined
-    : message.ephemeralTopMsgId === currentThreadId;
 }
 
 function deleteScheduledMessages<T extends GlobalState>(

@@ -84,7 +84,7 @@
   border-radius: var(--border-radius-default);
 }
 
-.messageInput, .limited {
+.limited {
   margin-bottom: 0.5rem;
 }
 
@@ -99,11 +99,11 @@
   margin-inline: -0.75rem; // Account for padding
   padding: 1rem;
 
-  background-color: var(--color-background-secondary);
-}
+  background-color: var(--color-background);
 
-.switcher {
-  margin-bottom: 0.25rem;
+  :global(html.theme-dark) & {
+    background-color: var(--color-background-secondary);
+  }
 }
 
 .switcherStarIcon {
@@ -111,8 +111,7 @@
   margin-inline-end: 0.125rem !important;
 }
 
-.bottomDescription,
-.description {
+.bottomDescription {
   margin-bottom: 0.5rem;
   margin-left: 1rem;
   font-size: 0.875rem;

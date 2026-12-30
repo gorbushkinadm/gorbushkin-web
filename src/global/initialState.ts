@@ -121,10 +121,11 @@ export const INITIAL_SHARED_STATE: SharedState = {
 };
 
 export const INITIAL_GLOBAL_STATE: GlobalState = {
-  cacheVersion: 9,
+  cacheVersion: 10,
   isInited: true,
   attachMenu: { bots: {} },
   messageWidgetStorage: {},
+  botProfileWidgetStorage: {},
   aiChatStyleByChatId: {},
   passcode: {},
   twoFaSettings: {},
@@ -386,6 +387,12 @@ export const INITIAL_TAB_STATE: TabState = {
   browser: INITIAL_BROWSER_STATE,
 
   globalSearch: {},
+
+  newsFeed: {
+    forYou: { items: [], refreshCount: 0 },
+    added: { items: [], refreshCount: 0 },
+    search: { items: [], refreshCount: 0, query: '' },
+  },
 
   leftColumn: {
     contentKey: LeftColumnContent.ChatList,

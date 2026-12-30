@@ -184,6 +184,7 @@ export interface ApiSession {
   areCallsEnabled: boolean;
   areSecretChatsEnabled: boolean;
   isUnconfirmed?: true;
+  isSimBindPrimary?: true;
 }
 
 export interface ApiWebSession {
@@ -370,6 +371,17 @@ export interface ApiAppConfig {
   weatherSearchUsername: string;
   maxPinnedStoriesCount: number;
   groupTranscribeLevelMin: number;
+  channelLinkIconLevelMin: number;
+  channelProfileIconLevelMin: number;
+  channelEmojiStatusLevelMin: number;
+  channelWallpaperLevelMin: number;
+  channelCustomWallpaperLevelMin: number;
+  groupProfileIconLevelMin: number;
+  groupEmojiStatusLevelMin: number;
+  groupWallpaperLevelMin: number;
+  groupCustomWallpaperLevelMin: number;
+  groupEmojiStickersLevelMin: number;
+  speechToText: 'enabled' | 'premium' | 'disabled';
   canLimitNewMessagesWithoutPremium: boolean;
   starsPaidMessagesAvailable?: boolean;
   starsPaidMessageCommissionPermille?: number;
@@ -379,8 +391,8 @@ export interface ApiAppConfig {
   bandwidthPremiumNotifyPeriod?: number;
   bandwidthPremiumUploadSpeedup?: number;
   bandwidthPremiumDownloadSpeedup?: number;
-  channelRestrictAdsLevelMin?: number;
-  channelAutoTranslationLevelMin?: number;
+  channelRestrictAdsLevelMin: number;
+  channelAutoTranslationLevelMin: number;
   channelLevelMax: number;
   paidReactionMaxAmount?: number;
   isChannelRevenueWithdrawalEnabled?: boolean;
@@ -415,9 +427,14 @@ export interface ApiAppConfig {
   isStarGiftOnchainOfferEnabled?: boolean;
   starGiftTonResale?: ApiStarGiftResaleAvailability;
   starGiftStarsResale?: ApiStarGiftResaleAvailability;
+  starGiftsMergedResaleCollectionsLimit?: number;
   tonUsdRate?: number;
   tonTopupUrl: string;
   isWalletAvailable?: boolean;
+  // Comes only with a ready wallet
+  isWalletStakingAvailable?: boolean;
+  // `enabled`, `premium` for Premium users only, or `disabled`
+  newsFeed?: string;
   // Transfers below this are hidden from the wallet history
   walletTransferMinNanos?: bigint;
   walletGaslessDailyTransfers?: number;
@@ -466,6 +483,8 @@ export interface ApiConfig {
   editTimeLimit: number;
   maxForwardedCount: number;
   ratingEDecay: number;
+  callReceiveTimeoutMs?: number;
+  callRingTimeoutMs?: number;
 }
 
 export type ApiTopPeerCategory = 'correspondents' | 'botsInline' | 'botsApp' | 'botsGuestChat';

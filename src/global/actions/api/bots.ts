@@ -307,7 +307,7 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
 
 addActionHandler('sendBotCommand', (global, actions, payload): ActionReturnType => {
   const {
-    command, chatId, threadId, botId,
+    command, chatId, threadId, botId, tabId = getCurrentTabId(),
   } = payload;
   const chat = selectChat(global, chatId);
   if (!chat) {
@@ -315,12 +315,17 @@ addActionHandler('sendBotCommand', (global, actions, payload): ActionReturnType 
   }
 
   const draftReplyInfo = selectDraft(global, chat.id, threadId)?.replyInfo;
+  const ephemeralCommand = draftReplyInfo?.type !== 'ephemeral'
+    ? resolveEphemeralCommand(global, { chat, commandText: command, botId }) : undefined;
+  if (ephemeralCommand === 'ambiguous') {
+    actions.showNotification({ message: { key: 'EphemeralCommandAmbiguous' }, tabId });
+    return;
+  }
+
   actions.resetDraftReplyInfo({ chatId, threadId });
   actions.clearWebPagePreview({ chatId, threadId });
 
   const lastMessageId = selectChatLastMessageId(global, chat.id);
-  const ephemeralCommand = draftReplyInfo?.type !== 'ephemeral'
-    ? resolveEphemeralCommand(global, { chat, commandText: command, botId }) : undefined;
   if (ephemeralCommand) {
     const receiver = selectUser(global, ephemeralCommand.botId);
     if (receiver) {
@@ -1352,6 +1357,12 @@ addActionHandler('requestBotUrlAuth', async (global, actions, payload): Promise<
   });
 
   if (!result) return;
+  // The button label may not match its URL, so it is confirmed like any hidden link, as in other clients
+  if (result.type === 'default') {
+    actions.openUrl({ url, tabId });
+    return;
+  }
+
   global = getGlobal();
   if (result.type !== 'request') {
     handleUrlAuthResult(global, { url, result }, tabId);

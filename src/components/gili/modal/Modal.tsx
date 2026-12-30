@@ -17,6 +17,7 @@ import captureKeyboardListeners from '../../../util/captureKeyboardListeners';
 import { waitForAnimationEnd } from '../../../util/cssAnimationEndListeners';
 import Deferred from '../../../util/Deferred';
 import { disableDirectTextInput, enableDirectTextInput } from '../../../util/directInputManager';
+import { showModalDialog } from '../../../util/modalDialogs';
 import { countOpenModal } from '../../../util/openModals';
 import animateToPictureInPicture from './animateToPictureInPicture';
 
@@ -52,6 +53,7 @@ export type ModalProps = {
   width?: ModalWidth;
   height?: ModalHeight;
   noBackdrop?: boolean;
+  noBackdropClose?: boolean;
   noLightDismiss?: boolean;
   noScrollable?: boolean;
   noContentInlinePadding?: boolean;
@@ -155,6 +157,7 @@ const Modal = ({
   width = 'regular',
   height = 'regular',
   noBackdrop,
+  noBackdropClose,
   noLightDismiss,
   noScrollable,
   noContentInlinePadding,
@@ -284,7 +287,7 @@ const Modal = ({
     if (isPictureInPicture) {
       dialogElement.show();
     } else {
-      dialogElement.showModal();
+      showModalDialog(dialogElement);
     }
   });
 
@@ -500,6 +503,7 @@ const Modal = ({
     if (
       event.target !== event.currentTarget
       || !isPressOutsideRef.current
+      || noBackdropClose
       || noLightDismiss
       || !isOpen
       || isClosing

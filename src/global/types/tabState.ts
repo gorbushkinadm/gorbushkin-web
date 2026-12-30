@@ -16,6 +16,8 @@ import type {
   ApiCollectibleInfo,
   ApiDialog,
   ApiEmojiStatusCollectible,
+  ApiFeedPosition,
+  ApiFeedRecommendation,
   ApiFormattedText,
   ApiGeoPoint,
   ApiGlobalMessageSearchType,
@@ -34,6 +36,7 @@ import type {
   ApiNotification,
   ApiPaymentFormRegular,
   ApiPaymentFormStars,
+  ApiPaymentSavedInfo,
   ApiPaymentStatus,
   ApiPhoneCall,
   ApiPostStatistics,
@@ -48,6 +51,7 @@ import type {
   ApiSavedGifts,
   ApiSavedStarGift,
   ApiSearchPostsFlood,
+  ApiSponsoredMessage,
   ApiSponsoredPeer,
   ApiStarGift,
   ApiStarGiftAttribute,
@@ -83,6 +87,7 @@ import type {
   ReplaceWalletError,
   SendTonTransferError,
   WalletBackupError,
+  WalletStakingError,
 } from '../../api/types';
 import type { ParsedCheckList } from '../../components/middle/composer/helpers/parseCheckList';
 import type { FoldersActions } from '../../hooks/reducers/useFoldersReducer';
@@ -223,6 +228,73 @@ export type MusicPickerGlobalResults = {
   isFullyLoaded?: boolean;
 };
 
+export type NewsFeedPageType = 'forYou' | 'added' | 'search';
+
+export type NewsFeedPageItem = SearchResultKey | 'interests';
+
+export type NewsFeedPage = {
+  items: NewsFeedPageItem[];
+  groupKeysByKey?: Record<SearchResultKey, SearchResultKey[]>;
+  isLoading?: boolean;
+  isLoaded?: boolean;
+  isEndReached?: boolean;
+  hasError?: boolean;
+  isRefreshFailed?: boolean;
+  isRefreshing?: boolean;
+  shouldRefreshAfterLoad?: boolean;
+  isOutdated?: boolean;
+  nextOffset?: ApiFeedPosition;
+  // Search asks for all results again with a growing limit, counted by what the server returned, hidden ones too
+  serverItemsCount?: number;
+  readMaxPosition?: ApiFeedPosition;
+  // When For You left the screen, by the local clock, kept until its return is handled
+  leftAt?: number;
+  recommendationByKey?: Record<SearchResultKey, ApiFeedRecommendation>;
+  ads?: NewsFeedAds;
+  refreshCount: number;
+};
+
+export type NewsFeedAdAnchor = {
+  key: SearchResultKey;
+  keyAbove?: SearchResultKey;
+};
+
+export type NewsFeedAds = {
+  messages: ApiSponsoredMessage[];
+  firstAfterPosts?: number;
+  postsBetween?: number;
+  anchorByRandomId?: Record<string, NewsFeedAdAnchor>;
+};
+
+export type NewsFeedQuickPreviewPost = {
+  page: NewsFeedPageType;
+  messageId: number;
+  groupMessageIds?: number[];
+};
+
+export type NewsFeedVisit = {
+  chatId: string;
+  messageIds: number[];
+  recommendation: ApiFeedRecommendation;
+};
+
+export type NewsFeedSettingsScreen = 'doNotTranslate';
+
+export type NewsFeedDismissalReason = 'channel' | 'similar';
+
+export type NewsFeedDismissal = {
+  chatId: string;
+  messageId: number;
+  // The dislike that hid the post, so a late answer to an earlier one leaves this card alone
+  ratingId: number;
+  messageIds: number[];
+  reason?: NewsFeedDismissalReason;
+  // A request for the card is still running, so it keeps its post until the answer
+  isPending?: boolean;
+  // The card was asked to leave while a request ran and leaves after it
+  isFinishing?: boolean;
+};
+
 export type TabState = {
   id: number;
   isBlurred?: boolean;
@@ -246,6 +318,8 @@ export type TabState = {
     profileTab?: ProfileTabType;
     forceScrollProfileTab?: boolean;
     isOwnProfile?: boolean;
+    // The bot whose profile widget the user closed, shown over its profile (widget-sandbox sdk-v1 §2.19)
+    closedBotProfileWidgetId?: string;
   };
   nextFoldersAction?: ReducerAction<FoldersActions>;
   shareFolderScreen?: {
@@ -321,6 +395,8 @@ export type TabState = {
 
   aboutAdsModal?: {
     randomId: string;
+    // News ads explain the ad platform instead of the channel's revenue sharing
+    isNews?: boolean;
     canReport?: boolean;
     sponsorInfo?: string;
     additionalInfo?: string;
@@ -352,7 +428,6 @@ export type TabState = {
   };
 
   resaleGifts: {
-    giftId?: string;
     gifts: ApiStarGift[];
     count: number;
     attributes?: ApiStarGiftAttribute[];
@@ -361,7 +436,9 @@ export type TabState = {
     attributesHash?: string;
     isLoading?: boolean;
     isAllLoaded?: boolean;
+    isLoadFailed?: true;
     filter: ResaleGiftsFilterOptions;
+    requestFilter?: ResaleGiftsFilterOptions;
     updateIteration: number;
   };
 
@@ -404,6 +481,23 @@ export type TabState = {
       nextOffsetRate?: number;
       foundIds: SearchResultKey[];
     }>>;
+  };
+
+  newsFeed: {
+    isOpen?: boolean;
+    forYou: NewsFeedPage;
+    added: NewsFeedPage;
+    search: NewsFeedPage & { query: string };
+    isChatFromFeedPending?: boolean;
+    openedFromFeedChatId?: string;
+    isChatAppearing?: boolean;
+    pendingChannelActionChatIds?: string[];
+    dismissals?: Record<SearchResultKey, NewsFeedDismissal>;
+    // The News Settings screen to open on, taken by the settings once they show it
+    settingsScreen?: NewsFeedSettingsScreen;
+    // Languages the translation prompt offers not to translate, kept while the feed is open
+    translationOffer?: string[];
+    visit?: NewsFeedVisit;
   };
 
   activeEmojiInteractions?: ActiveEmojiInteraction[];
@@ -486,6 +580,7 @@ export type TabState = {
     mediaIndex?: number;
     isAvatarView?: boolean;
     isSponsoredMessage?: boolean;
+    isNewsFeedPost?: boolean;
     standaloneMedia?: MediaViewerMedia[];
     pageMedia?: MediaViewerPageMedia;
     origin?: MediaViewerOrigin;
@@ -559,6 +654,7 @@ export type TabState = {
     status?: ApiPaymentStatus;
     shippingOptions?: ShippingOption[];
     requestId?: string;
+    validatedInfo?: ApiPaymentSavedInfo;
     form?: ApiPaymentFormRegular;
     stripeCredentials?: {
       type: string;
@@ -568,6 +664,7 @@ export type TabState = {
       type: string;
       token: string;
     };
+    newCardTitle?: string;
     webFormCredentials?: AnyLiteral;
     receipt?: ApiReceiptRegular;
     error?: {
@@ -676,6 +773,13 @@ export type TabState = {
     text: ApiFormattedText;
     files?: File[];
     filter?: ApiChatType[];
+  };
+
+  // The last press of Edit or Reply, which can repeat the target already in the composer
+  composerTargetRequest?: {
+    id: number;
+    type: 'edit' | 'reply';
+    messageList: MessageList;
   };
 
   requestedRichInputMedia?: {
@@ -803,6 +907,9 @@ export type TabState = {
     lastWaveTime: number;
     startX: number;
     startY: number;
+  };
+  newYearCelebration?: {
+    year: number;
   };
 
   urlAuth?: {
@@ -965,6 +1072,7 @@ export type TabState = {
     forPeerId: string;
     gifts?: ApiPremiumGiftCodeOption[];
     selectedResaleGift?: ApiStarGift;
+    isGiftMarket?: true;
     selectedGift?: ApiPremiumGiftCodeOption | ApiStarGift;
   };
   chatRefundModal?: {
@@ -1012,8 +1120,17 @@ export type TabState = {
 
   boostModal?: {
     chatId: string;
+    isFeaturesOnly?: true;
+    isOwner?: true;
+    lockedFeature?: 'stories' | 'autoTranslation';
+    booster?: {
+      peerId: string;
+      boosts: number;
+    };
     boostStatus?: ApiBoostsStatus;
     myBoosts?: ApiMyBoost[];
+    requestId?: number;
+    isApplyingBoost?: true;
   };
 
   boostStatistics?: {
@@ -1122,6 +1239,14 @@ export type TabState = {
     error?: SendTonTransferError;
   };
 
+  // The form's request to stake or unstake until the pool takes it; its record in the history follows it from then on
+  walletStaking?: {
+    status: 'pending' | 'queued' | 'error';
+    error?: WalletStakingError;
+    // Nanotons, the amount of a refused request, so the form shows the refusal only while it shows that amount
+    amount?: bigint;
+  };
+
   // Decrypted requests only live in the open tab, never in the persistent wallet cache
   walletTonConnect?: {
     status: 'pending' | 'ready' | 'done' | 'error';
@@ -1146,7 +1271,8 @@ export type TabState = {
       callId: string;
       botId: string;
       chatId: string;
-      messageId: number;
+      // Without it, the bot's profile widget calls
+      messageId?: number;
       call: ApiWidgetWalletCall;
     };
   };
@@ -1430,7 +1556,7 @@ export type TabState = {
   giftAuctionBidModal?: {
     auctionGiftId: string;
     peerId?: string;
-    message?: string;
+    message?: ApiFormattedText;
     shouldHideName?: boolean;
   };
 
@@ -1447,7 +1573,7 @@ export type TabState = {
     auctionGiftId: string;
     oldPeerId?: string;
     newPeerId?: string;
-    message?: string;
+    message?: ApiFormattedText;
     shouldHideName?: boolean;
   };
 
@@ -1488,6 +1614,7 @@ export type TabState = {
   quickPreview?: {
     chatId: string;
     threadId?: ThreadId;
+    newsFeedPost?: NewsFeedQuickPreviewPost;
   };
 
   isPasskeyModalOpen?: boolean;

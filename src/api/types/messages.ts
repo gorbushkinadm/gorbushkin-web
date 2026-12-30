@@ -6,6 +6,7 @@ import type {
   ApiWebDocument,
 } from './bots';
 import type { ApiChatAdminRights } from './chats';
+import type { ApiFeedAttribution, ApiFeedSurface } from './feed';
 import type { ApiInstantViewPage, ApiRichText } from './instantView';
 import type { ApiMessageAction } from './messageActions';
 import type { ApiAttachment, ApiPeerNotifySettings, ApiRestrictionReason } from './misc';
@@ -32,6 +33,9 @@ export type ApiMessageReadMetric = {
   activeTimeInViewMs: number;
   heightToViewportRatioPermille: number;
   seenRangeRatioPermille: number;
+  surface?: ApiFeedSurface;
+  attribution?: ApiFeedAttribution;
+  eventTime?: number;
 };
 
 export interface ApiPhotoSize extends ApiDimensions {
@@ -57,6 +61,7 @@ export interface ApiPhoto {
   sizes: ApiPhotoSize[];
   videoSizes?: ApiVideoSize[];
   blobUrl?: string;
+  webDocument?: ApiWebDocument;
   isSpoiler?: boolean;
 }
 
@@ -70,6 +75,7 @@ export interface ApiSticker {
   isVideo: boolean;
   width?: number;
   height?: number;
+  blobUrl?: string;
   thumbnail?: ApiThumbnail;
   previewPhotoSizes?: ApiPhotoSize[];
   hasEffect?: boolean;
@@ -181,6 +187,13 @@ export interface ApiDocument {
   previewBlobUrl?: string;
   innerMediaType?: 'photo' | 'video';
   mediaSize?: ApiDimensions & { fromDocumentAttribute?: boolean; fromPreload?: true };
+}
+
+// On-device speech model file (gzipped). `languages` are model codes, or `tinylid` and `silero-vad`
+export interface ApiTranscriptionModel {
+  documentId: string;
+  size: number;
+  languages: string[];
 }
 
 export interface ApiContact {
@@ -842,6 +855,7 @@ export interface ApiMessage {
   hasUnreadMention?: boolean;
   inlineButtons?: ApiKeyboardButtons;
   keyboardButtons?: ApiKeyboardButtons;
+  shouldForceReply?: boolean;
   keyboardPlaceholder?: string;
   isKeyboardSingleUse?: boolean;
   isKeyboardSelective?: boolean;
@@ -1133,6 +1147,7 @@ export type KeyboardButtonNoForwardsRequest = ApiKeyboardButton & {
 
 export type ApiKeyboardButtons = ApiKeyboardButton[][];
 export type ApiReplyKeyboard = {
+  shouldForceReply?: boolean;
   keyboardPlaceholder?: string;
   isKeyboardSingleUse?: boolean;
   isKeyboardSelective?: boolean;

@@ -1,4 +1,4 @@
-import type { ChatType, ContentSafeArea, RequestError, StorageCommit, ThemeParams, WidgetTheme, WidgetUser } from './sdk-policy';
+import type { ChatType, ContentSafeArea, RequestError, SafeAreaInset, StorageCommit, ThemeParams, WidgetSurface, WidgetTheme, WidgetUser } from './sdk-policy';
 import type { BubbleAction, Gesture } from './gesture-policy';
 import type { PaintLimitCode } from './paint-policy';
 export type NodeId = number;
@@ -265,6 +265,43 @@ export interface WidgetEvent {
  * `touch-action: none` (gesture-policy.ts); the engine's own never reach the widget. Everything else is ignored.
  */
 export declare const EVENT_TYPES: readonly string[];
+/**
+ * What the user does to the widget (as tweb): a press, its release, a click and the renderer's gestures made of them,
+ * and a pointer's move with a button down (a drag). Only these run whatever the CPU quota says (`isInput`). Every
+ * other event is the page's: load, toggle, an animation's, a transition's, and a pointer's hover and moves with no
+ * button down, which the page fires for a resting pointer too as the widget's content moves under it. The widget sets
+ * those off itself, so they wait for the quota (`lifecycle` in widgetSandbox.worker.ts).
+ */
+export declare const INPUT_EVENTS: ReadonlySet<string>;
+/** A pointer's moves: the renderer sends one a frame for each pointer. */
+export declare const MOVE_EVENTS: ReadonlySet<string>;
+export declare const isInput: (ev: {
+    type: string;
+    buttons?: number;
+}) => boolean;
+/**
+ * What the shim keeps an element's state by (`img.complete` and its natural size, `<details>`' `open`): an element's
+ * newest takes the place of the one that waits (as the page, which fires `toggle` once for what is queued and `load`
+ * for the src that finished), and only past MAX_DEFERRED_STATE elements is one dropped (cpu-budget.ts).
+ */
+export declare const STATE_EVENTS: ReadonlySet<string>;
+/**
+ * The item a full `lifecycle` queue drops for one of type `incoming`: the oldest of the first kind that waits
+ * (`eventDropRank`), or the incoming one (-1) when it is of a kind before all that wait; `typeOf` gives an item's
+ * event type, undefined for one that is not counted (`STATE_EVENTS`, which are never dropped).
+ */
+export declare function eventToDrop<T>(queue: readonly T[], typeOf: (item: T) => string | undefined, incoming: string): number;
+/**
+ * Takes the waiting moves of `input`'s pointer out of `queue`: the input says where the pointer is, they where it was.
+ * A click and a press's mouse events take the mouse events' moves too (not the mouse's pointer events), as a touch's
+ * compatibility `mousemove` is one.
+ */
+export declare function dropMovesOf<T>(queue: T[], eventOf: (item: T) => WidgetEvent | null, input: WidgetEvent): void;
+/**
+ * Takes the waiting hovers of `input`'s pointer out of `queue` and returns them, in order: they go before it. A click
+ * and a press's mouse events take the mouse's too, which a touch's compatibility events are.
+ */
+export declare function takeHoversOf<T>(queue: T[], eventOf: (item: T) => WidgetEvent | null, input: WidgetEvent): WidgetEvent[];
 export type HostToRenderer = {
     type: 'ops';
     ops: RenderOp[];
@@ -297,6 +334,23 @@ export type HostToRenderer = {
  | {
     type: 'safeArea';
     inset: ContentSafeArea;
+}
+/**
+ * The device's edges over the widget (docs/sdk-v1.md §2.17, §3.4): the renderer sets the `--tg-safe-area-inset-*`
+ * variables `safeAreaVariables` makes of it (0 until then, and always 0 in a bubble).
+ */
+ | {
+    type: 'deviceSafeArea';
+    inset: SafeAreaInset;
+}
+/**
+ * Where the widget is shown and, on a profile page, its whole area edge to edge (docs/sdk-v1.md §2.19, §3.4): the
+ * ranges of both safe-area layers and `--tg-viewport-height` follow it. A bubble until the host sends it.
+ */
+ | {
+    type: 'surface';
+    surface: WidgetSurface;
+    viewportHeight: number;
 }
 /** The runtime is gone (fatal) or paused: keep the last render, stop forwarding events and frames, show a badge with `reason`. */
  | {
@@ -450,13 +504,18 @@ export interface SandboxConfig {
     locale?: string;
     /** What the client draws over the widget (docs/sdk-v1.md §2.17), logical px; all 0 when absent. The shim checks it. */
     contentSafeArea?: ContentSafeArea;
+    /** The device's edges over the widget (docs/sdk-v1.md §2.17), logical px; all 0 when absent and in a bubble. The shim checks it. */
+    deviceSafeArea?: SafeAreaInset;
+    /** Where the widget is shown (`WidgetContext.surface`, docs/sdk-v1.md §2.19): `TelegramWidget.surface`; a message when absent. */
+    surface?: WidgetSurface;
     /** The widget profile the glue enforces (`PROFILE_VERSION`); the shim reports a mismatch with its own. */
     profile?: number;
     /** The client's preload of Web Storage (docs/sdk-v1.md §2.8), checked by the glue (`checkStorageCommit`). */
     storage?: StorageCommit;
     /**
      * The bot's two strings and where the widget is (docs/sdk-v1.md §2.13), checked by the glue: null for none; a
-     * forwarded copy (`isCopy`) gets no `chatData` and no `chatType`, and no `viewer` unless it may request (`canQuery`).
+     * forwarded copy (`isCopy`) gets no `chatData` and no `chatType`, and no `viewer` unless it may request (`canQuery`);
+     * a profile page (`surface`) gets no `chatType`.
      */
     chatData?: string | null;
     publicData?: string | null;
@@ -499,13 +558,16 @@ export declare const LIMIT_DEFAULTS: {
 /** Timer delays are clamped to this on every platform (24 h, like Telegram). */
 export declare const MAX_TIMER_DELAY_MS = 86400000;
 /**
- * Web only: the QuickJS wasm module imports its memory, and the glue hands it one
- * whose `maximum` is INITIAL + memoryLimitBytes. INITIAL mirrors the variant's
- * INITIAL_MEMORY (16 MB: static data, C stack and dlmalloc's first arena); the
- * runtime's heap may grow memoryLimitBytes beyond it. See src/host/worker.ts.
+ * Web only: the Nova wasm module imports its memory, and the glue hands it one of
+ * WASM_INITIAL_PAGES (the module's static data and stack, at least what
+ * nova/prebuilt/nova.wasm declares) whose `maximum` adds WASM_BOOT_BYTES, which
+ * compiling and evaluating the sandbox bundle takes and Rust's allocator keeps
+ * (about 21 MB), and twice memoryLimitBytes: the engine stops the widget's heap at
+ * the limit, the rest is the allocator's slack. See src/host/widgetSandbox.worker.ts.
  */
 export declare const WASM_PAGE_BYTES = 65536;
 export declare const WASM_INITIAL_PAGES: number;
+export declare const WASM_BOOT_BYTES: number;
 export type HostToWorker = {
     type: 'init';
     html: string;
@@ -528,6 +590,7 @@ export type HostToWorker = {
  | {
     type: 'hostCost';
     ms: number;
+    messages: number;
 }
 /** Pool: load the widget into a warmed worker (`config` is the real one). */
  | {
@@ -560,6 +623,11 @@ export type HostToWorker = {
  | {
     type: 'safeArea';
     inset: ContentSafeArea;
+}
+/** The shim's `deviceSafeArea` dispatch: `TelegramWidget.safeAreaInset` and `safeAreaChanged` (docs/sdk-v1.md §2.17). */
+ | {
+    type: 'deviceSafeArea';
+    inset: SafeAreaInset;
 } | {
     type: 'visibility';
     visible: boolean;

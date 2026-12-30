@@ -13,6 +13,7 @@ import type {
   ApiDisallowedGiftsSettings,
   ApiDocument,
   ApiEmojiStatusType,
+  ApiFeedPosition,
   ApiFormattedText,
   ApiGroupCall,
   ApiInputAiComposeTone,
@@ -28,6 +29,7 @@ import type {
   ApiNewMediaTodo,
   ApiNewPoll,
   ApiPhoneCall,
+  ApiPhoneCallDiscardReason,
   ApiPremiumGiftCodeOption,
   ApiPrivacyKey,
   ApiProfileTab,
@@ -740,6 +742,19 @@ export function buildInputPhoneCall({ id, accessHash }: ApiPhoneCall) {
   });
 }
 
+export function buildInputPhoneCallDiscardReason(reason: ApiPhoneCallDiscardReason) {
+  switch (reason) {
+    case 'missed':
+      return new GramJs.PhoneCallDiscardReasonMissed();
+    case 'busy':
+      return new GramJs.PhoneCallDiscardReasonBusy();
+    case 'disconnect':
+      return new GramJs.PhoneCallDiscardReasonDisconnect();
+    default:
+      return new GramJs.PhoneCallDiscardReasonHangup();
+  }
+}
+
 export function buildInputStorePaymentPurpose(
   purpose: ApiInputStorePaymentPurpose,
 ): GramJs.TypeInputStorePaymentPurpose {
@@ -1260,6 +1275,14 @@ export function buildInputProfileTab(profileTab: ApiProfileTab) {
       return _exhaustiveCheck;
     }
   }
+}
+
+export function buildInputFeedPosition(position: ApiFeedPosition) {
+  return new GramJs.FeedPosition({
+    date: position.date,
+    peer: buildPeer(position.chatId),
+    id: position.messageId,
+  });
 }
 
 export function buildInputWalletCardSticker({ address, coordinates }: ApiWalletCardSticker) {

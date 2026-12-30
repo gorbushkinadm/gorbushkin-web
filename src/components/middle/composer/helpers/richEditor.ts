@@ -64,6 +64,7 @@ import {
   MEDIA_NODE_NAME,
   TABLE_TITLE_NODE_NAME,
 } from '../../../../util/tiptap/constants';
+import { moveCaretOutsideMention } from '../../../../util/tiptap/extensions/mention';
 import {
   isRichMarkdownWebLink,
   parseRichMarkdownLink,
@@ -80,6 +81,7 @@ import { RichEditorCaption } from './richEditorCaption';
 import { RichEditorKeyboardShortcuts } from './richEditorKeyboardShortcuts';
 import { RichEditorMarkdown, RichEditorReverseMarkdown } from './richEditorMarkdown';
 import { RichEditorPullquote } from './richEditorPullquote';
+import { isRichEditorQuoteNode } from './richEditorQuote';
 import {
   buildRichEditorTableExtensions,
   RichEditorTableControlsExtension,
@@ -138,7 +140,6 @@ import RichEditorButton from '../RichEditorButton';
 import RichEditorButtonRow from '../RichEditorButtonRow';
 
 const CODE_BLOCK_TAB_SIZE = 2;
-const TOP_LEVEL_PARAGRAPH_DEPTH = 1;
 const BULLET_LIST_CHECKLIST_ATTR = 'checklist';
 const LIST_ITEM_CHECKBOX_ATTR = 'checkbox';
 const LIST_ITEM_CHECKED_ATTR = 'checked';
@@ -374,23 +375,8 @@ function buildRichEditorSchemaExtensions(
       strike: false,
       underline: false,
     }),
-    RichEditorCode.configure({
-      HTMLAttributes: {
-        class: styles.inlineCode,
-      },
-    }),
-    RichEditorLink.configure({
-      autolink: false,
-      linkOnPaste: false,
-      openOnClick: false,
-      protocols: ['tg', 'ton'],
-      HTMLAttributes: {
-        class: styles.textEntityLink,
-        dir: 'auto',
-        target: undefined,
-        rel: undefined,
-      },
-    }),
+    RichEditorInlineCode,
+    RichEditorTextLink,
     RichEditorStrike,
     buildRichEditorBlockquote(getIsRichInputExpanded).configure({
       HTMLAttributes: {
@@ -570,6 +556,11 @@ function getRichEditorPlaceholder(
 }
 
 function handleRichEditorKeyDown(view: EditorView, event: KeyboardEvent) {
+  // Every Enter handler after this one, including the browser's, gets a caret outside a mention
+  if (event.key === 'Enter' && !event.isComposing) {
+    moveCaretOutsideMention(view);
+  }
+
   const { $from } = view.state.selection;
   if (
     event.key !== 'Enter'
@@ -577,8 +568,9 @@ function handleRichEditorKeyDown(view: EditorView, event: KeyboardEvent) {
     || event.altKey
     || event.ctrlKey
     || event.metaKey
-    || $from.depth !== TOP_LEVEL_PARAGRAPH_DEPTH
     || $from.parent.type.name !== 'paragraph'
+    // A quote holds the same blocks as the input, so its lines are paragraphs too
+    || !($from.depth === 1 || isRichEditorQuoteNode($from.node(-1)))
   ) {
     return false;
   }
@@ -1067,13 +1059,17 @@ const RichEditorCodeBlock = CodeBlockLowlightExtension.extend({
   },
 });
 
-const RichEditorCode = CodeExtension.extend({
+export const RichEditorInlineCode = CodeExtension.extend({
   addKeyboardShortcuts() {
     return {};
   },
+}).configure({
+  HTMLAttributes: {
+    class: styles.inlineCode,
+  },
 });
 
-const RichEditorLink = LinkExtension.extend({
+export const RichEditorTextLink = LinkExtension.extend({
   parseMarkdown(token, helpers) {
     const markdown = parseRichMarkdownToken(token, false);
     if (!markdown || !isRichMarkdownWebLink(markdown)) {
@@ -1103,9 +1099,20 @@ const RichEditorLink = LinkExtension.extend({
       },
     })];
   },
+}).configure({
+  autolink: false,
+  linkOnPaste: false,
+  openOnClick: false,
+  protocols: ['tg', 'ton'],
+  HTMLAttributes: {
+    class: styles.textEntityLink,
+    dir: 'auto',
+    target: undefined,
+    rel: undefined,
+  },
 });
 
-const RichEditorStrike = StrikeExtension.extend({
+export const RichEditorStrike = StrikeExtension.extend({
   addKeyboardShortcuts() {
     return {};
   },
@@ -1129,7 +1136,7 @@ const RichEditorHeading = HeadingExtension.extend({
   },
 });
 
-const RichEditorUnderline = UnderlineExtension.extend({
+export const RichEditorUnderline = UnderlineExtension.extend({
   markdownTokenizer: {
     name: 'underline',
     level: 'inline',

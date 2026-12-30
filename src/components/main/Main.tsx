@@ -13,6 +13,7 @@ import type { TabState } from '../../global/types';
 
 import { BASE_EMOJI_KEYWORD_LANG, DEBUG, FOLDERS_POSITION_LEFT } from '../../config';
 import { requestNextMutation } from '../../lib/fasterdom/fasterdom';
+import { initGpuCanvas } from '../../lib/gpuCanvas/gpuCanvas';
 import {
   selectAreFoldersPresent,
   selectCanAnimateInterface,
@@ -23,6 +24,7 @@ import {
   selectIsCurrentUserPremium,
   selectIsForwardModalOpen,
   selectIsMediaViewerOpen,
+  selectIsNewsSettingsOpen,
   selectIsReactionPickerOpen,
   selectIsRightColumnShown,
   selectIsStoryViewerOpen,
@@ -99,6 +101,7 @@ import GiveawayModal from './premium/GiveawayModal.async';
 import PremiumMainModal from './premium/PremiumMainModal.async';
 import StarsGiftingPickerModal from './premium/StarsGiftingPickerModal.async';
 import ConfettiContainer from './visualEffects/ConfettiContainer';
+import NewYearEffects from './visualEffects/NewYearEffects';
 import WaveContainer from './visualEffects/WaveContainer';
 
 import './Main.scss';
@@ -291,6 +294,10 @@ const Main = ({
   }
 
   const lang = useLang();
+
+  useEffect(() => {
+    onFullyIdle(initGpuCanvas);
+  }, []);
 
   // Preload Calls bundle to initialize sounds for iOS
   useTimeout(() => {
@@ -652,7 +659,7 @@ const Main = ({
       shouldExtendChatWallpaper={!isMobile}
       withSnapshot
       browserColorMode={!IS_IOS || !isMobile ? undefined
-        : isMiddleColumnOpen && !isLeftColumnOpen && !isRightColumnOpen ? 'wallpaper' : 'surface'}
+        : chatId && !isLeftColumnOpen && !isRightColumnOpen ? 'wallpaper' : 'surface'}
     >
       {IS_TAURI && IS_MAC_OS && (
         <div className="tauri-drag-region" data-tauri-drag-region />
@@ -696,6 +703,7 @@ const Main = ({
       <DownloadManager />
       <ConfettiContainer />
       {IS_WAVE_TRANSFORM_SUPPORTED && <WaveContainer />}
+      <NewYearEffects />
       <PhoneCall isActive={isPhoneCallActive} />
       <UnreadCount isForAppBadge />
       <RatePhoneCallModal isOpen={isRatePhoneCallModalOpen} />
@@ -768,6 +776,7 @@ export default memo(withGlobal<OwnProps>(
       payment,
       limitReachedModal,
       deleteFolderDialogModal,
+      newsFeed,
     } = selectTabState(global);
 
     const selectedGiftAuction = selectTabSelectedGiftAuction(global);
@@ -788,7 +797,8 @@ export default memo(withGlobal<OwnProps>(
       currentUserId,
       hasCurrentUser: Boolean(selectUser(global, currentUserId!)),
       isLeftColumnOpen: isLeftColumnShown,
-      isMiddleColumnOpen: Boolean(chatId),
+      isMiddleColumnOpen: Boolean(chatId)
+        || Boolean(newsFeed.isOpen && !(isMobile && selectIsNewsSettingsOpen(global))),
       isRightColumnOpen: selectIsRightColumnShown(global, isMobile),
       isMediaViewerOpen: selectIsMediaViewerOpen(global),
       isStoryViewerOpen: selectIsStoryViewerOpen(global),

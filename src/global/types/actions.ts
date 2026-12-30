@@ -18,6 +18,8 @@ import type {
   ApiEmojiStatusCollectible,
   ApiEmojiStatusType,
   ApiExportedInvite,
+  ApiFeedPosition,
+  ApiFeedSourcesSettings,
   ApiFormattedText,
   ApiGeoPoint,
   ApiGlobalMessageSearchType,
@@ -45,6 +47,7 @@ import type {
   ApiPageListOrderedItem,
   ApiPaymentStatus,
   ApiPeer,
+  ApiPhoneCallDiscardReason,
   ApiPhoto,
   ApiPremiumGiftCodeOption,
   ApiPremiumSection,
@@ -84,6 +87,7 @@ import type {
   ApiVideo,
   ApiWalletCardSticker,
   ApiWalletGiftDeposit,
+  ApiWalletStakingOperation,
   ApiWidgetWalletCall,
   BotsPrivacyType,
   KeyboardButtonSuggestedMessage,
@@ -94,7 +98,7 @@ import type { ParsedCheckList } from '../../components/middle/composer/helpers/p
 import type { ApiCredentials } from '../../components/payment/PaymentModal';
 import type { FoldersActions } from '../../hooks/reducers/useFoldersReducer';
 import type { ReducerAction } from '../../hooks/useReducer';
-import type { P2pMessage } from '../../lib/vibecalls';
+import type { P2pMessage } from '../../lib/calls/p2p/messages';
 import type {
   AccountSettings,
   AttachmentCompression,
@@ -126,6 +130,7 @@ import type {
   ProfileTabType,
   RepeatMode,
   ResaleGiftsFilterOptions,
+  ResaleGiftsRecentSearch,
   RoundVideoMode,
   ScrollTargetPosition,
   SendMessageParams,
@@ -153,11 +158,20 @@ import type { MediaEditorSettings, MediaEditorStoryResult, StoryWidget } from '.
 import type { ClipboardTextFormat, MessageCopyRequest } from '../../types/messageCopy';
 import type { WebApp, WebAppMediaKind, WebAppOutboundEvent } from '../../types/webapp';
 import type { KeyboardShortcutId } from '../../util/keyboardShortcuts/registry';
+import type { SearchResultKey } from '../../util/keys/searchResultKey';
 import type { RegularLangFnParameters } from '../../util/localization';
 import type { DownloadableMedia } from '../helpers';
 import type { SharedState } from './sharedState';
 import type {
-  AiEditorContent, GiftWalletOperation, ReactionDeletionContext, TabState,
+  AiEditorContent,
+  GiftWalletOperation,
+  NewsFeedAdAnchor,
+  NewsFeedDismissalReason,
+  NewsFeedPageType,
+  NewsFeedQuickPreviewPost,
+  NewsFeedSettingsScreen,
+  ReactionDeletionContext,
+  TabState,
 } from './tabState';
 
 export type WithTabId = { tabId?: number };
@@ -430,11 +444,12 @@ export interface ActionPayloads {
     timestamp: number;
   } & WithTabId;
 
+  closeBotProfileWidget: WithTabId | undefined;
   toggleChatInfo: ({ force?: boolean } & WithTabId) | undefined;
   setIsUiReady: {
     uiReadyState: 0 | 1 | 2;
   } & WithTabId;
-  toggleLeftColumn: WithTabId | undefined;
+  toggleLeftColumn: ({ force?: boolean } & WithTabId) | undefined;
 
   addChatMembers: {
     chatId: string;
@@ -494,10 +509,12 @@ export interface ActionPayloads {
   } & WithTabId;
   joinChannel: {
     chatId: string;
+    isForNews?: boolean;
   } & WithTabId;
   leaveChannel: {
     chatId: string;
     shouldSkipOwnershipCheck?: boolean;
+    isFromNews?: boolean;
   } & WithTabId;
   leaveBasicGroup: {
     chatId: string;
@@ -544,6 +561,148 @@ export interface ActionPayloads {
   toggleSavedDialogPinned: {
     id: string;
   } & WithTabId;
+
+  // news feed
+  loadNewsFeed: {
+    page: NewsFeedPageType;
+    isRefresh?: boolean;
+    emptyBatchCount?: number;
+  } & WithTabId;
+  refreshNewsFeed: {
+    page: NewsFeedPageType;
+    isReload?: boolean;
+  } & WithTabId;
+  loadNewsFeedAds: {
+    page: 'forYou' | 'added';
+  } & WithTabId;
+  markNewsFeedAdSeen: {
+    page: 'forYou' | 'added';
+    randomId: string;
+    anchor: NewsFeedAdAnchor;
+  } & WithTabId;
+  setNewsFeedSearchQuery: {
+    query: string;
+  } & WithTabId;
+  loadNewsInterestCategories: undefined;
+  saveNewsInterests: {
+    categoryIds: number[];
+  } & WithTabId;
+  markNewsFeedRead: {
+    position: ApiFeedPosition;
+  } & WithTabId;
+  markNewsFeedSeen: {
+    keys: SearchResultKey[];
+  };
+  setNewsFeedForYouShown: {
+    isShown: boolean;
+  } & WithTabId;
+  markNewsFeedAllRead: WithTabId | undefined;
+  openNewsFeed: WithTabId | undefined;
+  closeNewsFeed: WithTabId | undefined;
+  openNewsFeedSettings: ({ screen?: NewsFeedSettingsScreen } & WithTabId) | undefined;
+  resetNewsFeedSettingsScreen: WithTabId | undefined;
+  setNewsFeedTranslationOffer: { languages?: string[] } & WithTabId;
+  setNewsFeedChatPending: {
+    isPending: boolean;
+  } & WithTabId;
+  finishNewsFeedChatAppearance: WithTabId | undefined;
+  openNewsFeedPost: {
+    page: NewsFeedPageType;
+    chatId: string;
+    messageId: number;
+    groupMessageIds?: number[];
+  } & WithTabId;
+  reportNewsFeedEvent: {
+    page: NewsFeedPageType;
+    chatId: string;
+    messageId: number;
+    action: 'open_post' | 'forward' | 'hide_channel';
+    // The server tracks forwards to chats itself
+    kind?: 'copy_link';
+  } & WithTabId;
+  markNewsFeedPostClick: {
+    page: NewsFeedPageType;
+    chatId: string;
+    messageId: number;
+    messageIds: number[];
+  };
+  reportFeedMessageEvent: {
+    chatId: string;
+    threadId?: ThreadId;
+    messageId: number;
+    action: 'open_link' | 'open_media' | 'open_iv' | 'open_channel';
+    kind?: string;
+    isPlayback?: boolean;
+  } & WithTabId;
+  reportFeedChannelRecommendationOpen: {
+    chatId: string;
+  };
+  reportFeedListView: {
+    chatId: string;
+    messageId: number;
+    durationMs: number;
+    eventTime: number;
+  };
+  rateNewsFeedPost: {
+    chatId: string;
+    messageId: number;
+    isLike: boolean;
+    // A dislike hides the post with its album from every page
+    groupMessageIds?: number[];
+  } & WithTabId;
+  toggleChannelNews: {
+    chatId: string;
+    isInNews: boolean;
+  } & WithTabId;
+  invalidateNewsFeedAdded: undefined;
+  loadNewsFeedSettings: {
+    shouldApplyView?: boolean;
+  } | undefined;
+  setNewsFeedSelectedTab: {
+    isAdded: boolean;
+  };
+  setNewsFeedExpanded: {
+    isExpanded: boolean;
+  };
+  saveNewsFeedSettings: {
+    interestIds?: number[];
+    forYou?: {
+      translateToLang?: string;
+      doNotTranslateLangs?: string[];
+    };
+    sources?: ApiFeedSourcesSettings;
+  } & WithTabId;
+  loadNewsHiddenChannels: {
+    isRefresh?: boolean;
+  } & WithTabId;
+  toggleNewsChannelHidden: {
+    chatId: string;
+    isHidden: boolean;
+  } & WithTabId;
+  dismissNewsFeedPost: {
+    chatId: string;
+    messageId: number;
+    groupMessageIds?: number[];
+  } & WithTabId;
+  saveNewsFeedTranslation: {
+    translateToLang?: string;
+    doNotTranslateLangs?: string[];
+    isAnswer?: boolean;
+  } & WithTabId;
+  undoNewsFeedDismissal: {
+    key: SearchResultKey;
+  } & WithTabId;
+  chooseNewsFeedDismissalReason: {
+    key: SearchResultKey;
+    reason: NewsFeedDismissalReason;
+  } & WithTabId;
+  finishNewsFeedDismissals: {
+    keys?: SearchResultKey[];
+  } & WithTabId;
+  translateNewsFeedPosts: {
+    posts: { chatId: string; messageId: number }[];
+    toLanguageCode: string;
+  };
 
   // global search
   setGlobalSearchQuery: {
@@ -734,6 +893,7 @@ export interface ActionPayloads {
   } & WithTabId;
   openAboutAdsModal: {
     randomId: string;
+    isNews?: boolean;
     canReport?: boolean;
     sponsorInfo?: string;
     additionalInfo?: string;
@@ -913,6 +1073,7 @@ export interface ActionPayloads {
     chatId: string;
     threadId?: ThreadId;
     isLocalOnly?: boolean;
+    shouldKeepText?: boolean;
     shouldKeepReply?: boolean;
     shouldKeepSuggestedPost?: boolean;
   };
@@ -1226,6 +1387,8 @@ export interface ActionPayloads {
     pollOption?: string;
     scrollTargetPosition?: ScrollTargetPosition;
     timestamp?: number;
+    isQuickPreview?: boolean;
+    newsFeedPost?: NewsFeedQuickPreviewPost;
   } & WithTabId;
   scrollMessageListToBottom: WithTabId | undefined;
 
@@ -1234,6 +1397,11 @@ export interface ActionPayloads {
     chatId: string;
     threadId: ThreadId;
   };
+  applyForceReply: {
+    chatId: string;
+    threadId: ThreadId;
+    messageId: number;
+  } & WithTabId;
   updateDraftSuggestedPostInfo: Partial<ApiInputSuggestedPostInfo> & WithTabId;
   resetDraftSuggestedPostInfo: WithTabId | undefined;
   initDraftFromSuggestedMessage: {
@@ -1609,7 +1777,8 @@ export interface ActionPayloads {
     callId: string;
     botId: string;
     chatId: string;
-    messageId: number;
+    // Without it, the bot's profile widget calls
+    messageId?: number;
     call: ApiWidgetWalletCall;
   } & WithTabId;
   respondWidgetWalletCall: {
@@ -1759,6 +1928,22 @@ export interface ActionPayloads {
     passcode?: string;
   } & WithTabId;
   clearWalletTransfer: WithTabId | undefined;
+  loadWalletStaking: undefined;
+  sendWalletStaking: {
+    operation: ApiWalletStakingOperation;
+    fromAddress: string;
+    // Nanotons. To stake: what goes into the stake, without the gas reserve. To unstake: what the pool pays out.
+    amount: bigint;
+    // The whole balance or the whole position
+    isAll?: boolean;
+    // The form told that the pool pays this request to unstake out after the round, in whole or in part
+    isPayoutDelayed?: boolean;
+    // The wallet shows the stake flying into its history, which takes the place of the notification
+    isAnimated?: boolean;
+    password?: string;
+    passcode?: string;
+  } & WithTabId;
+  clearWalletStaking: WithTabId | undefined;
   loadWalletGiftDeposit: {
     collectibleAddress: string;
   } & WithTabId;
@@ -1861,8 +2046,9 @@ export interface ActionPayloads {
   };
   scheduleMessageReadMetricsReport: {
     chatId: string;
+    threadId?: ThreadId;
     metrics: ApiMessageReadMetric[];
-  };
+  } & WithTabId;
   loadFactChecks: {
     chatId: string;
     ids: number[];
@@ -2301,9 +2487,9 @@ export interface ActionPayloads {
     userIds: string[];
   };
 
-  openBoostModal: {
-    chatId: string;
-  } & WithTabId;
+  openBoostModal: Omit<
+    NonNullable<TabState['boostModal']>, 'boostStatus' | 'myBoosts' | 'requestId' | 'isApplyingBoost'
+  > & WithTabId;
   closeBoostModal: WithTabId | undefined;
   openBoostStatistics: {
     chatId: string;
@@ -2313,6 +2499,7 @@ export interface ActionPayloads {
   applyBoost: {
     slots: number[];
     chatId: string;
+    onSuccess?: NoneToVoidFunction;
   } & WithTabId;
 
   openMonetizationStatistics: {
@@ -2330,6 +2517,8 @@ export interface ActionPayloads {
     mediaIndex?: number;
     isAvatarView?: boolean;
     isSponsoredMessage?: boolean;
+    // Media opened from a News post, which the ghost animation starts from
+    isNewsFeedPost?: boolean;
     origin: MediaViewerOrigin;
     withDynamicLoading?: boolean;
     timestamp?: number;
@@ -2473,7 +2662,18 @@ export interface ActionPayloads {
     userId: string;
   } & WithTabId;
   reportSpam: { chatId: string } & WithTabId;
+  reportNotSpam: { chatId: string } & WithTabId;
   loadFullUser: { userId: string; withPhotos?: boolean };
+  setBotProfileWidgetStorage: {
+    accountId: string;
+    botId: string;
+    values: Record<string, string>;
+  };
+  setBotProfileWidgetPublicData: {
+    botId: string;
+    publicData: string;
+    publicDataHash: string;
+  };
   openAddContactDialog: { userId?: string } & WithTabId;
   openNewContactDialog: WithTabId | undefined;
   closeNewContactDialog: WithTabId | undefined;
@@ -2933,6 +3133,7 @@ export interface ActionPayloads {
 
   // Settings
   loadAuthorizations: undefined;
+  loadSimBindState: undefined;
   terminateAuthorization: {
     hash: string;
   };
@@ -3046,6 +3247,10 @@ export interface ActionPayloads {
     startX: number;
     startY: number;
   } & WithTabId;
+  requestNewYear: {
+    year: number;
+  } & WithTabId;
+  closeNewYear: WithTabId | undefined;
 
   updateAttachmentSettings: {
     defaultAttachmentCompression?: AttachmentCompression;
@@ -3174,7 +3379,19 @@ export interface ActionPayloads {
     isVideo?: boolean;
   } & WithTabId;
   sendSignalingData: P2pMessage;
-  hangUp: ({ isPageUnload?: boolean } & WithTabId) | undefined;
+  hangUp: ({
+    isPageUnload?: boolean;
+    reason?: ApiPhoneCallDiscardReason;
+    callId?: string;
+  } & WithTabId) | undefined;
+  checkPhoneCallTimeout: undefined;
+  takeOverPhoneCall: ({
+    hasLostMasterRole?: boolean;
+  } & WithTabId) | undefined;
+  discardOrphanedPhoneCall: ({
+    isApiReady?: boolean;
+  } & WithTabId) | undefined;
+  releasePhoneCall: undefined;
   acceptCall: undefined;
   setCallRating: {
     rating: number;
@@ -3447,6 +3664,7 @@ export interface ActionPayloads {
   openQuickPreview: {
     id: string;
     threadId?: ThreadId;
+    newsFeedPost?: NewsFeedQuickPreviewPost;
   } & WithTabId;
   closeQuickPreview: WithTabId | undefined;
 
@@ -3504,10 +3722,9 @@ export interface ActionPayloads {
   updateCraftGiftsFilter: {
     filter: ResaleGiftsFilterOptions;
   } & WithTabId;
-  loadResaleGifts: {
-    giftId: string;
+  loadResaleGifts: ({
     shouldRefresh?: boolean;
-  } & WithTabId;
+  } & WithTabId) | undefined;
   resetResaleGifts: WithTabId | undefined;
   loadDefaultTopicIcons: undefined;
   loadPremiumStickers: undefined;
@@ -3516,7 +3733,12 @@ export interface ActionPayloads {
     forUserId: string;
     selectedGift?: ApiStarGift;
     selectedResaleGift?: ApiStarGift;
+    isGiftMarket?: true;
   } & WithTabId;
+  openGiftMarket: WithTabId | undefined;
+  addRecentResaleGiftSearch: {
+    search: ResaleGiftsRecentSearch;
+  };
   closeGiftModal: WithTabId | undefined;
   setGiftModalSelectedGift: {
     gift: ApiPremiumGiftCodeOption | ApiStarGift | undefined;
@@ -3707,7 +3929,7 @@ export interface ActionPayloads {
   openGiftAuctionBidModal: {
     auctionGiftId: string;
     peerId?: string;
-    message?: string;
+    message?: ApiFormattedText;
     shouldHideName?: boolean;
   } & WithTabId;
   closeGiftAuctionBidModal: WithTabId | undefined;
@@ -3721,7 +3943,7 @@ export interface ActionPayloads {
     auctionGiftId: string;
     oldPeerId: string;
     newPeerId: string;
-    message?: string;
+    message?: ApiFormattedText;
     shouldHideName?: boolean;
   } & WithTabId;
   closeGiftAuctionChangeRecipientModal: WithTabId | undefined;

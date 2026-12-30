@@ -2,7 +2,7 @@ import type { TonAddress } from './address';
 import type { Cell } from './cell';
 
 import { bufferToBase64 } from '../../util/encoding/buffer';
-import { formatAddress } from './address';
+import { formatAddress, toRawAddress } from './address';
 import { parseBoc, serializeBoc } from './boc';
 import { Builder } from './cell';
 import { signEd25519 } from './ed25519';
@@ -46,7 +46,12 @@ const SEND_ALL_MODE = SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS;
 const TEXT_COMMENT_OPCODE = 0;
 // TEP-62 `transfer`
 const NFT_TRANSFER_OPCODE = 0x5fcc3d14;
+const JETTON_TRANSFER_OPCODE = 0x0f8a7ea5;
+// TEP-74 `burn`
+const JETTON_BURN_OPCODE = 0x595f07bc;
 const QUERY_ID_BITS = 64;
+// `addr_none$00`
+const ADDRESS_NONE_TAG = 0;
 // `addr_std$10`
 const ADDRESS_STD_TAG = 2;
 const ADDRESS_TAG_BITS = 2;
@@ -360,7 +365,84 @@ export async function buildNftTransferPayload({
 
 // Reads a TEP-62 `transfer` up to `forward_amount`; addresses are returned in the raw form
 export function parseNftTransferPayload(cell: Cell) {
-  const { bits } = cell;
+  const { readUint, readAddress, readCoins } = createCellReader(cell);
+
+  try {
+    if (readUint(UINT32_BITS) !== BigInt(NFT_TRANSFER_OPCODE)) return undefined;
+
+    readUint(QUERY_ID_BITS);
+
+    const newOwner = readAddress();
+    const responseDestination = readAddress();
+    if (!newOwner || !responseDestination) return undefined;
+
+    // `custom_payload:(Maybe ^Cell)` takes one bit here, the cell itself is a ref
+    readUint(1);
+
+    const forwardAmount = readCoins();
+
+    return { newOwner, responseDestination, forwardAmount };
+  } catch {
+    return undefined;
+  }
+}
+
+// Reads a TEP-74 `burn` up to `response_destination`, which is returned in the raw form, or as `undefined` for
+// `addr_none`
+export function parseJettonBurnPayload(cell: Cell) {
+  const { readUint, readAddress, readCoins } = createCellReader(cell);
+
+  try {
+    if (readUint(UINT32_BITS) !== BigInt(JETTON_BURN_OPCODE)) return undefined;
+
+    readUint(QUERY_ID_BITS);
+
+    const amount = readCoins();
+    const responseDestination = readAddress();
+
+    return { amount, responseDestination };
+  } catch {
+    return undefined;
+  }
+}
+
+// A known but truncated operation must not fall back to an opaque contract call
+export function parseTonConnectAsset(cell: Cell) {
+  if (cell.bits.length < UINT32_BITS) return undefined;
+
+  const { readUint, readAddress, readCoins, readTail } = createCellReader(cell);
+  const opcode = Number(readUint(UINT32_BITS));
+  if (opcode !== NFT_TRANSFER_OPCODE && opcode !== JETTON_TRANSFER_OPCODE && opcode !== JETTON_BURN_OPCODE) {
+    return undefined;
+  }
+
+  readUint(QUERY_ID_BITS);
+  const amount = opcode === NFT_TRANSFER_OPCODE ? undefined : readCoins().toString();
+  const isBurn = opcode === JETTON_BURN_OPCODE;
+  const recipient = isBurn ? undefined : readAddress();
+  if (!isBurn && (!recipient || !toRawAddress(recipient))) throw new Error('Invalid asset recipient');
+
+  const responseDestination = readAddress();
+  // Some jetton wallets end a burn at `response_destination` without the empty `custom_payload` flag
+  const customRefs = isBurn && !readTail(0).bits.length ? 0 : Number(readUint(1));
+  const forwardAmount = isBurn ? undefined : readCoins().toString();
+  const isByRef = !isBurn && Boolean(readUint(1));
+  const tail = readTail(customRefs);
+  if ((isBurn || isByRef) && (tail.bits.length || tail.refs.length !== Number(isByRef))) {
+    throw new Error('Invalid asset payload');
+  }
+
+  const type = isBurn ? 'jettonBurn' as const
+    : opcode === NFT_TRANSFER_OPCODE ? 'nftTransfer' as const : 'jettonTransfer' as const;
+
+  return {
+    type, amount, recipient, responseDestination, forwardAmount,
+    forwardPayload: isBurn ? undefined : isByRef ? tail.refs[0] : tail,
+  };
+}
+
+// Reads the bits of a cell in order; a read past the end or an unsupported address throws
+function createCellReader({ bits, refs }: Cell) {
   let offset = 0;
 
   function readUint(bitCount: number) {
@@ -377,9 +459,12 @@ export function parseNftTransferPayload(cell: Cell) {
     return value;
   }
 
-  // `addr_std$10` without anycast
+  // `addr_std$10` without anycast, or `addr_none$00` as `undefined`
   function readAddress() {
-    if (readUint(ADDRESS_TAG_BITS) !== BigInt(ADDRESS_STD_TAG) || readUint(1) !== 0n) {
+    const tag = readUint(ADDRESS_TAG_BITS);
+    if (tag === BigInt(ADDRESS_NONE_TAG)) return undefined;
+
+    if (tag !== BigInt(ADDRESS_STD_TAG) || readUint(1) !== 0n) {
       throw new Error('Unsupported address');
     }
 
@@ -389,23 +474,17 @@ export function parseNftTransferPayload(cell: Cell) {
     return `${workchain}:${hash}`;
   }
 
-  try {
-    if (readUint(UINT32_BITS) !== BigInt(NFT_TRANSFER_OPCODE)) return undefined;
-
-    readUint(QUERY_ID_BITS);
-
-    const newOwner = readAddress();
-    const responseDestination = readAddress();
-
-    // `custom_payload:(Maybe ^Cell)` takes one bit here, the cell itself is a ref
-    readUint(1);
-
-    const forwardAmount = readUint(Number(readUint(COINS_LENGTH_BITS)) * UINT8_BITS);
-
-    return { newOwner, responseDestination, forwardAmount };
-  } catch {
-    return undefined;
+  // `VarUInteger 16`
+  function readCoins() {
+    return readUint(Number(readUint(COINS_LENGTH_BITS)) * UINT8_BITS);
   }
+
+  function readTail(usedRefs: number) {
+    if (usedRefs > refs.length) throw new Error('Cell refs underflow');
+    return { bits: bits.slice(offset), refs: refs.slice(usedRefs) };
+  }
+
+  return { readUint, readAddress, readCoins, readTail };
 }
 
 export async function buildSignedKeyRotation({

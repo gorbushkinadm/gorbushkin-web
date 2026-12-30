@@ -7,6 +7,7 @@ import type {
   ApiKeyboardButton,
   ApiMessage,
   ApiPhoto,
+  ApiSticker,
   ApiTonAmount,
   ApiTypeCurrencyAmount,
   ApiVideo,
@@ -42,9 +43,8 @@ import { areDeepEqual } from '../util/areDeepEqual';
 import { MAIN_IDB_STORE } from '../util/browser/idb';
 import { isUserId } from '../util/entities/ids';
 import { getOrderedIds } from '../util/folderManager';
-import {
-  compact, omit, pick, pickTruthy, unique,
-} from '../util/iteratees';
+import { compact, omit, omitUndefined, pick, pickTruthy, unique } from '../util/iteratees';
+import { isLocalMessageId } from '../util/keys/messageKey';
 import { ACCOUNT_SLOT, getGlobalStateCacheKey, GLOBAL_STATE_CACHE_KEY } from '../util/multiaccount';
 import { parseJsonWithBigInt, stringifyJsonWithBigInt } from '../util/numbers';
 import { getDek, writeGlobalsVaultForSlot } from '../util/passcode';
@@ -72,7 +72,6 @@ import {
   selectFullWebPageFromMessage,
   selectMessageAlbum,
   selectTopics,
-  selectTopicsInfo,
   selectViewportIds,
   selectVisibleUsers,
   selectWalletTransactions,
@@ -218,7 +217,8 @@ export function setupCaching() {
   if (isCaching) return;
 
   isCaching = true;
-  unsubscribeFromBeforeUnload = onBeforeUnload(updateCacheForced, true);
+  // Actions dispatched by the callbacks before it start in a microtask
+  unsubscribeFromBeforeUnload = onBeforeUnload(() => queueMicrotask(updateCacheForced), true);
   window.addEventListener('blur', updateCacheForced);
   addCallback(updateCacheThrottled);
 }
@@ -242,8 +242,11 @@ async function readCache(initialState: GlobalState): Promise<GlobalState> {
   const cachedFromLocalStorage = json ? parseJsonWithBigInt<GlobalState>(json) : undefined;
   if (cachedFromLocalStorage) localStorage.removeItem(GLOBAL_STATE_CACHE_KEY);
 
-  let cached = cachedFromLocalStorage || await loadCachedGlobal();
-  const cachedSharedState = await loadCachedSharedState();
+  const [cachedGlobal, cachedSharedState] = await Promise.all([
+    cachedFromLocalStorage || loadCachedGlobal(),
+    loadCachedSharedState(),
+  ]);
+  let cached = cachedGlobal;
   const cachedAccountThemes = (cached as any)?.settings?.themes as (
     Partial<Record<ThemeKey, IThemeSettings>> | undefined
   );
@@ -440,6 +443,13 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
   delete untypedCached.push;
 
   cached.messageWidgetStorage ||= {};
+  // Saved before local ids were left out of the cache
+  Object.values(cached.messageWidgetStorage).forEach((byId) => {
+    Object.keys(byId).forEach((messageId) => {
+      if (isLocalMessageId(Number(messageId))) delete byId[Number(messageId)];
+    });
+  });
+  cached.botProfileWidgetStorage ||= {};
   cached.aiChatStyleByChatId ||= {};
   Object.values(cached.chats.fullInfoById).forEach((fullInfo) => {
     fullInfo.isCache = true;
@@ -577,6 +587,16 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
     cached.cacheVersion = 9;
   }
 
+  if (cached.cacheVersion < 10) {
+    cached.appConfig = { ...initialState.appConfig, ...cached.appConfig };
+    if (cached.peerColors) {
+      // The server answers a matching hash with `NotModified`, which would leave the options without their levels
+      cached.peerColors.generalHash = undefined;
+      cached.peerColors.profileHash = undefined;
+    }
+    cached.cacheVersion = 10;
+  }
+
   if (!cached.auth) {
     cached.auth = initialState.auth;
     cached.auth.rememberMe = untypedCached.authRememberMe;
@@ -610,7 +630,8 @@ function clearCachedDraftLocalFlags(cached: GlobalState) {
   Object.values(cached.messages.byChatId).forEach(({ threadsById }) => {
     Object.values(threadsById).forEach(({ localState }) => {
       const { draft } = localState;
-      if (!draft) return;
+      // Drafts of ephemeral replies exist only here, and losing one could make its text public
+      if (!draft || draft.replyInfo?.type === 'ephemeral') return;
 
       draft.isLocal = undefined;
     });
@@ -688,6 +709,7 @@ function reduceGlobal<T extends GlobalState>(global: T) {
       'trustedBotIds',
       'recentlyFoundChatIds',
       'recentlyFoundSettingIds',
+      'recentResaleGiftSearches',
       'peerColors',
       'savedReactionTags',
       'timezones',
@@ -704,6 +726,7 @@ function reduceGlobal<T extends GlobalState>(global: T) {
     chats: reduceChats(global),
     messages: reduceMessages(global),
     messageWidgetStorage: reduceMessageWidgetStorage(global),
+    botProfileWidgetStorage: reduceBotProfileWidgetStorage(global),
     settings: reduceSettings(global),
     chatFolders: reduceChatFolders(global),
     groupCalls: reduceGroupCalls(global),
@@ -742,12 +765,21 @@ function reduceSharedState(sharedState: SharedState): SharedState {
   };
 }
 
+// A cleared local area leaves its bot's key behind
+function reduceBotProfileWidgetStorage(global: GlobalState): GlobalState['botProfileWidgetStorage'] {
+  return Object.fromEntries(
+    Object.entries(global.botProfileWidgetStorage).filter(([, local]) => Object.keys(local).length),
+  );
+}
+
 function reduceMessageWidgetStorage(global: GlobalState): GlobalState['messageWidgetStorage'] {
   const result: GlobalState['messageWidgetStorage'] = {};
   Object.entries(global.messageWidgetStorage).forEach(([chatId, byId]) => {
     Object.entries(byId).forEach(([messageId, {
       senderId, threadId, storage: { local }, lastSeenAt, height, resizeAnchor,
     }]) => {
+      // Local ids start again after a reload: another widget's message would read this one's record
+      if (isLocalMessageId(Number(messageId))) return;
       const hasLocal = Boolean(local && Object.keys(local).length);
       const isLoaded = Boolean(global.messages.byChatId[chatId]?.byId[Number(messageId)]);
       if (!hasLocal && (!height || !isLoaded)) return;
@@ -925,7 +957,7 @@ function reduceChats<T extends GlobalState>(global: T): GlobalState['chats'] {
       all: pickTruthy(global.chats.lastMessageIds.all || {}, idsToSave),
       saved: global.chats.lastMessageIds.saved,
     },
-    topicsInfoById: reduceTopicsInfo(global.chats.topicsInfoById, currentChatIds),
+    topicsInfoById: reduceTopicsInfo(global.chats.topicsInfoById, idsToSave),
   };
 }
 
@@ -966,6 +998,7 @@ function reduceMessages<T extends GlobalState>(global: T): GlobalState['messages
     ...forumPanelChatIds,
     ...getOrderedIds(ALL_FOLDER_ID) || [],
     ...getOrderedIds(ARCHIVED_FOLDER_ID)?.slice(0, GLOBAL_STATE_CACHE_ARCHIVED_CHAT_LIST_LIMIT) || [],
+    ...Object.keys(global.chats.topicsInfoById), // Unread counters of topics are stored in their threads
     ...Object.entries(global.messages.byChatId)
       .filter(([, { ephemeralById }]) => Object.keys(ephemeralById).length)
       .map(([chatId]) => chatId),
@@ -994,14 +1027,14 @@ function reduceMessages<T extends GlobalState>(global: T): GlobalState['messages
 
     const chatLastMessageId = selectChatLastMessageId(global, chatId);
 
-    const topicsInfo = selectTopicsInfo(global, chatId);
+    const topics = selectTopics(global, chatId);
+    const topicIds = Object.values(topics || {}).map(({ id }) => id);
     const openedThreadIds = Array.from(openedChatThreadIds[chatId] || []);
     const commentThreadIds = Object.values(global.messages.byChatId[chatId].threadsById || {})
       .map(({ threadInfo }) => (threadInfo?.isCommentsInfo ? threadInfo?.originMessageId : undefined))
       .filter(Boolean);
-    const threadIds = unique(openedThreadIds.concat(commentThreadIds, topicsInfo?.listedTopicIds || []));
+    const threadIds = unique(openedThreadIds.concat(commentThreadIds, topicIds));
 
-    const topics = selectTopics(global, chatId);
     const threadsToSave = pickTruthy(current.threadsById, [MAIN_THREAD_ID, ...threadIds]);
 
     const viewportIdsToSave = unique(Object.values(threadsToSave)
@@ -1113,17 +1146,18 @@ function omitLocalPaidReactions(message: ApiMessage): ApiMessage {
 
 function omitLocalMedia(message: ApiMessage): ApiMessage {
   const {
-    photo, video, document,
+    photo, video, sticker, document,
   } = message.content;
 
   return {
     ...message,
-    content: {
+    content: omitUndefined({
       ...message.content,
       photo: photo && omitLocalPhoto(photo),
       video: video && omitLocalVideo(video),
+      sticker: sticker && omitLocalSticker(sticker),
       document: document && omitLocalDocument(document),
-    },
+    }),
     previousLocalId: undefined,
   };
 }
@@ -1141,6 +1175,13 @@ function omitLocalVideo(video: ApiVideo): ApiVideo {
     blobUrl: undefined,
     previewBlobUrl: undefined,
     editPreview: undefined,
+  };
+}
+
+function omitLocalSticker(sticker: ApiSticker): ApiSticker {
+  return {
+    ...sticker,
+    blobUrl: undefined,
   };
 }
 
@@ -1199,6 +1240,7 @@ function reduceWallet<T extends GlobalState>(global: T): GlobalState['wallet'] {
     savedWallets: wallet.savedWallets,
     // Kept to be saved after a reload
     cardDraft: wallet.cardDraft,
+    staking: wallet.staking,
     // Sent transfers are kept with their hash and seqno, and transfers without an answer with their body hashes. A
     // transfer that did not reach the server is not kept. The history cursor is reset to the stale marker.
     // The chat card of a pending transfer is not cached, and after a reload its local id can go to another message

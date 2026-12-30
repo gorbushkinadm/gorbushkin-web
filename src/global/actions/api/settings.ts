@@ -38,7 +38,7 @@ import {
 } from '../../reducers';
 import { updateTabState } from '../../reducers/tabs';
 import {
-  selectChat, selectCurrentMessageList, selectIsCurrentUserFrozen,
+  selectChat, selectCurrentMessageList, selectIsCurrentUserFrozen, selectIsNewsFeedAvailable,
   selectLanguageCode,
   selectTabState, selectUser,
 } from '../../selectors';
@@ -825,7 +825,7 @@ addActionHandler('loadAppConfig', async (global, actions, payload): Promise<void
   setGlobal(global);
 });
 
-addActionHandler('loadConfig', async (global): Promise<void> => {
+addActionHandler('loadConfig', async (global, actions): Promise<void> => {
   const config = await callApi('fetchConfig');
   if (!config) return;
 
@@ -841,6 +841,7 @@ addActionHandler('loadConfig', async (global): Promise<void> => {
     config,
   };
   setGlobal(global);
+  if ('checkPhoneCallTimeout' in actions) actions.checkPhoneCallTimeout();
 });
 
 addActionHandler('loadPromoData', async (global): Promise<void> => {
@@ -1211,7 +1212,7 @@ addActionHandler('deletePasskey', async (global, actions, payload): Promise<void
 addActionHandler('loadNestedSettingsData', async (global): Promise<void> => {
   const {
     loadPasswordInfo, loadAuthorizations, loadBlockedUsers, loadWebAuthorizations, loadPasskeys, loadDefaultHistoryTtl,
-    loadGlobalPrivacySettings,
+    loadGlobalPrivacySettings, loadNewsFeedSettings, loadNewsInterestCategories, loadNewsHiddenChannels,
   } = getPromiseActions();
 
   const requests = [loadPasswordInfo(), loadAuthorizations()];
@@ -1220,6 +1221,12 @@ addActionHandler('loadNestedSettingsData', async (global): Promise<void> => {
       loadBlockedUsers(), loadWebAuthorizations(), loadPasskeys(), loadDefaultHistoryTtl(),
       loadGlobalPrivacySettings(),
     );
+
+    if (selectIsNewsFeedAvailable(global)) {
+      requests.push(
+        loadNewsFeedSettings(), loadNewsInterestCategories(), loadNewsHiddenChannels({ isRefresh: true }),
+      );
+    }
   }
 
   await Promise.all(requests);

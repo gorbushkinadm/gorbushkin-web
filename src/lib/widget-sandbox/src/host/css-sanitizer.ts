@@ -16,9 +16,10 @@
 //     they get the same check; var()/env()/attr() inside them is rejected
 //     because the substituted value cannot be checked statically.
 //   - env(): the engine's own values never reach the renderer. A safe-area inset
-//     becomes the root variable the renderer sets (`env(safe-area-inset-bottom,
-//     8px)` → `var(--tg-content-safe-area-inset-bottom, 8px)`, docs/sdk-v1.md
-//     §2.17); another name resolves to its fallback, or drops the declaration.
+//     becomes the sum of the two root variables the renderer sets, the device's
+//     edges and the client's chrome (`env(safe-area-inset-bottom, 8px)` →
+//     `calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom,8px))`,
+//     docs/sdk-v1.md §2.17); another name resolves to its fallback, or drops the declaration.
 //   - the widget profile (packages/core/profile.json, docs/profile-v1.md): only
 //     its properties, functions, units, pseudo-classes, at-rules and media
 //     features pass; `@supports` is decided here from the profile; nested rules
@@ -28,12 +29,12 @@
 //     or `url-blocked`.
 
 import * as csstree from './css-tree';
-import { checkUrl, type UrlKind } from './url-policy';
+import { checkUrl, collectImages, noteImages, type UrlKind } from './url-policy';
 import { PROFILE_TABLES } from '../shared/profile-tables';
 import { SAFE_AREA_ENV_VARIABLES } from '../shared/sdk-policy';
 import {
   cssFunctionInProfile, cssPropertyInProfile, cssPseudoClassInProfile, cssPseudoElementInProfile, cssUnitInProfile,
-  fontShorthandFamilyStart, isGenericFont, supportsCondition,
+  fontShorthandFamilyStart, isGenericFont, supportsCondition, CSS_MAX_NESTING,
 } from '../shared/css-supports';
 
 export type Diag = (kind: string, detail: string) => void;
@@ -124,6 +125,28 @@ const SUBSTITUTION_NAMES = new Set(['var', 'env', 'attr']);
 const URL_FUNCTIONS = new Set(['image-set', '-webkit-image-set', 'image', 'src', 'cross-fade', '-webkit-cross-fade']);
 const SUBSTITUTION_FUNCTIONS = new Set(['var', 'env', 'attr']);
 const FORBIDDEN_PROPERTIES = new Set(['behavior', '-moz-binding']);
+/**
+ * Functions a value never keeps, whatever the profile says (local patch, NOTICE.md): `counters()` draws its separator
+ * once per nesting level on every box, text quadratic in the depth that no text budget sees.
+ */
+const DROPPED_FUNCTIONS = new Set(['counters']);
+/** Each `drop-shadow()` shadows everything drawn before it, so raster time doubles with every one (local patch, NOTICE.md). */
+const MAX_DROP_SHADOWS = 2;
+/**
+ * `var()` in one value, counted after `env()` became two of them: a custom property holding one reference can only
+ * chain, while two let eight levels expand to 65,536 copies (local patch, NOTICE.md).
+ */
+const MAX_CUSTOM_PROPERTY_VARS = 1;
+const MAX_DECLARATION_VARS = 8;
+/**
+ * Properties whose strings and `attr()` / `counter()` text are drawn on every box they apply to, while the text budget
+ * charges a rule once: bounded per declaration, and never fed through `var()` (local patch, NOTICE.md).
+ */
+const DRAWN_TEXT_PROPERTIES = new Set(['content', 'quotes', 'list-style', 'list-style-type', 'text-overflow']);
+const MAX_DRAWN_STRING = 128;
+const MAX_DRAWN_FUNCTIONS = 4;
+/** Combinators in one selector, and none inside `:is()`, `:not()` or `:nth-child(… of …)`: nested ones match combinatorially (local patch, NOTICE.md). */
+const MAX_SELECTOR_COMBINATORS = 15;
 
 /** Secondary check for at-rule preludes css-tree left unparsed (new syntax). */
 const SAFE_RAW_PRELUDE = /^[\w\s\-.,:()<>=%/*+!#]*$/;
@@ -174,15 +197,13 @@ function valueIsSafe(value: csstree.CssNode, urlKind: UrlKind, diag: Diag, where
           diag('profile', `${where}: ${envLabel(node)}`);
           return;
         }
-        if (env !== 'var') {
-          // Another name: its fallback takes the function's place, checked here as light-dark()'s branch is.
-          diag('profile', `${where}: ${envLabel(node)} → its fallback`);
-          const repl = new csstree.List<csstree.CssNode>().fromArray(env);
-          csstree.walk({ type: 'Value', children: repl } as csstree.Value, visitor);
-          list.replace(item, repl);
-          return csstree.walk.skip;
-        }
-        // A safe-area inset is now var(--tg-content-safe-area-inset-…[, fallback]): checked below as a var().
+        if (env.kind === 'fallback') diag('profile', `${where}: ${envLabel(node)} → its fallback`);
+        // Another name: its fallback takes the function's place; a safe-area inset: the sum of the two layers, its
+        // fallback inside the second var(). Either is checked here, as light-dark()'s branch is.
+        const repl = new csstree.List<csstree.CssNode>().fromArray(env.nodes);
+        csstree.walk({ type: 'Value', children: repl } as csstree.Value, visitor);
+        list.replace(item, repl);
+        return csstree.walk.skip;
       }
       switch (node.type) {
         case 'Raw':
@@ -217,9 +238,16 @@ function valueIsSafe(value: csstree.CssNode, urlKind: UrlKind, diag: Diag, where
           } else if (!cssFunctionInProfile(name)) {
             ok = false;
             diag('profile', `${where}: ${truncate(name)}()`);
+          } else if (DROPPED_FUNCTIONS.has(name)) {
+            ok = false;
+            diag('css-dropped', `${where}: ${name}()`);
           } else if (fnStack.some((f) => URL_FUNCTIONS.has(f)) && SUBSTITUTION_FUNCTIONS.has(name)) {
             ok = false;
             diag('css-dropped', `${where}: ${name}() inside a URL-taking function`);
+          } else if (name === 'attr' && !isPlainAttr(node)) {
+            // A typed attr() parses the attribute as CSS, which can hold uncounted var()s
+            ok = false;
+            diag('css-dropped', `${where}: attr() with a type`);
           } else if (name === 'attr' && env.strict) {
             const first = node.children.first;
             const attr = first?.type === 'Identifier' ? first.name.toLowerCase() : '';
@@ -259,26 +287,101 @@ function valueIsSafe(value: csstree.CssNode, urlKind: UrlKind, diag: Diag, where
     },
   };
   csstree.walk(value, visitor);
-  return ok;
+  if (!ok) return false;
+  const { shadows, vars } = shadowCounts(value);
+  if (shadows > MAX_DROP_SHADOWS || (shadows > 0 && vars > 0)) {
+    diag('css-dropped', `${where}: more than ${MAX_DROP_SHADOWS} drop-shadow(), or drop-shadow() next to var()`);
+    return false;
+  }
+  return true;
+}
+
+/** The `drop-shadow()`s in a value, and the `var()`s outside their arguments: what can substitute more of them. */
+function shadowCounts(value: csstree.CssNode): { shadows: number; vars: number } {
+  let shadows = 0, vars = 0, inside = 0;
+  csstree.walk(value, {
+    enter(node: csstree.CssNode) {
+      if (node.type !== 'Function') return;
+      const name = node.name.toLowerCase();
+      if (name === 'drop-shadow') { shadows++; inside++; } else if (name === 'var' && !inside) vars++;
+    },
+    leave(node: csstree.CssNode) {
+      if (node.type === 'Function' && node.name.toLowerCase() === 'drop-shadow') inside--;
+    },
+  });
+  return { shadows, vars };
+}
+
+/** `attr(name)` or `attr(name, "fallback")`: the form that gives a string. */
+function isPlainAttr(node: csstree.FunctionNode): boolean {
+  const args = node.children.toArray().filter((n) => n.type !== 'WhiteSpace');
+  return args[0]?.type === 'Identifier' && (args.length === 1
+    || (args.length === 3 && args[1].type === 'Operator' && args[1].value === ',' && args[2].type === 'String'));
+}
+
+function countFunctions(value: csstree.CssNode, names: ReadonlySet<string>): number {
+  let n = 0;
+  csstree.walk(value, (node) => {
+    if (node.type === 'Function' && names.has(node.name.toLowerCase())) n++;
+  });
+  return n;
+}
+
+const VAR = new Set(['var']);
+const DRAWN_FUNCTIONS = new Set(['attr', 'counter']);
+
+/** The caps on what a declaration's value substitutes and draws, once `valueIsSafe` has rewritten it. */
+function valueWithinCaps(prop: string, value: csstree.CssNode, diag: Diag): boolean {
+  const vars = countFunctions(value, VAR);
+  const maxVars = prop.startsWith('--') ? MAX_CUSTOM_PROPERTY_VARS : MAX_DECLARATION_VARS;
+  if (vars > maxVars) {
+    diag('css-dropped', `${prop}: ${vars} var() (max ${maxVars})`);
+    return false;
+  }
+  // one substituted list at most, as two could each bring the maximum of drop-shadow()s
+  if (FILTER_PROPERTIES.has(prop) && shadowCounts(value).vars > 1) {
+    diag('css-dropped', `${prop}: more than one var()`);
+    return false;
+  }
+  if (!DRAWN_TEXT_PROPERTIES.has(prop)) return true;
+  if (vars) {
+    diag('css-dropped', `${prop}: var()`);
+    return false;
+  }
+  let text = 0;
+  csstree.walk(value, function (node) {
+    // a URL-taking function's strings are images, counted on their own
+    if (node.type === 'String' && !(this.function && URL_FUNCTIONS.has(this.function.name.toLowerCase()))) text += node.value.length;
+  });
+  if (text > MAX_DRAWN_STRING || countFunctions(value, DRAWN_FUNCTIONS) > MAX_DRAWN_FUNCTIONS) {
+    diag('css-dropped', `${prop}: more than ${MAX_DRAWN_STRING} characters or ${MAX_DRAWN_FUNCTIONS} attr() / counter()`);
+    return false;
+  }
+  return true;
 }
 
 /**
  * `env()` (docs/sdk-v1.md §2.17). The engine's own values belong to the document (in the shadow renderer, to the chat
- * page) and come from the view's system insets, so none reaches the renderer: `env(safe-area-inset-bottom[, fb])` is
- * renamed in place to `var(--tg-content-safe-area-inset-bottom[, fb])`, the root variable the renderer sets ('var');
- * any other name gives the nodes of its fallback; null drops the declaration (no fallback, or not `env(<name>[, …])`).
+ * page) and come from the view's system insets, so none reaches the renderer: `env(safe-area-inset-bottom[, fb])` becomes
+ * `calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom[,fb]))`, the sum of the root
+ * variables the renderer sets for the device's edges (0 in a bubble, and on a renderer that does not set it) and the
+ * client's chrome; a unitless `0` fallback becomes `0px` (a number cannot be added to a length). Any other name gives
+ * the nodes of its fallback; null drops the declaration (no fallback, or not `env(<name>[, …])`).
  */
-function resolveEnv(node: csstree.FunctionNode): 'var' | csstree.CssNode[] | null {
+function resolveEnv(node: csstree.FunctionNode): { kind: 'inset' | 'fallback'; nodes: csstree.CssNode[] } | null {
   const args = node.children.toArray();
   const name = args[0]?.type === 'Identifier' ? args[0].name : null;
   if (name === null || (args.length > 1 && !(args[1].type === 'Operator' && args[1].value === ','))) return null;
   const fallback = args.slice(2);
   if (Object.prototype.hasOwnProperty.call(SAFE_AREA_ENV_VARIABLES, name)) {
-    node.name = 'var';
-    (args[0] as csstree.Identifier).name = SAFE_AREA_ENV_VARIABLES[name];
-    return 'var';
+    const [device, content] = SAFE_AREA_ENV_VARIABLES[name];
+    const fb = fallback.filter((n) => n.type !== 'WhiteSpace');
+    const zero = fb.length === 1 && fb[0].type === 'Number' && Number(fb[0].value) === 0;
+    const tail = fallback.length ? ',' + (zero ? '0px' : csstree.generate({ type: 'Value', children: new csstree.List<csstree.CssNode>().fromArray(fallback) } as csstree.Value).trim()) : '';
+    const sum = csstree.parse(`calc(var(${device},0px) + var(${content}${tail}))`, { ...PARSE_OPTS, context: 'value' } as csstree.ParseOptions) as csstree.Value;
+    return { kind: 'inset', nodes: sum.children.toArray() };
   }
-  return fallback.length ? fallback : null;
+  return fallback.length ? { kind: 'fallback', nodes: fallback } : null;
 }
 
 function envLabel(node: csstree.FunctionNode): string {
@@ -292,9 +395,32 @@ function truncate(s: string): string {
   return s.slice(0, last >= 0xd800 && last <= 0xdbff ? 79 : 80) + '…';
 }
 
+/**
+ * Whether the declaration stays, as rewritten. Only the data: images of what stays count (`collectImages`): none of
+ * one dropped, nor a URL a rewrite took out (`font-family: url(…)` becomes the default font).
+ */
 function declarationIsSafe(decl: csstree.Declaration, diag: Diag, env: CssEnv): boolean {
+  let shown: Set<string> | undefined;
+  const shows = (kept: boolean, image: string) => kept && (shown ??= urlsOf(decl.value)).has(image);
+  return collectImages(() => declarationKept(decl, diag, env), shows).value;
+}
+
+/** The URLs a value holds as checked (`valueIsSafe` writes them back), strings of URL-taking functions included. */
+function urlsOf(value: csstree.CssNode): Set<string> {
+  const urls = new Set<string>();
+  csstree.walk(value, (node) => {
+    if (node.type === 'Url' || node.type === 'String') urls.add(node.value);
+  });
+  return urls;
+}
+
+function declarationKept(decl: csstree.Declaration, diag: Diag, env: CssEnv): boolean {
   const prop = decl.property.toLowerCase();
   if (FORBIDDEN_PROPERTIES.has(prop)) return false;
+  if (ANIMATION_LISTS.has(prop) && listLength(decl.value) > MAX_ANIMATION_LIST) {
+    diag('profile', `${prop} list of more than ${MAX_ANIMATION_LIST}`);
+    return false;
+  }
   // Keywords only: a cursor image is drawn unclipped, so an arrow drawn away from the pointer could aim a press at the
   // widget that was meant for the app around it (local patch, NOTICE.md)
   if (prop === 'cursor' && csstree.find(decl.value, (n) => n.type === 'Url' || n.type === 'Function') !== null) {
@@ -312,7 +438,7 @@ function declarationIsSafe(decl: csstree.Declaration, diag: Diag, env: CssEnv): 
   }
   // Filter lists lose their out-of-profile functions before the function check would drop the whole list.
   if (FILTER_PROPERTIES.has(prop) && !pruneFilterList(prop, decl, diag)) return false;
-  return valueIsSafe(decl.value, 'image', diag, prop, env) && valueInProfile(prop, decl, diag, env);
+  return valueIsSafe(decl.value, 'image', diag, prop, env) && valueInProfile(prop, decl, diag, env) && valueWithinCaps(prop, decl.value, diag);
 }
 
 const FILTER_PROPERTIES = new Set(['filter', 'backdrop-filter', '-webkit-backdrop-filter']);
@@ -354,6 +480,8 @@ function valueInProfile(prop: string, decl: csstree.Declaration, diag: Diag, env
   const allowed = VALUE_SETS[prop];
   const overflow = prop === 'overflow' || prop === 'overflow-x' || prop === 'overflow-y';
   const rewrite = overflow && env.nativeScrolling ? undefined : REWRITES[overflow ? 'overflow' : prop];
+  // What a substitution gives is never rewritten: `auto` from it would make a scroll container (local patch, NOTICE.md)
+  if (rewrite && overflow && substituted) return drop('a substitution in a scrolling property');
   if (rewrite) {
     for (const n of items) {
       const v = ident(n);
@@ -448,8 +576,10 @@ function genericFamilies(items: csstree.CssNode[], diag: Diag): csstree.CssNode[
 
 /** A font-family list or `font` shorthand outside a stylesheet (SVG `font-family`, canvas `font`, measureText): the same reduction. */
 export function sanitizeFontValue(prop: 'font' | 'font-family', value: string, diag: Diag): string | null {
+  const css = `${prop}:${value}`;
+  if (tooDeep(css, diag, prop)) return null;
   try {
-    const ast = parse(`${prop}:${value}`, 'declaration');
+    const ast = parse(css, 'declaration');
     if (ast.type !== 'Declaration' || !declarationIsSafe(ast, diag, DEFAULT_ENV)) return null;
     return generate(ast.value);
   } catch {
@@ -483,6 +613,8 @@ export function mediaToContainer(text: string): string | null {
     if (!q) { out.push('(min-width: 0px)'); continue; }
     const features = q.split(/\s+and\s+/i);
     for (const f of features) if (!SIZE_FEATURE.test(f.trim())) return null;
+    // A container query's viewport and root units are the page's: px and em only (local patch, NOTICE.md)
+    for (const [, unit] of q.matchAll(/[\d.]([a-z%]+)/gi)) if (unit.toLowerCase() !== 'px' && unit.toLowerCase() !== 'em') return null;
     out.push(features.map((f) => f.trim()).join(' and '));
   }
   return 'tw ' + out.join(' or ');
@@ -531,10 +663,19 @@ function profileSelectorList(prelude: csstree.SelectorList, diag: Diag): boolean
   const keep = new csstree.List<csstree.CssNode>();
   prelude.children.forEach((sel) => {
     let bad: string | null = null;
+    let costly = false;
+    let combinators = 0;
+    /** Functional pseudo-classes entered (`:is()`, `:not()`, `:nth-child(… of …)`). */
+    let inside = 0;
     csstree.walk(sel, {
       enter(node: csstree.CssNode, item: csstree.ListItem<csstree.CssNode>, list: csstree.List<csstree.CssNode>) {
         if (bad) return;
-        if (node.type === 'NestingSelector') bad = '&';
+        if (node.type === 'PseudoClassSelector' && node.children) inside++;
+        if (node.type === 'Combinator') {
+          if (inside) bad = 'combinator inside a pseudo-class';
+          else if (++combinators > MAX_SELECTOR_COMBINATORS) bad = `more than ${MAX_SELECTOR_COMBINATORS} combinators`;
+          costly = !!bad;
+        } else if (node.type === 'NestingSelector') bad = '&';
         else if (node.type === 'PseudoElementSelector' && !cssPseudoElementInProfile(node.name)) bad = '::' + node.name;
         else if (node.type === 'PseudoClassSelector') {
           const name = node.name.toLowerCase();
@@ -545,8 +686,11 @@ function profileSelectorList(prelude: csstree.SelectorList, diag: Diag): boolean
           } else if (!cssPseudoClassInProfile(name)) bad = ':' + name;
         }
       },
+      leave(node: csstree.CssNode) {
+        if (node.type === 'PseudoClassSelector' && node.children) inside--;
+      },
     });
-    if (bad) diag('profile', `selector ${truncate(bad)}`);
+    if (bad) diag(costly ? 'css-dropped' : 'profile', `selector ${truncate(bad)}`);
     else keep.appendData(sel);
   });
   prelude.children = keep;
@@ -724,6 +868,32 @@ function sanitizeTree(ast: csstree.CssNode, diag: Diag, env: CssEnv): void {
   });
 }
 
+/** CSS nested past the syntax-depth cap (`CSS_MAX_NESTING`): dropped as out of the profile before css-tree parses it. */
+function tooDeep(css: string, diag: Diag, where: string): boolean {
+  if (!tokensTooDeep(stripUnicodeControls(css))) return false;
+  diag('profile', `${where}: nested deeper than ${CSS_MAX_NESTING}`);
+  return true;
+}
+
+const T = csstree.tokenTypes;
+/**
+ * Whether css-tree's own tokens of `css`, the text `parse` gets, nest blocks past `CSS_MAX_NESTING`: a function or `(`,
+ * `[` and `{` each open one, which its own closer only closes (as its parser pairs them). The tokenizer is one flat
+ * loop, so this reads what the parser will without its recursion.
+ */
+function tokensTooDeep(css: string): boolean {
+  const closers: number[] = [];
+  let over = false;
+  csstree.tokenize(css, (type) => {
+    const closer = type === T.Function || type === T.LeftParenthesis ? T.RightParenthesis
+      : type === T.LeftSquareBracket ? T.RightSquareBracket : type === T.LeftCurlyBracket ? T.RightCurlyBracket : 0;
+    if (closer) {
+      if (closers.push(closer) > CSS_MAX_NESTING) over = true;
+    } else if (type === closers[closers.length - 1]) closers.pop();
+  });
+  return over;
+}
+
 function parse(css: string, context: string): csstree.CssNode {
   return csstree.parse(stripUnicodeControls(css), { ...PARSE_OPTS, context } as csstree.ParseOptions);
 }
@@ -766,7 +936,8 @@ function generate(ast: csstree.CssNode): string {
 // native hosts also warm it while the sandbox boots (`warmStylesheets`).
 const SHEET_CACHE_SIZE = 32;
 const SHEET_CACHE_MAX_TEXT = 262_144;
-const sheetCache = new Map<string, { out: string; diags: [string, string][] }>();
+// The data: images a sheet shows are kept with it and replayed too: the validator counts them (`collectImages`).
+const sheetCache = new Map<string, { out: string; diags: [string, string][]; images: string[] }>();
 
 export function clearStylesheetCache(): void {
   sheetCache.clear();
@@ -777,17 +948,21 @@ export function sanitizeStylesheet(css: string, diag: Diag, env: CssEnv = DEFAUL
   let hit = sheetCache.get(key);
   if (!hit) {
     const diags: [string, string][] = [];
-    hit = { out: sanitizeStylesheetUncached(css, (k, d) => diags.push([k, d]), env), diags };
+    const { value: out, images } = collectImages(() => sanitizeStylesheetUncached(css, (k, d) => diags.push([k, d]), env));
+    hit = { out, diags, images };
     if (css.length < SHEET_CACHE_MAX_TEXT) {
       if (sheetCache.size >= SHEET_CACHE_SIZE) sheetCache.delete(sheetCache.keys().next().value!);
       sheetCache.set(key, hit);
     }
+  } else {
+    noteImages(hit.images);
   }
   for (const [k, d] of hit.diags) diag(k, d);
   return hit.out;
 }
 
 function sanitizeStylesheetUncached(css: string, diag: Diag, env: CssEnv): string {
+  if (tooDeep(css, diag, 'stylesheet')) return '';
   try {
     const ast = parse(css, 'stylesheet');
     sanitizeTree(ast, diag, env);
@@ -800,6 +975,7 @@ function sanitizeStylesheetUncached(css: string, diag: Diag, env: CssEnv): strin
 
 /** Sanitize the value of a style="" attribute. */
 export function sanitizeStyleAttribute(css: string, diag: Diag, env: CssEnv = DEFAULT_ENV): string {
+  if (tooDeep(css, diag, 'style attribute')) return '';
   try {
     const ast = parse(css, 'declarationList');
     sanitizeTree(ast, diag, env);
@@ -851,7 +1027,8 @@ const MINUS_SPACE = bits(T_IDENT, T_HASH, T_DIM, T_PCT, T_CLOSE);
  * The profile's functions less those that substitute, pick a branch or take a URL (the full path rewrites or checks
  * them), and never a 3D transform function (the full path drops them).
  */
-const FAST_FUNCTIONS = new Set<string>(PROFILE_CSS.functions.filter((f) => !SUBSTITUTION_FUNCTIONS.has(f) && !URL_FUNCTIONS.has(f) && f !== 'url' && f !== 'light-dark' && !TRANSFORM_3D.has(f)));
+const FAST_FUNCTIONS = new Set<string>(PROFILE_CSS.functions.filter((f) => !SUBSTITUTION_FUNCTIONS.has(f) && !URL_FUNCTIONS.has(f) && f !== 'url' && f !== 'light-dark' && !TRANSFORM_3D.has(f)
+  && !DROPPED_FUNCTIONS.has(f) && f !== 'drop-shadow'));
 /** The profile's units less the viewport units (the shadow scope makes them container units). */
 const FAST_UNITS = new Set<string>(PROFILE_CSS.units.filter((u) => !Object.prototype.hasOwnProperty.call(CONTAINER_UNITS, u)));
 
@@ -862,10 +1039,20 @@ interface FastRule {
   kind?: 'rotate' | 'translate' | 'clip';
 }
 const FAST_CUSTOM: FastRule = {};
+// The properties whose list makes one animation or transition per item: past the renderer's 64 running at once the
+// rest are cancelled, and each start and end of a box counts all of the box's (local patch, NOTICE.md)
+const ANIMATION_LISTS: ReadonlySet<string> = new Set(['animation', 'animation-name', 'transition', 'transition-property']);
+const MAX_ANIMATION_LIST = 64;
+
+function listLength(value: csstree.CssNode): number {
+  let n = 1;
+  if (value.type === 'Value') value.children.forEach((c) => { if (c.type === 'Operator' && c.value === ',') n++; });
+  return n;
+}
 /** The profile's properties the fast path takes (lowercase, as written), with their rules; the others always go the full path. */
 const FAST_PROPS = new Map<string, FastRule>();
 for (const prop of PROFILE_CSS.properties) {
-  if (FORBIDDEN_PROPERTIES.has(prop) || FILTER_PROPERTIES.has(prop) || prop === 'color-scheme' || prop === 'font' || prop === 'font-family') continue;
+  if (FORBIDDEN_PROPERTIES.has(prop) || FILTER_PROPERTIES.has(prop) || DRAWN_TEXT_PROPERTIES.has(prop) || ANIMATION_LISTS.has(prop) || prop === 'color-scheme' || prop === 'font' || prop === 'font-family') continue;
   const overflow = prop === 'overflow' || prop === 'overflow-x' || prop === 'overflow-y';
   FAST_PROPS.set(prop, {
     keywords: VALUE_SETS[prop],
@@ -999,7 +1186,8 @@ export function fastStyleValue(name: string, value: string): string | undefined 
         }
       }
     }
-    if (type === T_FUNC) depth++;
+    // Past the syntax-depth cap the full path decides (it drops the value), so both paths agree.
+    if (type === T_FUNC && ++depth > CSS_MAX_NESTING) return undefined;
 
     const space = (minus ? MINUS_SPACE >> prev : SPACE_BEFORE[prev] >> type) & 1;
     if (out === undefined) {
@@ -1035,8 +1223,10 @@ export function sanitizeStyleProperty(name: string, value: string, diag: Diag, e
 export function sanitizeStylePropertyFull(name: string, value: string, diag: Diag, env: CssEnv = DEFAULT_ENV): { name: string; value: string } | null {
   if (!PROPERTY_NAME.test(name)) return null;
   if (value === '') return { name, value: '' };
+  const css = `${name}:${value}`;
+  if (tooDeep(css, diag, name)) return null;
   try {
-    const ast = parse(`${name}:${value}`, 'declaration');
+    const ast = parse(css, 'declaration');
     if (ast.type !== 'Declaration' || !declarationIsSafe(ast, diag, env)) return null;
     return { name, value: generate(ast.value) };
   } catch {
@@ -1049,6 +1239,7 @@ export function sanitizeStylePropertyFull(name: string, value: string, diag: Dia
  * (fill="url(#g)") or a canvas `filter`. Returns null if it must be dropped.
  */
 export function sanitizeCssValue(value: string, diag: Diag, where = 'value', env: CssEnv = DEFAULT_ENV): string | null {
+  if (tooDeep(value, diag, where)) return null;
   try {
     const ast = parse(value, 'value');
     if (!valueIsSafe(ast, 'image', diag, where, env)) return null;

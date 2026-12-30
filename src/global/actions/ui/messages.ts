@@ -43,8 +43,13 @@ import {
   updateMessageWidgetStorage,
 } from '../../reducers';
 import { pushPlayedTrack } from '../../reducers/audioPlayer';
-import { updateTabState } from '../../reducers/tabs';
-import { replaceTabThreadParam, replaceThreadLocalStateParam, updateThreadReadState } from '../../reducers/threads';
+import { updateComposerTargetRequest, updateTabState } from '../../reducers/tabs';
+import {
+  replaceTabThreadParam,
+  replaceThreadLocalStateParam,
+  updateThreadLocalState,
+  updateThreadReadState,
+} from '../../reducers/threads';
 import {
   selectAlbumMessageIdToEdit,
   selectAllowedMessageActionsSlow,
@@ -69,7 +74,9 @@ import {
   makeMessageTrackKeyFrom, selectCurrentPlaylistKey, selectPlaybackRoundVideo,
 } from '../../selectors/audioPlayer';
 import { selectMessageDownloadableMedia } from '../../selectors/media';
-import { selectDraft, selectReplyStack, selectThreadInfo } from '../../selectors/threads';
+import {
+  selectDraft, selectEditingId, selectEditingScheduledId, selectReplyStack, selectThreadInfo,
+} from '../../selectors/threads';
 import { getPeerStarsForMessage } from '../api/messages';
 
 import { getIsMobile } from '../../../hooks/useAppLayout';
@@ -101,7 +108,7 @@ addActionHandler('markMessageWidgetSeen', (global, actions, payload): ActionRetu
 });
 
 addActionHandler('clearMessageWidgetStorage', (global): ActionReturnType => {
-  return { ...global, messageWidgetStorage: {} };
+  return { ...global, messageWidgetStorage: {}, botProfileWidgetStorage: {} };
 });
 
 addActionHandler('setMessageWidgetHeight', (global, actions, payload): ActionReturnType => {
@@ -161,9 +168,20 @@ addActionHandler('setEditingId', (global, actions, payload): ActionReturnType =>
   }
 
   const { chatId, threadId, type } = currentMessageList;
-  const paramName = type === 'scheduled' ? 'editingScheduledId' : 'editingId';
 
-  return replaceThreadLocalStateParam(global, chatId, threadId, paramName, messageId);
+  if (messageId !== undefined) {
+    global = updateComposerTargetRequest(global, 'edit', currentMessageList, tabId);
+
+    const currentId = type === 'scheduled'
+      ? selectEditingScheduledId(global, chatId, threadId)
+      : selectEditingId(global, chatId, threadId);
+    // Keeps the unfinished edit
+    if (messageId === currentId) return global;
+  }
+
+  return updateThreadLocalState(global, chatId, threadId, type === 'scheduled'
+    ? { editingScheduledId: messageId, editingScheduledDraft: undefined }
+    : { editingId: messageId, editingDraft: undefined });
 });
 
 addActionHandler('markTypingDraftDone', (global, actions, payload): ActionReturnType => {
@@ -477,7 +495,7 @@ addActionHandler('focusMessage', (global, actions, payload): ActionReturnType =>
   const {
     chatId, threadId = MAIN_THREAD_ID, messageListType = 'thread', noHighlight, groupedId, groupedChatId,
     replyMessageId, isResizingContainer, shouldReplaceHistory, noForumTopicPanel, quote, quoteOffset,
-    scrollTargetPosition, timestamp, todoItemId, pollOption, tabId = getCurrentTabId(),
+    scrollTargetPosition, timestamp, todoItemId, pollOption, isQuickPreview, newsFeedPost, tabId = getCurrentTabId(),
   } = payload;
 
   let { messageId } = payload;
@@ -540,9 +558,14 @@ addActionHandler('focusMessage', (global, actions, payload): ActionReturnType =>
     global = updateFocusedMessage(global, { direction: FocusDirection.Static }, tabId);
   }
 
-  const viewportIds = selectViewportIds(global, chatId, threadId, tabId);
-  if (viewportIds && viewportIds.includes(messageId)) {
-    setGlobal(global, { forceOnHeavyAnimation: true });
+  function openMessageList() {
+    if (isQuickPreview && shouldSwitchChat) {
+      actions.openQuickPreview({
+        id: chatId, threadId: threadId !== MAIN_THREAD_ID ? threadId : undefined, newsFeedPost, tabId,
+      });
+      return;
+    }
+
     actions.openThread({
       chatId,
       threadId,
@@ -551,6 +574,12 @@ addActionHandler('focusMessage', (global, actions, payload): ActionReturnType =>
       noForumTopicPanel,
       tabId,
     });
+  }
+
+  const viewportIds = selectViewportIds(global, chatId, threadId, tabId);
+  if (viewportIds && viewportIds.includes(messageId)) {
+    setGlobal(global, { forceOnHeavyAnimation: true });
+    openMessageList();
     onMessageReady?.();
     return undefined;
   }
@@ -570,14 +599,7 @@ addActionHandler('focusMessage', (global, actions, payload): ActionReturnType =>
 
   setGlobal(global, { forceOnHeavyAnimation: true });
 
-  actions.openThread({
-    chatId,
-    threadId,
-    type: messageListType,
-    shouldReplaceHistory,
-    noForumTopicPanel,
-    tabId,
-  });
+  openMessageList();
   actions.loadViewportMessages({
     chatId,
     threadId,
@@ -1259,12 +1281,13 @@ addActionHandler('closeDeleteMessageModal', (global, actions, payload): ActionRe
 
 addActionHandler('openAboutAdsModal', (global, actions, payload): ActionReturnType => {
   const {
-    randomId, additionalInfo, canReport, sponsorInfo, tabId = getCurrentTabId(),
+    randomId, isNews, additionalInfo, canReport, sponsorInfo, tabId = getCurrentTabId(),
   } = payload || {};
 
   return updateTabState(global, {
     aboutAdsModal: {
       randomId,
+      isNews,
       canReport,
       additionalInfo,
       sponsorInfo,
@@ -1342,10 +1365,17 @@ addActionHandler('updateSharePreparedMessageModalSendArgs', async (global, actio
 });
 
 addActionHandler('openQuickPreview', (global, actions, payload): ActionReturnType => {
-  const { id: chatId, threadId, tabId = getCurrentTabId() } = payload;
+  const {
+    id: chatId, threadId, newsFeedPost, tabId = getCurrentTabId(),
+  } = payload;
+
+  const chat = selectChat(global, chatId);
+  if (chat && !chat.isMin && !selectThreadInfo(global, chatId, MAIN_THREAD_ID)) {
+    actions.requestChatUpdate({ chatId });
+  }
 
   return updateTabState(global, {
-    quickPreview: { chatId, threadId },
+    quickPreview: { chatId, threadId, newsFeedPost },
   }, tabId);
 });
 

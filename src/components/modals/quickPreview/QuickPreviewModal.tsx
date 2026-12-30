@@ -33,7 +33,9 @@ const QuickPreviewModal = ({
   customBackground,
   backgroundColor,
 }: OwnProps & StateProps) => {
-  const { closeQuickPreview, openChat, openThread } = getActions();
+  const {
+    closeQuickPreview, openChat, openThread, openNewsFeedPost,
+  } = getActions();
 
   const chatId = modal?.chatId;
   const threadId = modal?.threadId;
@@ -45,7 +47,9 @@ const QuickPreviewModal = ({
 
   const handleContentClick = useLastCallback(() => {
     if (chatId) {
-      if (threadId) {
+      if (modal?.newsFeedPost) {
+        openNewsFeedPost({ chatId, ...modal.newsFeedPost });
+      } else if (threadId) {
         openThread({ chatId, threadId, shouldReplaceHistory: true });
       } else {
         openChat({ id: chatId, shouldReplaceHistory: true });
@@ -75,7 +79,7 @@ const QuickPreviewModal = ({
       className={styles.root}
       contentClassName={styles.content}
     >
-      <Wallpaper className={styles.column} isStatic onClick={handleContentClick}>
+      <Wallpaper className={styles.column} chatId={renderingChatId} isStatic onClick={handleContentClick}>
         <div className={styles.messagesLayout}>
           <MessageList
             chatId={renderingChatId}
@@ -93,8 +97,8 @@ const QuickPreviewModal = ({
   );
 };
 
-export default memo(withGlobal<OwnProps>((global): Complete<StateProps> => {
-  const { background: customBackground, backgroundColor } = selectChatWallpaperSettings(global) || {};
+export default memo(withGlobal<OwnProps>((global, { modal }): Complete<StateProps> => {
+  const { background: customBackground, backgroundColor } = selectChatWallpaperSettings(global, modal?.chatId) || {};
 
   return {
     customBackground,

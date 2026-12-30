@@ -14,6 +14,7 @@ import type {
   ApiAvailableEffect,
   ApiAvailableReaction,
   ApiChat,
+  ApiFormattedText,
   ApiKeyboardButton,
   ApiMessage,
   ApiMessageOutgoingStatus,
@@ -105,6 +106,7 @@ import {
   selectIsMessageFocused,
   selectIsMessageProtected,
   selectIsMessageSelected,
+  selectIsVoiceTranscriptionLocal,
   selectMessageSummary,
   selectMessageTranslation,
   selectMessageTranslationCacheKey,
@@ -142,7 +144,7 @@ import buildClassName from '../../../util/buildClassName';
 import buildStyle from '../../../util/buildStyle';
 import { isUserId } from '../../../util/entities/ids';
 import { getMessageKey } from '../../../util/keys/messageKey';
-import { parseTranslationCacheKey } from '../../../util/keys/translationKey';
+import { getTranslationCacheKey, parseTranslationCacheKey } from '../../../util/keys/translationKey';
 import { getServerTime } from '../../../util/serverTime';
 import stopEvent from '../../../util/stopEvent';
 import { getRichQuoteTexts } from '../../../util/text/richQuote';
@@ -255,6 +257,11 @@ type OwnProps = {
   isQuickPreview?: boolean;
   // A message not sent yet (a bot's prepared message): its widget runs as a preview
   isPreview?: boolean;
+  isNewsFeedPost?: boolean;
+  // Set only once the translation is there, so the message does not request one itself
+  newsFeedTranslationLanguage?: string;
+  newsFeedCutText?: ApiFormattedText;
+  onNewsFeedTextExpand?: NoneToVoidFunction;
   memoFirstUnreadIdRef?: { current: number | undefined };
   getIsMessageListReady?: Signal<boolean>;
   containerRef?: ElementRef<HTMLDivElement>;
@@ -394,6 +401,9 @@ const Message = ({
   noComments,
   noReplies,
   isPreview,
+  isNewsFeedPost,
+  newsFeedCutText,
+  onNewsFeedTextExpand,
   appearanceOrder,
   isJustAdded,
   isFirstInGroup,
@@ -528,6 +538,7 @@ const Message = ({
     markPollVotesRead,
     openThread,
     summarizeMessage,
+    openBoostModal,
   } = getActions();
 
   const ref = useRef<HTMLDivElement>();
@@ -563,7 +574,7 @@ const Message = ({
     handleContextMenuHide,
   } = useContextMenuHandlers(
     ref,
-    (isTouchScreen && isInSelectMode) || isAccountFrozen,
+    (isTouchScreen && isInSelectMode) || isAccountFrozen || isNewsFeedPost,
     !IS_TAURI,
     IS_ANDROID,
     getIsMessageListReady,
@@ -611,8 +622,8 @@ const Message = ({
   const storyReplyInfo = getStoryReplyInfo(message);
   const readMetricsMessage = album?.mainMessage || message;
   const canReportReadMetrics = messageListType === 'thread'
-    && threadId === MAIN_THREAD_ID
     && !isQuickPreview
+    && !isNewsFeedPost
     && !isLocal
     && !isLocalOnly
     && readMetricsMessage.viewsCount !== undefined;
@@ -624,6 +635,7 @@ const Message = ({
     messageRef: ref,
     containerRef,
     chatId,
+    threadId,
     messageId: readMetricsMessage.id,
     isEnabled: canReportReadMetrics,
     isMessageListActive,
@@ -642,12 +654,12 @@ const Message = ({
 
   const withVoiceTranscription = Boolean(!isTranscriptionHidden && (isTranscriptionError || transcribedText));
 
-  const hasStoryReply = Boolean(storyReplyInfo);
+  const hasStoryReply = Boolean(storyReplyInfo) && !isNewsFeedPost;
   const hasThread = Boolean(repliesThreadInfo) && messageListType === 'thread';
   const isUnsupported = isMessageUnsupported(message);
   const isCustomShape = !withVoiceTranscription && getMessageCustomShape(message);
   const hasAnimatedEmoji = isCustomShape && (animatedEmoji || animatedCustomEmoji);
-  const hasReactions = reactionMessage?.reactions && !areReactionsEmpty(reactionMessage.reactions);
+  const hasReactions = !isNewsFeedPost && reactionMessage?.reactions && !areReactionsEmpty(reactionMessage.reactions);
   const hasViaSender = Boolean(viaBotId || guestChatViaId);
 
   const asForwarded = (
@@ -658,7 +670,7 @@ const Message = ({
     && !isAnonymousForwards
     && !hasViaSender
   ) || Boolean(storyData && !storyData.isMention);
-  const canShowSenderBoosts = Boolean(senderBoosts) && !asForwarded && isFirstInGroup;
+  const canShowSenderBoosts = Boolean(sender && senderBoosts) && !asForwarded && isFirstInGroup;
   const isStoryMention = storyData?.isMention;
   const isRoundVideo = video?.mediaType === 'video' && video.isRound;
   const isAlbum = Boolean(album)
@@ -673,8 +685,9 @@ const Message = ({
     !(isContextMenuShown || isInSelectMode || isForwarding)
     && !isInDocumentGroupNotLast
     && !isStoryMention
+    && !isNewsFeedPost
   );
-  const canFocus = Boolean(isPinnedList
+  const canFocus = !isNewsFeedPost && Boolean(isPinnedList
     || (forwardInfo
       && (forwardInfo.isChannelPost || isChatWithSelf || isRepliesChat || isAnonymousForwards)
       && forwardInfo.fromMessageId
@@ -781,6 +794,7 @@ const Message = ({
     isRepliesChat,
     isSavedMessages: isChatWithSelf,
     lastPlaybackTimestamp,
+    isNewsFeedPost,
   });
 
   useEffect(() => {
@@ -860,7 +874,7 @@ const Message = ({
     isSelected && 'is-selected',
     isInSelectMode && 'is-in-selection-mode',
     isThreadTop && !withAvatar && 'is-thread-top',
-    Boolean(message.inlineButtons) && 'has-inline-buttons',
+    Boolean(message.inlineButtons) && !isNewsFeedPost && 'has-inline-buttons',
     isSwiped && 'is-swiped',
     isJustAdded && 'is-just-added',
     (hasActiveReactions || shouldPlayEffect) && 'has-active-effect',
@@ -869,8 +883,10 @@ const Message = ({
   );
 
   const text = textMessage && getMessageContent(textMessage).text;
+  // As in the native clients, News shows photos and videos under the text
+  const isNewsFeedGallery = Boolean(isNewsFeedPost && !paidMedia && (isAlbum || photo || (video && !isRoundVideo)));
   // Unsupported media can keep the flag, but its plate has no caption to put above it
-  const isInvertedMedia = Boolean(message.isInvertedMedia) && !isUnsupported;
+  const isInvertedMedia = (Boolean(message.isInvertedMedia) || isNewsFeedGallery) && !isUnsupported;
 
   const replyToMsgId = messageReplyInfo?.replyToMsgId;
   const replyToPeerId = messageReplyInfo?.type === 'message' ? messageReplyInfo.replyToPeerId : undefined;
@@ -905,7 +921,9 @@ const Message = ({
     [contextMenuAnchor, getDetectedLanguage],
   );
 
-  const shouldTranslate = isMessageTranslatable(message, !requestedChatTranslationLanguage);
+  // A News post translates the caption of its album, which may be in another message than the main one
+  const translationMessage = isNewsFeedPost && album?.captionMessage ? album.captionMessage : message;
+  const shouldTranslate = isMessageTranslatable(translationMessage, !requestedChatTranslationLanguage);
 
   const isManualMessageTranslation = !requestedChatTranslationLanguage && requestedTranslationLanguage;
   const parsedManualTranslation = isManualMessageTranslation
@@ -914,7 +932,7 @@ const Message = ({
   const translationToneForHook = parsedManualTranslation?.tone || requestedTranslationTone;
 
   const { isPending: isTranslationPending, translatedText, translatedRichMessage } = useMessageTranslation(
-    messageTranslation, chatId, shouldTranslate ? messageId : undefined, translationLanguageForHook,
+    messageTranslation, chatId, shouldTranslate ? translationMessage.id : undefined, translationLanguageForHook,
     translationToneForHook,
   );
   const isSummaryPending = Boolean(summary?.isPending);
@@ -931,7 +949,8 @@ const Message = ({
   const currentTranslatedText = shouldTranslate ? translatedText || previousTranslatedText : undefined;
   const currentTranslatedRichMessage = shouldTranslate
     ? translatedRichMessage || (isTranslationPending !== false ? previousTranslatedRichMessage : undefined) : undefined;
-  const forcedText = (isShowingSummary && summary?.text)
+  const forcedText = newsFeedCutText
+    || (isShowingSummary && summary?.text)
     || (requestedTranslationLanguage ? currentTranslatedText : undefined);
   const forcedRichMessage = requestedTranslationLanguage ? currentTranslatedRichMessage : undefined;
   // Quote offsets refer to the original text, not a summary or translation
@@ -999,7 +1018,7 @@ const Message = ({
     isCustomShape,
     isLastInGroup,
     asForwarded,
-    hasThread: hasThread && !noComments,
+    hasThread: (hasThread && !noComments) || withCommentButton,
     forceSenderName,
     hasCommentCounter: hasThread && repliesThreadInfo.messagesCount !== undefined
       && repliesThreadInfo.messagesCount > 0,
@@ -1010,11 +1029,12 @@ const Message = ({
     withVoiceTranscription,
     peerColorClass,
     hasOutsideReactions,
+    isInvertedMedia,
   }), hasWideMedia && 'with-wide-media', hasWidgetTimeOverlay && 'widget-time-overlay',
   // The time takes the widget's corner on the interface's side, whatever the direction of the message's content
   hasWidgetTimeOverlay && lang.isRtl && 'widget-time-overlay-rtl');
 
-  const withAppendix = contentClassName.includes('has-appendix');
+  const withAppendix = !isNewsFeedPost && contentClassName.includes('has-appendix');
   const emojiSize = getCustomEmojiSize(text?.emojiOnlyCount);
 
   const paidMessageStarsInMeta = !isChatWithUser
@@ -1022,7 +1042,7 @@ const Message = ({
     : undefined;
 
   let metaPosition!: MetaPosition;
-  if (phoneCall) {
+  if (phoneCall || isNewsFeedPost) {
     metaPosition = 'none';
   } else if (isInDocumentGroupNotLast) {
     metaPosition = 'none';
@@ -1172,7 +1192,7 @@ const Message = ({
     markTypingDraftDone({ chatId, messageId });
   });
 
-  function renderMessageText(isForAnimation?: boolean) {
+  function renderMessageText() {
     if (!textMessage) return undefined;
 
     if (textMessage.content.richMessage) {
@@ -1189,6 +1209,7 @@ const Message = ({
           noAvatars={noAvatars}
           canAutoLoadMedia={canAutoLoadMedia}
           isProtected={isProtected}
+          isMediaNsfw={isMediaNsfw}
           noPlaylist={isScheduled}
           isScheduled={isScheduled}
           canCheckListItems={!isInSelectMode && !isPinnedList && !isQuickPreview && !isAccountFrozen}
@@ -1205,7 +1226,7 @@ const Message = ({
       <MessageText
         messageOrStory={textMessage}
         forcedText={forcedText}
-        isForAnimation={isForAnimation}
+        className={isNewTextPending ? 'text-loading' : undefined}
         emojiSize={emojiSize}
         isProtected={isProtected}
         observeIntersectionForLoading={observeIntersectionForLoading}
@@ -1220,20 +1241,6 @@ const Message = ({
         canAnimateTextStreaming={canAnimateTextStreaming}
         onTypingAnimationEnd={handleTypingAnimationEnd}
       />
-    );
-  }
-
-  function renderMessageTextAnimation() {
-    if (textMessage?.content.richMessage) {
-      return undefined;
-    }
-
-    return (
-      <div className="translation-animation">
-        <div className="text-loading">
-          {renderMessageText(true)}
-        </div>
-      </div>
     );
   }
 
@@ -1318,7 +1325,7 @@ const Message = ({
       hasForwardedCustomShape && 'forwarded-custom-shape',
       hasSubheader && 'with-subheader',
     );
-    const hasCustomAppendix = isLastInGroup
+    const hasCustomAppendix = !isNewsFeedPost && isLastInGroup
       && (!hasText || (isInvertedMedia && !hasFactCheck && reactionsPosition !== 'inside')) && !withCommentButton;
     const textContentClass = buildClassName(
       'text-content',
@@ -1517,6 +1524,7 @@ const Message = ({
             onCancelUpload={handleCancelUpload}
             isDownloading={isDownloading}
             shouldWarnAboutFiles={shouldWarnAboutFiles}
+            isMediaNsfw={isMediaNsfw}
           />
         )}
         {storyData && !isStoryMention && (
@@ -1534,6 +1542,8 @@ const Message = ({
             key={poll.summary.id}
             chatId={chatId}
             messageId={messageId}
+            isNewsFeedPost={isNewsFeedPost}
+            isMediaNsfw={isMediaNsfw}
             poll={poll}
             messageText={text}
             theme={theme}
@@ -1601,7 +1611,7 @@ const Message = ({
             {hasText && !hasAnimatedEmoji && !isUnsupported && (
               <div className={textContentClass} dir="auto" ref={textRef}>
                 {renderMessageText()}
-                {isNewTextPending && renderMessageTextAnimation()}
+                {newsFeedCutText && renderNewsFeedShowMore()}
                 {hasFactCheck && (
                   <FactCheck factCheck={factCheck} isToggleDisabled={isInSelectMode} />
                 )}
@@ -1656,7 +1666,7 @@ const Message = ({
         {hasText && !hasAnimatedEmoji && (
           <div className={textContentClass} dir="auto" ref={textRef}>
             {renderMessageText()}
-            {isNewTextPending && renderMessageTextAnimation()}
+            {newsFeedCutText && renderNewsFeedShowMore()}
             {!hasContentAfterText && isMetaInText && renderReactionsAndMeta()}
           </div>
         )}
@@ -1679,6 +1689,14 @@ const Message = ({
     );
   }
 
+  function renderNewsFeedShowMore() {
+    return (
+      <button type="button" className="news-feed-show-more" onClick={onNewsFeedTextExpand}>
+        {lang('ShowMore')}
+      </button>
+    );
+  }
+
   function renderWebPage() {
     const messageWebPage = getMessageWebPage(message);
     if (!messageWebPage || !webPage) return undefined;
@@ -1694,6 +1712,7 @@ const Message = ({
         canAutoPlay={canAutoPlayMedia}
         isDownloading={isDownloading}
         isProtected={isProtected}
+        isMediaNsfw={isMediaNsfw}
         theme={theme}
         story={webPageStory}
         isConnected={isConnected}
@@ -1734,6 +1753,7 @@ const Message = ({
             isOwn={isOwn}
             isProtected={isProtected}
             hasCustomAppendix={hasCustomAppendix}
+            noSelectControls={isNewsFeedPost}
             onMediaClick={handleAlbumMediaClick}
           />
         )}
@@ -1785,7 +1805,7 @@ const Message = ({
 
   function shouldRenderSenderName() {
     const media = photo || video || location || paidMedia;
-    return !(isCustomShape && !hasViaSender) && (
+    return (asForwarded || !isNewsFeedPost) && !(isCustomShape && !hasViaSender) && (
       (withSenderName && !media) || asForwarded || viaBotId
       || (guestChatViaId && isFirstInGroup) || forceSenderName
     ) && !isInDocumentGroupNotFirst && !(hasMessageReply && isCustomShape);
@@ -1845,6 +1865,11 @@ const Message = ({
       });
       return;
     }
+  });
+
+  const handleSenderBoostsClick = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    openBoostModal({ chatId, booster: { peerId: sender!.id, boosts: senderBoosts! } });
   });
 
   const handleDeclineReasonChange = useLastCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1962,10 +1987,16 @@ const Message = ({
           <span className="message-title-meta">
             {adminTitle}
             {canShowSenderBoosts && (
-              <span className="sender-boosts" aria-hidden>
-                <Icon name={senderBoosts > 1 ? 'boosts' : 'boost'} />
-                {senderBoosts > 1 ? senderBoosts : undefined}
-              </span>
+              <BadgeButton
+                className="sender-boosts"
+                isPlain
+                isNestedControl
+                ariaLabel={lang('AriaLabelSenderBoosts', { count: senderBoosts }, { pluralValue: senderBoosts! })}
+                onClick={handleSenderBoostsClick}
+              >
+                <Icon name={senderBoosts! > 1 ? 'boosts' : 'boost'} />
+                {senderBoosts! > 1 ? senderBoosts : undefined}
+              </BadgeButton>
             )}
           </span>
         )}
@@ -2028,10 +2059,10 @@ const Message = ({
       data-message-id={messageId}
       data-testid="message"
       onCopy={isProtected ? stopEvent : undefined}
-      onMouseDown={handleMouseDown}
-      onClick={handleClick}
-      onContextMenu={handleContextMenu}
-      onDoubleClick={handleDoubleClick}
+      onMouseDown={!isNewsFeedPost ? handleMouseDown : undefined}
+      onClick={!isNewsFeedPost ? handleClick : undefined}
+      onContextMenu={!isNewsFeedPost ? handleContextMenu : undefined}
+      onDoubleClick={!isNewsFeedPost ? handleDoubleClick : undefined}
       onMouseEnter={isInDocumentGroupNotLast ? handleDocumentGroupMouseEnter : undefined}
       onMouseMove={withQuickReactionButton ? handleMouseMove : undefined}
       onMouseLeave={(withQuickReactionButton || isInDocumentGroupNotLast) ? handleMouseLeave : undefined}
@@ -2147,7 +2178,7 @@ const Message = ({
           {withQuickReactionButton && shouldRenderQuickReaction && quickReactionPosition === 'in-content'
             && renderQuickReactionButton()}
         </div>
-        {message.inlineButtons && (
+        {message.inlineButtons && !isNewsFeedPost && (
           <InlineButtons
             inlineButtons={message.inlineButtons}
             isReceipt={Boolean(invoice?.receiptMessageId)}
@@ -2155,7 +2186,7 @@ const Message = ({
             onClick={handleInlineButtonClick}
           />
         )}
-        {additionalInlineButtons && (
+        {additionalInlineButtons && !isNewsFeedPost && (
           <InlineButtons
             inlineButtons={additionalInlineButtons}
             isEphemeral={message.isEphemeral}
@@ -2228,7 +2259,7 @@ export default memo(withGlobal<OwnProps>(
     } = selectTabState(global);
     const {
       message, album, documentGroup, withSenderName, withAvatar, threadId, messageListType,
-      isLastInDocumentGroup, shouldIgnoreSendFocus,
+      isLastInDocumentGroup, shouldIgnoreSendFocus, isNewsFeedPost, newsFeedTranslationLanguage,
     } = ownProps;
     const {
       id, chatId, viaBotId, guestChatViaId, isOutgoing, forwardInfo, transcriptionId, isPinned,
@@ -2288,7 +2319,7 @@ export default memo(withGlobal<OwnProps>(
     const storySender = storyReplyPeerId ? selectPeer(global, storyReplyPeerId) : undefined;
 
     const uploadProgress = selectUploadProgress(global, message);
-    const isFocusTarget = messageListType === 'thread' && (
+    const isFocusTarget = messageListType === 'thread' && !isNewsFeedPost && (
       album
         ? album.messages.some((m) => selectIsMessageFocused(global, m, threadId))
         : selectIsMessageFocused(global, message, threadId)
@@ -2344,11 +2375,14 @@ export default memo(withGlobal<OwnProps>(
 
     const messageTopic = selectTopicFromMessage(global, message);
 
-    const requestedTranslationLanguage = selectRequestedMessageTranslationLanguage(global, chatId, message.id);
-    const requestedChatTranslationLanguage = selectRequestedChatTranslationLanguage(global, chatId);
+    const requestedTranslationLanguage = !isNewsFeedPost
+      ? selectRequestedMessageTranslationLanguage(global, chatId, message.id)
+      : newsFeedTranslationLanguage && getTranslationCacheKey(newsFeedTranslationLanguage);
+    const requestedChatTranslationLanguage = !isNewsFeedPost
+      ? selectRequestedChatTranslationLanguage(global, chatId) : undefined;
     const requestedTranslationTone = selectRequestedChatTranslationTone(global, chatId);
 
-    const areTranslationsEnabled = IS_TRANSLATION_SUPPORTED && global.settings.byKey.canTranslate
+    const areTranslationsEnabled = !isNewsFeedPost && IS_TRANSLATION_SUPPORTED && global.settings.byKey.canTranslate
       && !requestedChatTranslationLanguage; // Stop separate language detection if chat translation is requested
 
     // Only web page previews and paid media previews read the connection state
@@ -2363,8 +2397,9 @@ export default memo(withGlobal<OwnProps>(
 
     const chatLevel = chat?.boostLevel || 0;
     const transcribeMinLevel = global.appConfig.groupTranscribeLevelMin;
-    const canTranscribeVoice = !message.isEphemeral
-      && (isPremium || Boolean(transcribeMinLevel && chatLevel >= transcribeMinLevel));
+    const canTranscribeVoice = !message.isEphemeral && (isPremium
+      || Boolean(transcribeMinLevel && chatLevel >= transcribeMinLevel)
+      || Boolean(message.content.voice && selectIsVoiceTranscriptionLocal(global)));
 
     const viaBusinessBot = viaBusinessBotId ? selectUser(global, viaBusinessBotId) : undefined;
 
@@ -2399,7 +2434,7 @@ export default memo(withGlobal<OwnProps>(
       botSender,
       ephemeralBot,
       guestFromSender,
-      shouldHideReply: shouldHideReply || isReplyToTopicStart,
+      shouldHideReply: isNewsFeedPost || shouldHideReply || isReplyToTopicStart,
       replyMessage,
       replyMessageSender,
       replyMessageForwardSender,
@@ -2410,7 +2445,7 @@ export default memo(withGlobal<OwnProps>(
       isInDocumentGroup,
       isProtected: selectIsMessageProtected(global, message),
       canForward: Boolean(
-        isChannel && messageListType !== 'scheduled' && selectCanForwardMessage(global, message),
+        isChannel && messageListType !== 'scheduled' && !isNewsFeedPost && selectCanForwardMessage(global, message),
       ),
       isFocused,
       isForwarding,
@@ -2425,7 +2460,7 @@ export default memo(withGlobal<OwnProps>(
       highlight,
       animatedEmoji,
       animatedCustomEmoji,
-      isInSelectMode: !message.isEphemeral && selectIsInSelectMode(global),
+      isInSelectMode: !message.isEphemeral && !isNewsFeedPost && selectIsInSelectMode(global),
       isSelected: message.isEphemeral ? false : isSelected,
       isGroupSelected: !message.isEphemeral && (
         Boolean(message.groupedId)
@@ -2444,7 +2479,7 @@ export default memo(withGlobal<OwnProps>(
       repliesThreadInfo,
       availableReactions: global.reactions.availableReactions,
       defaultReaction: message.isEphemeral || isMessageLocal(message) || messageListType === 'scheduled'
-        ? undefined : selectDefaultReaction(global, chatId),
+        || isNewsFeedPost ? undefined : selectDefaultReaction(global, chatId),
       hasActiveReactions: message.isEphemeral ? false : hasActiveReactions,
       activeEmojiInteractions: animatedEmoji || animatedCustomEmoji ? activeEmojiInteractions : undefined,
       hasUnreadReaction,
@@ -2458,7 +2493,10 @@ export default memo(withGlobal<OwnProps>(
       senderRank: senderChatMember?.rank,
       messageTopic,
       messageTranslation: selectMessageTranslation(
-        global, chatId, id, selectMessageTranslationCacheKey(global, chatId, id),
+        global,
+        chatId,
+        isNewsFeedPost && album?.captionMessage ? album.captionMessage.id : id,
+        isNewsFeedPost ? requestedTranslationLanguage : selectMessageTranslationCacheKey(global, chatId, id),
       ),
       replyMessageTranslation: replyMessage
         && selectMessageTranslation(global, chatId, replyMessage.id, selectChatTranslationCacheKey(global, chatId)),

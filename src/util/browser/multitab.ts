@@ -4,9 +4,10 @@ import { getActions, getGlobal, setGlobal } from '../../global';
 
 import type { LocalDb } from '../../api/gramjs/localDb';
 import type { MethodArgs, Methods } from '../../api/gramjs/methods/types';
-import type { ApiInitialArgs } from '../../api/types';
+import type { ApiError, ApiInitialArgs } from '../../api/types';
 import type { GlobalState } from '../../global/types';
 
+import { createMessageStore } from '../../global/reducers/messages';
 import { selectTabState } from '../../global/selectors';
 import {
   callApiLocal,
@@ -19,13 +20,15 @@ import {
 } from '../../api/gramjs';
 import { deepDiff } from '../deepDiff';
 import { deepMerge } from '../deepMerge';
-import { getCurrentTabId, subscribeToTokenDied } from '../establishMultitabRole';
-import { omit } from '../iteratees';
 import {
-  DATA_BROADCAST_CHANNEL_NAME,
-  LOCAL_DB_BROADCAST_CHANNEL_NAME,
-  MULTITAB_STORAGE_KEY,
-} from '../multiaccount';
+  getCurrentTabId, initialEstablishmentPromise, isCurrentTabMaster, requestMasterLock, subscribeToMasterChange,
+  subscribeToTokenDied,
+} from '../establishMultitabRole';
+import { omit } from '../iteratees';
+import { DATA_BROADCAST_CHANNEL_NAME, LOCAL_DB_BROADCAST_CHANNEL_NAME } from '../multiaccount';
+import { pause } from '../schedulers';
+
+import Deferred from '../Deferred';
 
 type BroadcastChannelRefreshLangpack = {
   type: 'langpackRefresh';
@@ -61,9 +64,7 @@ type BroadcastChannelCallApi = {
 type BroadcastChannelMessageResponse = {
   type: 'messageResponse';
   token: number;
-  messageId: string;
-  response: any;
-};
+} & Parameters<typeof handleMethodResponse>[0];
 
 type BroadcastChannelLocalDbUpdate = {
   type: 'localDbUpdate';
@@ -82,9 +83,7 @@ type BroadcastChannelLocalDbUpdateFull = {
 type BroadcastChannelMessageCallback = {
   type: 'messageCallback';
   token: number;
-  messageId: string;
-  callbackArgs: any;
-};
+} & Parameters<typeof handleMethodCallback>[0];
 
 type BroadcastChannelGlobalDiff = {
   type: 'globalDiffUpdate';
@@ -95,6 +94,10 @@ type BroadcastChannelInitApi = {
   type: 'initApi';
   token: number;
   initialArgs: ApiInitialArgs;
+};
+
+type BroadcastChannelMasterChange = {
+  type: 'masterChange';
 };
 
 const MULTITAB_ESTABLISH_TIMEOUT = 800;
@@ -110,13 +113,15 @@ type BroadcastChannelMessage = (
   BroadcastChannelRequestGlobal | BroadcastChannelGlobalUpdate | BroadcastChannelCallApi |
   BroadcastChannelMessageResponse | BroadcastChannelRefreshLangpack |
   BroadcastChannelMessageCallback | BroadcastChannelCancelApiProgress |
-  BroadcastChannelGlobalDiff | BroadcastChannelInitApi
+  BroadcastChannelGlobalDiff | BroadcastChannelInitApi | BroadcastChannelMasterChange
 );
 
 type LocalDbBroadcastChannelMessage = BroadcastChannelLocalDbUpdate | BroadcastChannelLocalDbUpdateFull;
 
-let resolveGlobalPromise: VoidFunction | undefined;
+const firstTab = new Deferred<boolean>();
 let isFirstGlobalResolved = false;
+let hasReceivedGlobal = false;
+let isRefreshingGlobal = false;
 let currentGlobal: GlobalState | undefined;
 let isDisabled = false;
 
@@ -165,6 +170,13 @@ export function unsubcribeFromMultitabBroadcastChannel() {
 }
 
 export function subscribeToMultitabBroadcastChannel() {
+  subscribeToMasterChange((isMasterTab) => {
+    isRefreshingGlobal = !isMasterTab && !hasReceivedGlobal;
+    if (isRefreshingGlobal) channel.postMessage({ type: 'requestGlobal', appVersion: APP_VERSION });
+    // Tabs can still wait for the snapshot they requested from a master tab that failed to answer
+    if (isMasterTab) channel.postMessage({ type: 'masterChange' });
+  });
+
   subscribeToTokenDied((token) => {
     if (token === getCurrentTabId()) {
       unsubcribeFromMultitabBroadcastChannel();
@@ -185,21 +197,12 @@ export function subscribeToMultitabBroadcastChannel() {
   });
 
   addCallback((global: GlobalState) => {
-    if (!isFirstGlobalResolved || isDisabled) {
+    if (!isFirstGlobalResolved || isDisabled || !currentGlobal) {
       currentGlobal = global;
       return;
     }
 
     if (currentGlobal === global) {
-      return;
-    }
-
-    if (!currentGlobal) {
-      currentGlobal = global;
-      channel.postMessage({
-        type: 'globalUpdate',
-        global,
-      });
       return;
     }
 
@@ -217,10 +220,7 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
 
   switch (data.type) {
     case 'initApi': {
-      if (!isFirstGlobalResolved) return;
-
-      const global = getGlobal();
-      if (!selectTabState(global).isMasterTab) return;
+      if (!isCurrentTabMaster()) return;
 
       const { initialArgs } = data;
       initApi(getActions().apiUpdate, initialArgs);
@@ -228,10 +228,12 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
     }
 
     case 'globalDiffUpdate': {
-      if (!isFirstGlobalResolved) return;
+      // Only the primary can use its restored cache as the base for incoming diffs
+      if (!hasReceivedGlobal && !isCurrentTabMaster()) return;
       const { diff } = data;
       const oldGlobal = getGlobal();
-      const global = deepMerge(oldGlobal, diff);
+      if (!oldGlobal.isInited) return;
+      const global = mergeGlobalDiff(oldGlobal, diff);
 
       // @ts-ignore
       global.DEBUG_randomId = oldGlobal.DEBUG_randomId;
@@ -242,18 +244,31 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
     }
 
     case 'globalUpdate': {
-      if (isFirstGlobalResolved) return;
+      if (isFirstGlobalResolved && !isRefreshingGlobal) return;
       const oldGlobal = getGlobal();
       // @ts-ignore
       data.global.DEBUG_randomId = oldGlobal.DEBUG_randomId;
       currentGlobal = data.global;
-      // eslint-disable-next-line tt-multitab/set-global-only-variable
-      setGlobal(data.global);
-      if (resolveGlobalPromise) {
-        resolveGlobalPromise();
-        resolveGlobalPromise = undefined;
-        isFirstGlobalResolved = true;
+      let global = data.global;
+      if (isRefreshingGlobal) {
+        // A tab restored from disk already has its own navigation and UI state
+        const tabId = getCurrentTabId();
+        global = {
+          ...global,
+          byTabId: { ...global.byTabId, [tabId]: selectTabState(oldGlobal, tabId) },
+        };
+        if (isBroadcastDiffScheduled) lastBroadcastDiffGlobal = currentGlobal;
+        isRefreshingGlobal = false;
       }
+      hasReceivedGlobal = true;
+      setGlobal(global);
+      firstTab.resolve(false);
+      break;
+    }
+
+    case 'masterChange': {
+      // The request carries the app version, which the new master tab checks before it answers
+      if (isRefreshingGlobal) channel.postMessage({ type: 'requestGlobal', appVersion: APP_VERSION });
       break;
     }
 
@@ -266,41 +281,34 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
         return;
       }
 
-      if (!isFirstGlobalResolved) return;
-      const global = getGlobal();
+      // A second tab can request the snapshot while the first is still restoring its cache
+      void initialEstablishmentPromise.then(() => {
+        if (!isCurrentTabMaster()) return;
 
-      if (!selectTabState(global).isMasterTab) return;
-
-      channel.postMessage({
-        type: 'globalUpdate',
-        global,
+        channel.postMessage({
+          type: 'globalUpdate',
+          global: getGlobal(),
+        });
       });
       break;
     }
 
     case 'messageCallback': {
-      if (!isFirstGlobalResolved) return;
-      const global = getGlobal();
-      if (selectTabState(global).isMasterTab) return;
+      if (!isFirstGlobalResolved || data.token !== getCurrentTabId()) return;
 
       handleMethodCallback(data);
       break;
     }
 
     case 'messageResponse': {
-      if (!isFirstGlobalResolved) return;
-      const global = getGlobal();
-
-      if (selectTabState(global).isMasterTab) return;
+      if (!isFirstGlobalResolved || data.token !== getCurrentTabId()) return;
 
       handleMethodResponse(data);
       break;
     }
 
     case 'cancelApiProgress': {
-      if (!isFirstGlobalResolved) return;
-      const global = getGlobal();
-      if (!selectTabState(global).isMasterTab) return;
+      if (!isCurrentTabMaster()) return;
 
       const { messageId } = data;
 
@@ -309,15 +317,14 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
     }
 
     case 'callApi': {
-      if (!isFirstGlobalResolved) return;
-      const global = getGlobal();
-      if (!selectTabState(global).isMasterTab) return;
+      if (!isCurrentTabMaster()) return;
 
       const {
         name, messageId, token, args, withCallback,
       } = data;
 
-      const argsWithCallback = (withCallback ? [...args, (...callbackArgs: any[]) => {
+      // Appending to the union of all argument lists of all methods is too complex for incremental type checks
+      const argsWithCallback = (withCallback ? [...args as unknown[], (...callbackArgs: any[]) => {
         channel.postMessage({
           type: 'messageCallback',
           token,
@@ -326,16 +333,11 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
         });
       }] : args) as MethodArgs<keyof Methods>;
 
-      (async () => {
-        const result = await (callApiLocal(name, ...argsWithCallback));
-
-        channel.postMessage({
-          type: 'messageResponse',
-          token,
-          messageId,
-          response: result,
-        });
-      })();
+      const reply = { type: 'messageResponse', token, messageId } as const;
+      void callApiLocal(name, ...argsWithCallback).then(
+        (response) => channel.postMessage({ ...reply, response }),
+        (error: ApiError) => channel.postMessage({ ...reply, error }),
+      );
 
       break;
     }
@@ -347,9 +349,32 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
   }
 }
 
+function mergeGlobalDiff(global: GlobalState, diff: BroadcastChannelGlobalDiff['diff']) {
+  const merged = deepMerge(global, diff);
+  const chatDiffs = diff.messages?.byChatId;
+
+  // The disk cache can omit entire chats or individual messages that another tab still has
+  for (const chatId in chatDiffs) {
+    const store = merged.messages.byChatId[chatId];
+    if (!store) continue;
+
+    if (!global.messages.byChatId[chatId]) {
+      merged.messages.byChatId[chatId] = { ...createMessageStore(), ...store };
+    }
+
+    for (const messageId in chatDiffs[chatId].byId) {
+      const id = Number(messageId);
+      const message = store.byId[id];
+      if (message && (message.id === undefined || !message.content)) delete store.byId[id];
+    }
+  }
+
+  return merged;
+}
+
 function handleLocalDbMessage(e: MessageEvent<LocalDbBroadcastChannelMessage>) {
-  // Returns before reading `data`, whose deserialization is wasted in the master tab that sends these updates
-  if (!isFirstGlobalResolved || selectTabState(getGlobal()).isMasterTab) return;
+  // The worker snapshot can arrive before the tab has restored its global state
+  if (isCurrentTabMaster()) return;
 
   const { data } = e;
   switch (data.type) {
@@ -365,30 +390,18 @@ function handleLocalDbMessage(e: MessageEvent<LocalDbBroadcastChannelMessage>) {
   }
 }
 
-export function requestGlobal(appVersion: string): Promise<void> {
+export async function requestGlobal(appVersion: string) {
+  // The master tab holds the account lock. Later tabs wait for the master's snapshot or for their turn.
+  void requestMasterLock().then(() => firstTab.resolve(true));
+
   channel.postMessage({
     type: 'requestGlobal',
     appVersion,
   });
 
-  const resolveWithoutGlobal = () => {
-    if (resolveGlobalPromise) {
-      resolveGlobalPromise();
-      resolveGlobalPromise = undefined;
-    }
-    isFirstGlobalResolved = true;
-  };
-
-  if (localStorage.getItem(MULTITAB_STORAGE_KEY)) {
-    setTimeout(resolveWithoutGlobal, MULTITAB_ESTABLISH_TIMEOUT);
-  } else {
-    resolveWithoutGlobal();
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve) => {
-    resolveGlobalPromise = resolve;
-  });
+  const isFirstTab = await Promise.race([firstTab.promise, pause(MULTITAB_ESTABLISH_TIMEOUT)]);
+  isFirstGlobalResolved = true;
+  return Boolean(isFirstTab);
 }
 
 export function notifyLangpackUpdate(langCode: string) {

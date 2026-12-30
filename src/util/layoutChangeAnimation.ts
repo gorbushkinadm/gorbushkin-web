@@ -19,7 +19,20 @@ export function animateHeightReveal(
   ], timing);
 }
 
-export function animateShift(element: HTMLElement, x: number, y: number, duration: number) {
+// The element clips its contents while it changes to its new height
+export function animateHeight(
+  element: HTMLElement, fromHeight: number, toHeight: number, duration: number, easing = 'ease',
+) {
+  if (fromHeight === toHeight || getIsAnimationDisabled()) return;
+
+  element.animate([
+    { height: `${fromHeight}px`, overflow: 'hidden' },
+    { height: `${toHeight}px`, overflow: 'hidden' },
+  ], { duration, easing });
+}
+
+// The element has already moved to its new position, and it starts `x` and `y` pixels away from it
+export function animateShift(element: HTMLElement, x: number, y: number, duration: number, easing = 'ease') {
   if (getIsAnimationDisabled()) return;
 
   element.animate([
@@ -27,9 +40,12 @@ export function animateShift(element: HTMLElement, x: number, y: number, duratio
     { transform: 'none' },
   ], {
     duration,
-    easing: 'ease',
+    easing,
     // An additive shift preserves other animations, including opening and closing the dialog
     composite: 'add',
+    // Chrome may start a composited animation a frame after the one it was made in, so the element holds its old
+    // position until then
+    fill: 'backwards',
   });
 }
 

@@ -23,7 +23,7 @@ import {
   INITIAL_PERFORMANCE_STATE_MIN,
 } from '../../../global/initialState';
 import {
-  selectOldWalletBotId, selectTabState, selectTheme, selectUser,
+  selectCanAnimateInterface, selectIsNewsFeedAvailable, selectOldWalletBotId, selectTabState, selectTheme, selectUser,
 } from '../../../global/selectors';
 import { selectPremiumLimit } from '../../../global/selectors/limits';
 import { selectSharedSettings } from '../../../global/selectors/sharedState';
@@ -32,10 +32,12 @@ import { getPromptInstall } from '../../../util/installPrompt';
 import { switchPermanentWebVersion } from '../../../util/permanentWebVersion';
 import { getSystemTheme } from '../../../util/systemTheme';
 
+import useAppLayout from '../../../hooks/useAppLayout';
 import useFlag from '../../../hooks/useFlag';
 import { useFolderManagerForUnreadCounters } from '../../../hooks/useFolderManager';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useIsHolidaySeason from '../../main/visualEffects/hooks/useIsHolidaySeason';
 
 import AttachBotItem from '../../middle/composer/AttachBotItem';
 import ConfirmDialog from '../../ui/ConfirmDialog';
@@ -49,6 +51,7 @@ import AccountMenuItems from './AccountMenuItems';
 type OwnProps = {
   onSelectSettings: NoneToVoidFunction;
   onSelectContacts: NoneToVoidFunction;
+  onSelectNews: NoneToVoidFunction;
   onSelectArchived: NoneToVoidFunction;
   onBotMenuOpened: NoneToVoidFunction;
   onBotMenuClosed: NoneToVoidFunction;
@@ -65,7 +68,10 @@ type StateProps = {
   accountsTotalLimit: number;
   hasPasscode?: boolean;
   isWalletAvailable?: boolean;
+  isNewsFeedAvailable?: boolean;
   oldWalletBotId?: string;
+  canAnimate: boolean;
+  areHolidayEffectsDisabled?: boolean;
 } & Pick<GlobalState, 'currentUserId' | 'archiveSettings'>;
 
 const LeftSideMenuItems = ({
@@ -79,9 +85,13 @@ const LeftSideMenuItems = ({
   accountsTotalLimit,
   hasPasscode,
   isWalletAvailable,
+  isNewsFeedAvailable,
   oldWalletBotId,
+  canAnimate,
+  areHolidayEffectsDisabled,
   onSelectArchived,
   onSelectContacts,
+  onSelectNews,
   onSelectSettings,
   onBotMenuOpened,
   onBotMenuClosed,
@@ -99,6 +109,8 @@ const LeftSideMenuItems = ({
     openWalletModal,
   } = getActions();
   const lang = useLang();
+  const { isMobile, isTablet } = useAppLayout();
+  const isHolidaySeason = useIsHolidaySeason();
   const [isSwitchToWebKDialogOpen, openSwitchToWebKDialog, closeSwitchToWebKDialog] = useFlag();
 
   const animationLevelValue = animationLevel !== ANIMATION_LEVEL_MIN
@@ -131,6 +143,11 @@ const LeftSideMenuItems = ({
 
     setSharedSettingOption({ theme: newTheme });
     setSharedSettingOption({ shouldUseSystemTheme });
+  });
+
+  const handleHolidayEffectsToggle = useLastCallback((e: React.SyntheticEvent<HTMLElement>) => {
+    e.stopPropagation();
+    setSharedSettingOption({ areHolidayEffectsDisabled: !areHolidayEffectsDisabled });
   });
 
   const handleAnimationLevelChange = useLastCallback((e: React.SyntheticEvent<HTMLElement>) => {
@@ -218,13 +235,21 @@ const LeftSideMenuItems = ({
       >
         {lang('MenuContacts')}
       </MenuItem>
+      {isNewsFeedAvailable && !isMobile && !isTablet && (
+        <MenuItem
+          icon="news"
+          onClick={onSelectNews}
+        >
+          {lang('NewsTitle')}
+          <span className="menu-item-badge">{lang('New')}</span>
+        </MenuItem>
+      )}
       {isWalletAvailable && (
         <MenuItem
           icon="gram-outline"
           onClick={handleOpenWallet}
         >
           {lang('WalletMenuItem')}
-          <span className="menu-item-badge">{lang('New')}</span>
         </MenuItem>
       )}
       {bots.map((bot) => (
@@ -244,6 +269,20 @@ const LeftSideMenuItems = ({
       >
         {lang('MenuSettings')}
       </MenuItem>
+      {isHolidaySeason && canAnimate && (
+        <MenuItem
+          icon="gift"
+          onClick={handleHolidayEffectsToggle}
+        >
+          <span className="menu-item-name">{lang('MenuHolidayEffects')}</span>
+          <Switcher
+            id="holiday-effects"
+            label={lang('MenuHolidayEffects')}
+            checked={!areHolidayEffectsDisabled}
+            noAnimation
+          />
+        </MenuItem>
+      )}
       <NestedMenuItem
         icon="more"
         footer={footer}
@@ -330,7 +369,7 @@ export default memo(withGlobal<OwnProps>(
     const {
       currentUserId, archiveSettings,
     } = global;
-    const { animationLevel } = selectSharedSettings(global);
+    const { animationLevel, areHolidayEffectsDisabled } = selectSharedSettings(global);
     const attachBots = global.attachMenu.bots;
 
     return {
@@ -344,7 +383,10 @@ export default memo(withGlobal<OwnProps>(
       accountsTotalLimit: selectPremiumLimit(global, 'moreAccounts'),
       hasPasscode: global.passcode.hasPasscode,
       isWalletAvailable: Boolean(global.appConfig.isWalletAvailable),
+      isNewsFeedAvailable: selectIsNewsFeedAvailable(global),
       oldWalletBotId: selectOldWalletBotId(global),
+      canAnimate: selectCanAnimateInterface(global),
+      areHolidayEffectsDisabled,
     };
   },
 )(LeftSideMenuItems));

@@ -13,6 +13,7 @@ import {
 } from '../../types';
 
 import { DEBUG, GENERAL_TOPIC_ID } from '../../../config';
+import { createCallbackManager } from '../../../util/callbacks';
 import {
   omit, omitUndefined, pick,
 } from '../../../util/iteratees';
@@ -37,6 +38,7 @@ import {
   buildApiMessageEntity,
   buildApiPhoto, buildApiUsernames, buildPrivacyRules,
 } from '../apiBuilders/common';
+import { buildApiFeedPosition, buildApiFeedSettings } from '../apiBuilders/feed';
 import { buildApiTopicEdit } from '../apiBuilders/forums';
 import { buildApiStarGiftAuctionUserState, buildApiTypeStarGiftAuctionState } from '../apiBuilders/gifts';
 import { omitVirtualClassFields } from '../apiBuilders/helpers';
@@ -82,6 +84,7 @@ import {
 import { buildApiStealthMode, buildApiStory } from '../apiBuilders/stories';
 import { buildApiEmojiInteraction, buildStickerSet } from '../apiBuilders/symbols';
 import {
+  buildApiBotProfileWidget,
   buildApiPeerSettings,
   buildApiUserStatus,
 } from '../apiBuilders/users';
@@ -109,6 +112,9 @@ import { processMessageAndUpdateThreadInfo } from './entityProcessor';
 
 import LocalUpdatePremiumFloodWait from './UpdatePremiumFloodWait';
 import { LocalUpdateChannelPts, LocalUpdatePts } from './UpdatePts';
+
+const webPageCallbacks = createCallbackManager<(webPage: ApiWebPage) => void>();
+export const addWebPageCallback = webPageCallbacks.addCallback;
 
 export function updater(update: Update) {
   if (update instanceof UpdateServerTimeOffset) {
@@ -147,16 +153,14 @@ export function updater(update: Update) {
     const ephemeralMessage = update.message;
     if (ephemeralMessage.welcomeTemplate) return;
 
-    const { media, replyMarkup } = ephemeralMessage;
+    const { media } = ephemeralMessage;
     const message = buildApiEphemeralMessage(ephemeralMessage);
     const webPages = media ? buildWebPagesFromMedia(media) : undefined;
     if (update instanceof GramJs.UpdateNewEphemeralMessage) {
-      const shouldForceReply = getShouldForceReply(replyMarkup);
       sendApiUpdate({
         '@type': 'newEphemeralMessage',
         message,
         webPages,
-        shouldForceReply,
       });
     } else {
       sendApiUpdate({
@@ -182,7 +186,6 @@ export function updater(update: Update) {
     let message: ApiMessage | undefined;
     let poll: ApiMessagePoll | undefined;
     let webPages: ApiWebPage[] | undefined;
-    let shouldForceReply: boolean | undefined;
 
     if (update instanceof GramJs.UpdateShortChatMessage) {
       message = buildApiMessageFromShortChat(update);
@@ -209,9 +212,6 @@ export function updater(update: Update) {
         poll = buildMessagePollFromMedia(media);
         webPages = buildWebPagesFromMedia(media);
       }
-
-      shouldForceReply = 'replyMarkup' in mtpMessage
-        && getShouldForceReply(mtpMessage.replyMarkup, message.isMentioned);
     }
 
     if (update instanceof GramJs.UpdateNewScheduledMessage) {
@@ -231,7 +231,6 @@ export function updater(update: Update) {
         id: message.id,
         chatId: message.chatId,
         message,
-        shouldForceReply,
         poll,
         webPages,
         isFromNew: true,
@@ -545,6 +544,18 @@ export function updater(update: Update) {
       publicData: update.publicData,
       publicDataHash: update.publicDataHash?.toString(),
     });
+  } else if (update instanceof GramJs.UpdateBotProfileWidget) {
+    sendApiUpdate({
+      '@type': 'updateBotProfileWidget',
+      botId: buildApiPeerId(update.botId, 'user'),
+      widget: update.widget && buildApiBotProfileWidget(update.widget),
+    });
+  } else if (update instanceof GramJs.UpdateBotProfileWidgetData) {
+    sendApiUpdate({
+      '@type': 'updateBotProfileWidgetData',
+      botId: buildApiPeerId(update.botId, 'user'),
+      chatData: update.chatData,
+    });
   } else if (update instanceof GramJs.UpdateMessagePoll) {
     const {
       pollId, poll, results, peer, msgId, topMsgId,
@@ -852,6 +863,7 @@ export function updater(update: Update) {
         id: chatId,
         chat: {
           isRestricted: true,
+          isInNews: false,
         },
       });
 
@@ -1143,6 +1155,7 @@ export function updater(update: Update) {
   } else if (update instanceof GramJs.UpdateWebPage || update instanceof GramJs.UpdateChannelWebPage) {
     const webPage = buildWebPage(update.webpage);
     if (webPage) {
+      webPageCallbacks.runCallbacks(webPage);
       sendApiUpdate({
         '@type': 'updateWebPage',
         webPage,
@@ -1260,6 +1273,11 @@ export function updater(update: Update) {
       location: update.location,
       isUnconfirmed: update.unconfirmed,
     });
+  } else if (update instanceof GramJs.UpdateSimBindState) {
+    sendApiUpdate({
+      '@type': 'updateSimBindState',
+      isRestricted: Boolean(update.state.restricted),
+    });
   } else if (update instanceof GramJs.UpdateChannelViewForumAsMessages) {
     sendApiUpdate({
       '@type': 'updateViewForumAsMessages',
@@ -1342,6 +1360,17 @@ export function updater(update: Update) {
       strings,
       keysToRemove,
     });
+  } else if (update instanceof GramJs.UpdateReadFeed) {
+    sendApiUpdate({
+      '@type': 'updateReadFeed',
+      filterId: update.filterId,
+      maxPosition: buildApiFeedPosition(update.maxPosition),
+    });
+  } else if (update instanceof GramJs.UpdateForYouSettings) {
+    sendApiUpdate({
+      '@type': 'updateNewsFeedSettings',
+      settings: buildApiFeedSettings(update.settings),
+    });
   } else if (update instanceof LocalUpdatePremiumFloodWait) { // Local updates
     sendApiUpdate({
       '@type': 'updatePremiumFloodWait',
@@ -1355,19 +1384,6 @@ export function updater(update: Update) {
     const params = typeof update === 'object' && 'className' in update ? update.className : update;
     log('UNEXPECTED UPDATE', params);
   }
-}
-
-function getShouldForceReply(replyMarkup: GramJs.TypeReplyMarkup | undefined, isMentioned?: boolean) {
-  if (replyMarkup instanceof GramJs.ReplyInlineMarkup) {
-    return Boolean(replyMarkup.forceReply);
-  }
-
-  if (replyMarkup instanceof GramJs.ReplyKeyboardForceReply
-    || (replyMarkup instanceof GramJs.ReplyKeyboardMarkup && replyMarkup.forceReply)) {
-    return !replyMarkup.selective || Boolean(isMentioned);
-  }
-
-  return false;
 }
 
 function isChatDialogPeer(

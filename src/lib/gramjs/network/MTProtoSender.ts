@@ -3,7 +3,7 @@ import type { TLMessage } from '../tl/core';
 import { throttle } from '../../../util/schedulers';
 import { RPCError, RPCMessageToError } from '../errors';
 import {
-  BinaryReader, type Logger, MessagePacker,
+  BinaryReader, BinaryWriter, type Logger, MessagePacker,
 } from '../extensions';
 import { Api } from '../tl';
 import GZIPPacked from '../tl/core/GZIPPacked';
@@ -407,6 +407,7 @@ export default class MTProtoSender {
     let connectionError: unknown;
 
     for (let attempt = 0; attempt < this._retries + this._retriesToFallback; attempt++) {
+      if (this.userDisconnected) break;
       try {
         if (this._getShouldUseFallback && attempt < this._retriesToFallback) {
           // The first attempt keeps WebSocket, since the main connection may be on HTTP only for a moment
@@ -435,6 +436,7 @@ export default class MTProtoSender {
         break;
       } catch (err) {
         connectionError = err;
+        if (this.userDisconnected) break;
         if (err instanceof PermAuthKeyInvalidError) {
           if (!this._isExported) this._handleBadAuthKey();
           break;
@@ -550,6 +552,7 @@ export default class MTProtoSender {
     this.logWithIndex.warn('Disconnecting...');
     const connection = this.getConnection();
     if (!connection) return;
+    if (this.isConnecting && !connection.isConnected()) connection.socket.close();
     this._disconnect(connection);
   }
 
@@ -652,6 +655,24 @@ export default class MTProtoSender {
     });
   }
 
+  // Built ahead of time on its own session, for the page to send once it is gone, so that later messages
+  // of this session leave its `msg_id` valid. With PFS a concurrent session needs its own temp key
+  // (https://core.telegram.org/api/datacenter#parallel-sessions), but this one is sent when the page is destroyed
+  // along with its session, before the next master gets the lock, so it follows them like a reconnect
+  async buildDeferredBeacon(request: CallableRequest) {
+    if (!this._userConnected || !(this._fallbackConnection instanceof HttpConnection)) {
+      throw new Error('Cannot send requests while disconnected');
+    }
+    const state = this._state.forkSession();
+    const buffer = new BinaryWriter(new Uint8Array(0));
+    state.writeDataAsMessage(buffer, request.getBytes(), true);
+
+    return {
+      url: this._fallbackConnection.href,
+      data: await state.encryptMessageData(buffer.getValue()),
+    };
+  }
+
   /**
    * Performs the actual connection, retrying, generating the
    * authorization key if necessary, and starting the send and
@@ -666,6 +687,11 @@ export default class MTProtoSender {
       this._log.info('Connecting to {0}...'.replace('{0}', connection._ip));
       await connection.connect();
       this._log.debug('Connection success!');
+    }
+
+    if (this.userDisconnected) {
+      connection.disconnect();
+      throw new Error('Disconnect');
     }
 
     const authTimeout = setTimeout(() => connection.disconnect(), AUTHENTICATION_TIMEOUT);

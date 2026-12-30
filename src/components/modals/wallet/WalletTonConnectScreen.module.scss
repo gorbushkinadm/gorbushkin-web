@@ -66,6 +66,13 @@
   text-align: center;
 }
 
+.estimateNote {
+  margin-block: -0.5rem;
+  padding-block: 0.25rem;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .dangerLabel {
   color: var(--color-error);
 }
@@ -103,6 +110,130 @@
 // The heading sits on the island it names
 .dataTitle {
   margin-bottom: -0.5rem;
+}
+
+// The counter-scaled content changes scrollHeight until the reveal finishes
+.revealing:global(.custom-scroll) {
+  scrollbar-color: transparent transparent;
+  transition: none;
+
+  &::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+}
+
+.preview {
+  isolation: isolate;
+  position: relative;
+
+  margin-block: 0;
+  padding: 0 1rem;
+
+  background: transparent;
+  box-shadow: none;
+
+  &::before {
+    content: "";
+
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    transform-origin: top;
+
+    border-radius: inherit;
+
+    background-color: var(--color-island);
+    box-shadow: var(--shadow-island);
+
+    corner-shape: inherit;
+  }
+}
+
+.row {
+  position: relative;
+  padding-block: 0.875rem;
+  overflow-wrap: anywhere;
+
+  &:not([open])::details-content {
+    pointer-events: none;
+    position: absolute;
+    inset-inline: 0;
+  }
+
+  & + & {
+    border-top: 1px solid var(--color-borders);
+  }
+}
+
+.summary {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+
+  list-style: none;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+}
+
+.summaryText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  min-width: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+
+  line-height: 1.25rem;
+}
+
+.amount {
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.shortAddress,
+.info {
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  color: var(--color-text-secondary);
+}
+
+.row[open] .shortAddress {
+  display: none;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+
+  .row[open] & {
+    transform: rotate(180deg);
+  }
+}
+
+.row .message {
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+
+  .data {
+    font-family: var(--font-family-monospace);
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    text-wrap: balance;
+    word-break: break-all;
+  }
 }
 
 // The answers to the request sit together on one island

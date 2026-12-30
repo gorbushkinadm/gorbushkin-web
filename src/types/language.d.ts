@@ -61,6 +61,8 @@ export interface LangPair {
   'WidgetStopped': undefined;
   'WidgetUnavailable': undefined;
   'WidgetUnsupportedBrowser': undefined;
+  'WidgetPageStopped': undefined;
+  'WidgetStart': undefined;
   'PageContentUnsupported': undefined;
   'UnsupportedBlockTitle': undefined;
   'UnsupportedBlockMessage': undefined;
@@ -210,12 +212,13 @@ export interface LangPair {
   'VoipGroupUserRemove': undefined;
   'Back': undefined;
   'VoipChatJoin': undefined;
-  'CallStatusHanging': undefined;
   'CallStatusRequesting': undefined;
   'CallStatusRinging': undefined;
   'CallStatusIncoming': undefined;
   'CallStatusWaiting': undefined;
   'CallStatusExchanging': undefined;
+  'CallStatusConnecting': undefined;
+  'CallStatusReconnecting': undefined;
   'CallMuteAudio': undefined;
   'CallUnmuteAudio': undefined;
   'CallStopVideo': undefined;
@@ -281,6 +284,7 @@ export interface LangPair {
   'Delete': undefined;
   'FakeMessage': undefined;
   'ScamMessage': undefined;
+  'SpamMessage': undefined;
   'SendWithoutSound': undefined;
   'SetReminder': undefined;
   'ScheduleMessage': undefined;
@@ -394,6 +398,9 @@ export interface LangPair {
   'SessionPreviewAcceptSecret': undefined;
   'SessionPreviewAcceptCalls': undefined;
   'AuthSessionsCurrentSession': undefined;
+  'SessionSimBindPrimary': undefined;
+  'SimBindTitle': undefined;
+  'SimBindSwitchAccount': undefined;
   'TerminateAllSessions': undefined;
   'OtherSessions': undefined;
   'TerminateOldSessionHeader': undefined;
@@ -686,6 +693,10 @@ export interface LangPair {
   'NewContactAdd': undefined;
   'NewContactBlock': undefined;
   'ReportSpamAndLeave': undefined;
+  'AutoSpamInfo': undefined;
+  'NotSpam': undefined;
+  'NotSpamDoneTitle': undefined;
+  'NotSpamDoneText': undefined;
   'ChatConfirmReportSpamChannel': undefined;
   'Block': undefined;
   'DeleteThisChat': undefined;
@@ -792,6 +803,8 @@ export interface LangPair {
   'EphemeralRevertDescription': undefined;
   'EphemeralAnchoredNotice': undefined;
   'EphemeralUpdated': undefined;
+  'EphemeralCantSchedule': undefined;
+  'EphemeralCommandAmbiguous': undefined;
   'NoStickers': undefined;
   'Save': undefined;
   'ConversationEmptyPlaceholder': undefined;
@@ -896,6 +909,8 @@ export interface LangPair {
   'ChatListMarkAllAsRead': undefined;
   'PaymentCardNumber': undefined;
   'CheckoutTotalAmount': undefined;
+  'PaymentTip': undefined;
+  'PaymentTipOptional': undefined;
   'PaymentCheckoutMethod': undefined;
   'PaymentCheckoutProvider': undefined;
   'PaymentShippingAddress': undefined;
@@ -1058,6 +1073,7 @@ export interface LangPair {
   'SaveLink': undefined;
   'CreateLink': undefined;
   'LinkCopied': undefined;
+  'LinkCopyFailed': undefined;
   'QrCodeTitle': undefined;
   'QrCodeCopy': undefined;
   'QrCodeCopied': undefined;
@@ -1532,6 +1548,7 @@ export interface LangPair {
   'MenuSettings': undefined;
   'MenuMore': undefined;
   'MenuNightMode': undefined;
+  'MenuHolidayEffects': undefined;
   'AriaMenuEnableNightMode': undefined;
   'AriaMenuDisableNightMode': undefined;
   'AriaSettingsEditProfilePhoto': undefined;
@@ -1736,6 +1753,7 @@ export interface LangPair {
   'StarsTransactionsAll': undefined;
   'StarsTransactionsIncoming': undefined;
   'StarsTransactionsOutgoing': undefined;
+  'StarsTransactionsEmpty': undefined;
   'ProfileTabSavedDialogs': undefined;
   'ProfileTabStories': undefined;
   'ProfileTabStoriesArchive': undefined;
@@ -2042,7 +2060,6 @@ export interface LangPair {
   'GiftMessagePublicHint': undefined;
   'GiftMessageHint': undefined;
   'GiftMessageAddHint': undefined;
-  'GiftMessageSendNow': undefined;
   'GiftResaleFilterForStars': undefined;
   'GiftResaleFilterForTon': undefined;
   'GiftResaleFilterFromFragment': undefined;
@@ -2078,14 +2095,23 @@ export interface LangPair {
   'GiftRibbonResale': undefined;
   'GiftCategoryCollectibles': undefined;
   'GiftCategoryMyGifts': undefined;
-  'GiftSortByPrice': undefined;
-  'GiftSortByNumber': undefined;
   'ContextMenuItemSelectAll': undefined;
   'ValueGiftSortByDate': undefined;
   'ValueGiftSortByPrice': undefined;
   'ValueGiftSortByNumber': undefined;
   'ResellGiftsNoFound': undefined;
   'ResellGiftsClearFilters': undefined;
+  'GiftMarket': undefined;
+  'GiftMarketSearch': undefined;
+  'GiftMarketRecent': undefined;
+  'GiftMarketCollection': undefined;
+  'GiftMarketNoCollections': undefined;
+  'GiftMarketSortNewest': undefined;
+  'GiftMarketSortPriceAsc': undefined;
+  'GiftMarketSortPriceDesc': undefined;
+  'GiftMarketSortNumber': undefined;
+  'GiftMarketMyMoney': undefined;
+  'GiftRibbonNew': undefined;
   'GiftResaleStarsOnly': undefined;
   'SendInStandardQuality': undefined;
   'SendInHighQuality': undefined;
@@ -2877,7 +2903,6 @@ export interface LangPair {
   'WalletConnectContractData': undefined;
   'WalletConnectSignData': undefined;
   'WalletConnectSign': undefined;
-  'WalletConnectSignMessageNote': undefined;
   'WalletConnectReviewSign': undefined;
   'WalletConnectBinaryData': undefined;
   'WalletConnectBlindSign': undefined;
@@ -2893,12 +2918,72 @@ export interface LangPair {
   'WalletConnectActionDeployContract': undefined;
   'WalletConnectActionCollectible': undefined;
   'WalletConnectActionToken': undefined;
+  'WalletConnectActionSend': undefined;
+  'WalletConnectAssetAddress': undefined;
+  'WalletConnectAssetUnverified': undefined;
+  'WalletConnectSendToContract': undefined;
+  'WalletConnectOwnWallet': undefined;
+  'WalletConnectEstimateNote': undefined;
+  'WalletConnectEffects': undefined;
+  'WalletConnectActionBurn': undefined;
+  'WalletConnectAssetMissing': undefined;
+  'WalletConnectMismatch': undefined;
+  'WalletConnectUnverified': undefined;
+  'WalletConnectUnknownCall': undefined;
+  'WalletConnectNoMetadata': undefined;
+  'WalletConnectCollection': undefined;
   'WalletConnectActionUnknown': undefined;
   'WalletConnectEmulationFailed': undefined;
   'WalletConnectEmulationIncomplete': undefined;
   'WalletTransactionSimulationFailed': undefined;
   'WalletConnectFeeEstimating': undefined;
   'WalletConnectData': undefined;
+  'WalletStakingTitle': undefined;
+  'WalletStakingWithdrawAnyTime': undefined;
+  'WalletStakingRemainingLink': undefined;
+  'WalletStakingUpdating': undefined;
+  'WalletStakingIntroTitle': undefined;
+  'WalletStakingIntroEarn': undefined;
+  'WalletStakingIntroWithdraw': undefined;
+  'WalletStakingIntroWithdrawText': undefined;
+  'WalletStakingIntroButton': undefined;
+  'WalletStakeTitle': undefined;
+  'WalletUnstakeTitle': undefined;
+  'WalletStakeAll': undefined;
+  'WalletUnstakeAll': undefined;
+  'WalletStakingWaitTransfer': undefined;
+  'WalletUnstakeInstantTitle': undefined;
+  'WalletUnstakeInstantText': undefined;
+  'WalletUnstakeDelayedSoonTitle': undefined;
+  'WalletUnstakeDelayedNoInstant': undefined;
+  'WalletUnstakeTwoPartsTitle': undefined;
+  'WalletStakingYourStake': undefined;
+  'WalletStakingStakedLabel': undefined;
+  'WalletStakingRate': undefined;
+  'WalletStakingUnstake': undefined;
+  'WalletStakingStakeMore': undefined;
+  'WalletStakingHaltedNotice': undefined;
+  'WalletStakingDepositsClosedNotice': undefined;
+  'WalletStakingReason': undefined;
+  'WalletStakingStatus': undefined;
+  'WalletStakingStatusUnlocking': undefined;
+  'WalletStakingStatusCompleting': undefined;
+  'WalletStakingStatusCompleted': undefined;
+  'WalletTransactionStakingDeposit': undefined;
+  'WalletTransactionStakingWithdrawal': undefined;
+  'WalletTransactionStakingRequest': undefined;
+  'WalletStakingReturningSoon': undefined;
+  'WalletUnstakeAllSent': undefined;
+  'WalletStakeFailedTitle': undefined;
+  'WalletUnstakeFailedTitle': undefined;
+  'WalletStakingFailedText': undefined;
+  'WalletStakeAmountTooSmall': undefined;
+  'WalletUnstakeAmountTooSmall': undefined;
+  'WalletStakingDepositsClosed': undefined;
+  'WalletStakingHalted': undefined;
+  'WalletStakingUnreachable': undefined;
+  'WalletStakingNothing': undefined;
+  'WalletStakingDisabled': undefined;
   'RichMediaCollage': undefined;
   'RichMediaSlideshow': undefined;
   'RichMediaRetry': undefined;
@@ -3464,7 +3549,6 @@ export interface LangPair {
   'StoryRepliesLockedButton': undefined;
   'StorySave': undefined;
   'StoryStatistics': undefined;
-  'StoryBoostsRequired': undefined;
   'StoryLiveAlready': undefined;
   'StoryUploadFailed': undefined;
   'StoryNewTitle': undefined;
@@ -3648,9 +3732,12 @@ export interface LangPair {
   'ChatNameCopied': undefined;
   'SettingsTestServerLogin': undefined;
   'SettingsStartWave': undefined;
+  'SettingsLaunchNewYear': undefined;
+  'SettingsForceSnow': undefined;
   'SettingsVaporizeButton': undefined;
   'DebugDownloadLog': undefined;
   'SettingsAllowHttp': undefined;
+  'SettingsWidgetsOnClick': undefined;
   'SettingsForceHttp': undefined;
   'DebugExportedSenders': undefined;
   'TestServer': undefined;
@@ -3703,6 +3790,7 @@ export interface LangPair {
   'ErrorInviteHashExpired': undefined;
   'ErrorInviteHashInvalid': undefined;
   'ErrorChannelsTooMuch': undefined;
+  'ErrorNewsHiddenChannelsLimit': undefined;
   'ErrorUserAlreadyParticipant': undefined;
   'ErrorScheduleDateInvalid': undefined;
   'ErrorWallpaperDimensionsInvalid': undefined;
@@ -3744,6 +3832,7 @@ export interface LangPair {
   'SettingsKeywordsChatBackground': undefined;
   'SettingsKeywordsTheme': undefined;
   'SettingsKeywordsTextSize': undefined;
+  'SettingsKeywordsSpeech': undefined;
   'SettingsKeywordsPerformance': undefined;
   'SettingsKeywordsTimeFormat': undefined;
   'SettingsKeywordsNotifications': undefined;
@@ -3765,6 +3854,132 @@ export interface LangPair {
   'SettingsKeywordsLogOut': undefined;
   'SettingsKeywordsShortcuts': undefined;
   'SettingsSearchEmpty': undefined;
+  'SpeechToText': undefined;
+  'SpeechEngine': undefined;
+  'SpeechEngineLocal': undefined;
+  'SpeechEngineLocalInfo': undefined;
+  'SpeechEngineBrowserLocal': undefined;
+  'SpeechEngineBrowserLocalInfo': undefined;
+  'SpeechEngineBrowserRemote': undefined;
+  'SpeechEngineBrowserRemoteInfo': undefined;
+  'SpeechLanguages': undefined;
+  'SpeechAutoDetect': undefined;
+  'SpeechLanguagesEmpty': undefined;
+  'SpeechLearnMore': undefined;
+  'SpeechInfoTitle': undefined;
+  'SpeechInfoText': undefined;
+  'SpeechInfoSample': undefined;
+  'SpeechInfoPrivateTitle': undefined;
+  'SpeechInfoPrivateText': undefined;
+  'SpeechInfoModelsTitle': undefined;
+  'SpeechInfoModelsText': undefined;
+  'SpeechInfoCompactTitle': undefined;
+  'SpeechInfoCompactText': undefined;
+  'SpeechVariantLatinRussian': undefined;
+  'SpeechLanguageUpdate': undefined;
+  'SpeechDeleteModels': undefined;
+  'SpeechLiveText': undefined;
+  'SpeechLiveTextInfo': undefined;
+  'SpeechListening': undefined;
+  'SpeechDetecting': undefined;
+  'SpeechSendText': undefined;
+  'SpeechVoiceTranscription': undefined;
+  'SpeechVoiceOnDevice': undefined;
+  'SpeechVoiceCloud': undefined;
+  'SpeechParagraphs': undefined;
+  'SpeechParagraphsInfo': undefined;
+  'SpeechVoiceTranscriptionInfo': undefined;
+  'SpeechEnhance': undefined;
+  'SpeechEnhancing': undefined;
+  'SpeechEnhanceStyles': undefined;
+  'SpeechEnhanceErrorLimit': undefined;
+  'SpeechEnhanceError': undefined;
+  'SpeechErrorLanguage': undefined;
+  'SpeechErrorDownload': undefined;
+  'SpeechError': undefined;
+  'NewsTitle': undefined;
+  'NewsForYou': undefined;
+  'NewsAdded': undefined;
+  'NewsRefresh': undefined;
+  'NewsMarkAllRead': undefined;
+  'NewsNewPosts': undefined;
+  'NewsSearchPlaceholder': undefined;
+  'NewsDisplayCompact': undefined;
+  'NewsDisplayExpanded': undefined;
+  'NewsPostRated': undefined;
+  'NewsInteresting': undefined;
+  'NewsNotInterested': undefined;
+  'NewsInterests': undefined;
+  'NewsSaveInterests': undefined;
+  'NewsInterestsSaved': undefined;
+  'NewsInterestsError': undefined;
+  'NewsCaughtUpTitle': undefined;
+  'NewsCaughtUpSubtitle': undefined;
+  'NewsCaughtUpTitleScroll': undefined;
+  'NewsCaughtUpSubtitleScroll': undefined;
+  'NewsCaughtUpTitleHeadlines': undefined;
+  'NewsCaughtUpSubtitleHeadlines': undefined;
+  'NewsLoadErrorTitle': undefined;
+  'NewsLoadErrorSubtitle': undefined;
+  'NewsSettings': undefined;
+  'NewsSettingsInterests': undefined;
+  'NewsSettingsInterestsAbout': undefined;
+  'NewsSettingsTranslate': undefined;
+  'NewsSettingsTranslateTo': undefined;
+  'NewsSettingsTranslateAbout': undefined;
+  'NewsSettingsArchive': undefined;
+  'NewsSettingsArchiveAbout': undefined;
+  'NewsSettingsFolders': undefined;
+  'NewsSettingsFoldersAbout': undefined;
+  'NewsSettingsSaved': undefined;
+  'NewsSettingsError': undefined;
+  'NewsHiddenChannels': undefined;
+  'NewsHiddenChannelsAbout': undefined;
+  'NewsHiddenChannelsUnhide': undefined;
+  'NewsHideChannel': undefined;
+  'NewsHiddenTitle': undefined;
+  'NewsHiddenNotLikeThis': undefined;
+  'NewsFeedbackLess': undefined;
+  'NewsTranslationTranslate': undefined;
+  'NewsTranslationNotNow': undefined;
+  'NewsTranslationDoNotTranslate': undefined;
+  'NewsTranslationOther': undefined;
+  'ChannelAddToNews': undefined;
+  'ChannelAddedToNews': undefined;
+  'ChannelAddedToChats': undefined;
+  'ChannelAddToChats': undefined;
+  'ChannelRemoveFromNews': undefined;
+  'ChannelRemoveFromChats': undefined;
+  'ChannelNotify': undefined;
+  'ChannelDoNotNotify': undefined;
+  'ShortNow': undefined;
+  'AdsInfoNewsTitle': undefined;
+  'AdsInfoNewsPrivateTitle': undefined;
+  'AdsInfoNewsPrivateLink': undefined;
+  'AdsInfoNewsPowerfulTitle': undefined;
+  'AdsInfoNewsPowerfulText': undefined;
+  'AdsInfoNewsLaunchTitle': undefined;
+  'AdsInfoNewsLaunchText': undefined;
+  'AdsInfoNewsLaunchButton': undefined;
+  'BoostAdditionalFeatures': undefined;
+  'ChannelBoostAdditionalFeaturesText': undefined;
+  'GroupBoostAdditionalFeaturesText': undefined;
+  'BoostEnableStories': undefined;
+  'BoostIncreaseStoryLimit': undefined;
+  'ChannelBoostPremiumUsersCanBoost': undefined;
+  'GroupBoostPremiumUsersCanBoost': undefined;
+  'BoostOwnerBoost': undefined;
+  'BoostReassignTitle': undefined;
+  'BoostFeatureProfileIcon': undefined;
+  'BoostFeatureProfileIconGroup': undefined;
+  'BoostFeatureLinkIcon': undefined;
+  'BoostFeatureEmojiStatuses': undefined;
+  'BoostFeatureCustomWallpaper': undefined;
+  'BoostFeatureCustomWallpaperGroup': undefined;
+  'BoostFeatureTranscription': undefined;
+  'BoostFeatureEmojiPack': undefined;
+  'BoostFeatureNoAds': undefined;
+  'BoostFeatureAutoTranslate': undefined;
 }
 
 export interface LangPairWithVariables<V = LangVariable> {
@@ -3997,6 +4212,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ConversationPinMessagesFor': {
     'user': V;
+  };
+  'SimBindText': {
+    'phone': V;
   };
   'AutodownloadSizeLimitUpTo': {
     'limit': V;
@@ -5974,6 +6192,84 @@ export interface LangPairWithVariables<V = LangVariable> {
   'WalletConnectFee': {
     'amount': V;
   };
+  'WalletConnectBalanceNote': {
+    'amount': V;
+  };
+  'WalletStakingEarn': {
+    'percent': V;
+  };
+  'WalletStakingUnlocksIn': {
+    'amount': V;
+    'time': V;
+  };
+  'WalletStakingUnlocking': {
+    'amount': V;
+  };
+  'WalletStakingCompletesIn': {
+    'amount': V;
+    'time': V;
+  };
+  'WalletStakingProcessing': {
+    'amount': V;
+  };
+  'WalletStakeYearlyText': {
+    'percent': V;
+  };
+  'WalletStakeButton': {
+    'amount': V;
+  };
+  'WalletUnstakeButton': {
+    'amount': V;
+  };
+  'WalletUnstakeMax': {
+    'amount': V;
+  };
+  'WalletStakeMax': {
+    'amount': V;
+  };
+  'WalletStakeNeedsBalance': {
+    'amount': V;
+  };
+  'WalletStakingMinimum': {
+    'amount': V;
+  };
+  'WalletUnstakeRestMinimum': {
+    'amount': V;
+  };
+  'WalletUnstakeNeedsFee': {
+    'amount': V;
+  };
+  'WalletUnstakeDelayedTitle': {
+    'time': V;
+  };
+  'WalletUnstakePartNow': {
+    'amount': V;
+  };
+  'WalletUnstakePartLater': {
+    'amount': V;
+    'time': V;
+  };
+  'WalletUnstakePartRoundEnd': {
+    'amount': V;
+  };
+  'WalletStakingRateValue': {
+    'percent': V;
+  };
+  'WalletStakingStatusUnlocksIn': {
+    'time': V;
+  };
+  'WalletStakingStatusCompletesIn': {
+    'time': V;
+  };
+  'WalletStakingReturningIn': {
+    'time': V;
+  };
+  'WalletStakeSent': {
+    'amount': V;
+  };
+  'WalletUnstakeSent': {
+    'amount': V;
+  };
   'ActionGiftStarsSubtitle': {
     'peer': V;
   };
@@ -6364,6 +6660,98 @@ export interface LangPairWithVariables<V = LangVariable> {
   'VoiceChatJoinConfirmChannel': {
     'chat': V;
   };
+  'SpeechPrivate': {
+    'link': V;
+  };
+  'SpeechLanguageDownload': {
+    'size': V;
+  };
+  'SpeechLanguageVariant': {
+    'language': V;
+    'variant': V;
+  };
+  'SpeechLanguageDownloading': {
+    'percent': V;
+  };
+  'SpeechLanguageDownloadedSize': {
+    'size': V;
+  };
+  'SpeechDownloadingLanguage': {
+    'language': V;
+    'percent': V;
+  };
+  'NewsChannelHidden': {
+    'title': V;
+  };
+  'NewsHiddenNotFromChannel': {
+    'title': V;
+  };
+  'NewsHiddenChannelDone': {
+    'title': V;
+  };
+  'NewsTranslationAsk': {
+    'language': V;
+  };
+  'ChannelAddedToNewsBulletin': {
+    'title': V;
+  };
+  'ChannelAddedToChatsBulletin': {
+    'title': V;
+  };
+  'ChannelRemovedFromNewsBulletin': {
+    'title': V;
+  };
+  'ChannelRemovedFromChatsBulletin': {
+    'title': V;
+  };
+  'ChannelNotifyBulletin': {
+    'title': V;
+  };
+  'ChannelDoNotNotifyBulletin': {
+    'title': V;
+  };
+  'ChannelArchivedBulletin': {
+    'title': V;
+  };
+  'ChannelUnarchivedBulletin': {
+    'title': V;
+  };
+  'AdsInfoNewsPrivateText': {
+    'link': V;
+  };
+  'BoostLevelUnlocks': {
+    'level': V;
+  };
+  'GroupBoostForBadge': {
+    'chat': V;
+  };
+  'ChannelBoostEnableStoriesText': {
+    'moreBoosts': V;
+  };
+  'GroupBoostEnableStoriesText': {
+    'moreBoosts': V;
+  };
+  'ChannelBoostStoryLimitText': {
+    'moreBoosts': V;
+    'stories': V;
+  };
+  'GroupBoostStoryLimitText': {
+    'moreBoosts': V;
+    'stories': V;
+  };
+  'ChannelBoostAutoTranslateText': {
+    'level': V;
+  };
+  'BoostReassignExpiresOn': {
+    'date': V;
+  };
+  'BoostReassignAvailableIn': {
+    'time': V;
+  };
+  'BoostReassignDone': {
+    'boosts': V;
+    'chats': V;
+  };
 }
 
 export interface LangPairPlural {
@@ -6425,6 +6813,9 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'ChatUnpinAllMessagesConfirmation': {
+    'count': V;
+  };
+  'AriaLabelSenderBoosts': {
     'count': V;
   };
   'GroupInfoParticipantCount': {
@@ -6779,6 +7170,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'GiftAttributeSymbolPlural': {
     'count': V;
   };
+  'GiftMarketCollections': {
+    'count': V;
+  };
+  'GiftMarketCollectionsLimit': {
+    'count': V;
+  };
   'MessageActionTodoTaskCount': {
     'count': V;
   };
@@ -6924,8 +7321,35 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'WalletConnectExpiresIn': {
     'count': V;
   };
+  'WalletConnectRawUnits': {
+    'amount': V;
+  };
   'WalletConnectRecipients': {
     'count': V;
+  };
+  'WalletStakingStaked': {
+    'amount': V;
+  };
+  'WalletStakingYearly': {
+    'percent': V;
+    'amount': V;
+  };
+  'WalletStakingRemaining': {
+    'link': V;
+    'amount': V;
+  };
+  'WalletStakingIntroEarnText': {
+    'percent': V;
+    'count': V;
+  };
+  'WalletStakeYearlyTitle': {
+    'amount': V;
+  };
+  'WalletStakeBalance': {
+    'amount': V;
+  };
+  'WalletUnstakeStaked': {
+    'amount': V;
   };
   'RichMediaSkippedFiles': {
     'count': V;
@@ -7167,6 +7591,65 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'PageTitleNotifications': {
+    'count': V;
+  };
+  'NewsNewPostsCount': {
+    'count': V;
+  };
+  'ShortMinutesAgo': {
+    'count': V;
+  };
+  'ShortHoursAgo': {
+    'count': V;
+  };
+  'GroupBoostMemberBoosted': {
+    'user': V;
+    'count': V;
+  };
+  'BoostStoriesPerDay': {
+    'count': V;
+  };
+  'BoostReassignText': {
+    'chat': V;
+    'count': V;
+  };
+  'BoostReassignWaitForCooldown': {
+    'count': V;
+  };
+  'BoostReassignDoneBoosts': {
+    'count': V;
+  };
+  'BoostReassignDoneChannels': {
+    'count': V;
+  };
+  'BoostReassignDoneGroups': {
+    'count': V;
+  };
+  'BoostReassignDoneGroupsAndChannels': {
+    'count': V;
+  };
+  'BoostFeatureStoriesPerDay': {
+    'count': V;
+  };
+  'BoostFeatureReactions': {
+    'count': V;
+  };
+  'BoostFeatureNameColor': {
+    'count': V;
+  };
+  'BoostFeatureProfileColor': {
+    'count': V;
+  };
+  'BoostFeatureProfileColorGroup': {
+    'count': V;
+  };
+  'BoostFeatureLinkColor': {
+    'count': V;
+  };
+  'BoostFeatureWallpaper': {
+    'count': V;
+  };
+  'BoostFeatureWallpaperGroup': {
     'count': V;
   };
 }
@@ -7488,8 +7971,13 @@ export interface LangKeyGroups {
       | 'UnlockTimerPublicPostsSearch'
       | 'StealthModeOnHint'
       | 'GiftAuctionTimeLeft'
+      | 'WalletUnstakeDelayedTitle'
+      | 'WalletStakingStatusUnlocksIn'
+      | 'WalletStakingStatusCompletesIn'
+      | 'WalletStakingReturningIn'
       | 'ChannelBoostErrorBoostTooOftenText'
-      | 'LiveLocationUpdatedYesterdayAt';
+      | 'LiveLocationUpdatedYesterdayAt'
+      | 'BoostReassignAvailableIn';
     variables: 'time';
   };
   'date,time': {
@@ -7515,8 +8003,16 @@ export interface LangKeyGroups {
       | 'StarsNeededTextReactions'
       | 'StarsReactionText'
       | 'VoiceChatJoinConfirm'
-      | 'VoiceChatJoinConfirmChannel';
+      | 'VoiceChatJoinConfirmChannel'
+      | 'GroupBoostForBadge';
     variables: 'chat';
+  };
+  'phone': {
+    keys:
+      | 'SimBindText'
+      | 'UsernameByPhoneNotFound'
+      | 'FragmentPhoneTitle';
+    variables: 'phone';
   };
   'action': {
     keys:
@@ -7730,7 +8226,8 @@ export interface LangKeyGroups {
       | 'StarsSubscriptionExpiredInfo'
       | 'StarsSubscriptionExpires'
       | 'StarsSubscriptionRefulfillInfo'
-      | 'StarsSubscriptionRenews';
+      | 'StarsSubscriptionRenews'
+      | 'BoostReassignExpiresOn';
     variables: 'date';
   };
   'amount': {
@@ -7795,6 +8292,21 @@ export interface LangKeyGroups {
       | 'WalletAlsoHaveOldWallets'
       | 'WalletAlsoHaveEarnings'
       | 'WalletConnectFee'
+      | 'WalletConnectBalanceNote'
+      | 'WalletStakingUnlocking'
+      | 'WalletStakingProcessing'
+      | 'WalletStakeButton'
+      | 'WalletUnstakeButton'
+      | 'WalletUnstakeMax'
+      | 'WalletStakeMax'
+      | 'WalletStakeNeedsBalance'
+      | 'WalletStakingMinimum'
+      | 'WalletUnstakeRestMinimum'
+      | 'WalletUnstakeNeedsFee'
+      | 'WalletUnstakePartNow'
+      | 'WalletUnstakePartRoundEnd'
+      | 'WalletStakeSent'
+      | 'WalletUnstakeSent'
       | 'NotificationStarsGiftSentYou'
       | 'PricePerMonth';
     variables: 'amount';
@@ -7813,12 +8325,6 @@ export interface LangKeyGroups {
     keys:
       | 'GuardManagedByDescription';
     variables: 'approvalInfo' | 'managedBy';
-  };
-  'phone': {
-    keys:
-      | 'UsernameByPhoneNotFound'
-      | 'FragmentPhoneTitle';
-    variables: 'phone';
   };
   'query': {
     keys:
@@ -7862,7 +8368,9 @@ export interface LangKeyGroups {
       | 'RichEditorHeadingLevel'
       | 'RatingLevel'
       | 'BoostsLevel'
-      | 'RevenueSharingAdsInfo3Subtitle';
+      | 'RevenueSharingAdsInfo3Subtitle'
+      | 'BoostLevelUnlocks'
+      | 'ChannelBoostAutoTranslateText';
     variables: 'level';
   };
   'channel,group': {
@@ -7902,7 +8410,9 @@ export interface LangKeyGroups {
       | 'MiniAppsDisclaimerButton'
       | 'ReportSponsoredReportedLearn'
       | 'SubscribeTagAbout'
-      | 'UsernamePurchaseAvailable';
+      | 'UsernamePurchaseAvailable'
+      | 'SpeechPrivate'
+      | 'AdsInfoNewsPrivateText';
     variables: 'link';
   };
   'link,user': {
@@ -7917,7 +8427,11 @@ export interface LangKeyGroups {
       | 'GiftDiscount'
       | 'GiftCraftSuccessChance'
       | 'PaidMessageTransactionDescription'
-      | 'StarTransactionCommission';
+      | 'WalletStakingEarn'
+      | 'WalletStakeYearlyText'
+      | 'WalletStakingRateValue'
+      | 'StarTransactionCommission'
+      | 'SpeechLanguageDownloading';
     variables: 'percent';
   };
   'receiver': {
@@ -8098,7 +8612,18 @@ export interface LangKeyGroups {
       | 'ActionChangedTitleYou'
       | 'ActionChangedTitleChannel'
       | 'ActionCreatedChatYou'
-      | 'AiToneCreated';
+      | 'AiToneCreated'
+      | 'NewsChannelHidden'
+      | 'NewsHiddenNotFromChannel'
+      | 'NewsHiddenChannelDone'
+      | 'ChannelAddedToNewsBulletin'
+      | 'ChannelAddedToChatsBulletin'
+      | 'ChannelRemovedFromNewsBulletin'
+      | 'ChannelRemovedFromChatsBulletin'
+      | 'ChannelNotifyBulletin'
+      | 'ChannelDoNotNotifyBulletin'
+      | 'ChannelArchivedBulletin'
+      | 'ChannelUnarchivedBulletin';
     variables: 'title';
   };
   'from,text': {
@@ -8566,7 +9091,9 @@ export interface LangKeyGroups {
   };
   'size': {
     keys:
-      | 'EditorMutedGifTooLarge';
+      | 'EditorMutedGifTooLarge'
+      | 'SpeechLanguageDownload'
+      | 'SpeechLanguageDownloadedSize';
     variables: 'size';
   };
   'relativeDate': {
@@ -8685,7 +9212,8 @@ export interface LangKeyGroups {
       | 'SettingsLanguageDesc'
       | 'AddedToDoNotTranslate'
       | 'DoNotTranslateLanguage'
-      | 'TranslateToButton';
+      | 'TranslateToButton'
+      | 'NewsTranslationAsk';
     variables: 'language';
   };
   'from,to': {
@@ -8722,6 +9250,13 @@ export interface LangKeyGroups {
     keys:
       | 'WalletSwitchText';
     variables: 'address';
+  };
+  'amount,time': {
+    keys:
+      | 'WalletStakingUnlocksIn'
+      | 'WalletStakingCompletesIn'
+      | 'WalletUnstakePartLater';
+    variables: 'amount' | 'time';
   };
   'chat,moreBoosts': {
     keys:
@@ -8845,12 +9380,40 @@ export interface LangKeyGroups {
       | 'PeerPickerUnknownPeer';
     variables: 'id';
   };
+  'language,variant': {
+    keys:
+      | 'SpeechLanguageVariant';
+    variables: 'language' | 'variant';
+  };
+  'language,percent': {
+    keys:
+      | 'SpeechDownloadingLanguage';
+    variables: 'language' | 'percent';
+  };
+  'moreBoosts': {
+    keys:
+      | 'ChannelBoostEnableStoriesText'
+      | 'GroupBoostEnableStoriesText';
+    variables: 'moreBoosts';
+  };
+  'moreBoosts,stories': {
+    keys:
+      | 'ChannelBoostStoryLimitText'
+      | 'GroupBoostStoryLimitText';
+    variables: 'moreBoosts' | 'stories';
+  };
+  'boosts,chats': {
+    keys:
+      | 'BoostReassignDone';
+    variables: 'boosts' | 'chats';
+  };
 }
 
 export interface LangPluralKeyGroups {
   'count,user': {
     keys:
-      | 'UserTypingMany';
+      | 'UserTypingMany'
+      | 'GroupBoostMemberBoosted';
     variables: 'count' | 'user';
   };
   'count': {
@@ -8869,6 +9432,7 @@ export interface LangPluralKeyGroups {
       | 'Subscribers'
       | 'NMembers'
       | 'ChatUnpinAllMessagesConfirmation'
+      | 'AriaLabelSenderBoosts'
       | 'GroupInfoParticipantCount'
       | 'Weeks'
       | 'Months'
@@ -8955,6 +9519,8 @@ export interface LangPluralKeyGroups {
       | 'GiftAttributeModelPlural'
       | 'GiftAttributeBackdropPlural'
       | 'GiftAttributeSymbolPlural'
+      | 'GiftMarketCollections'
+      | 'GiftMarketCollectionsLimit'
       | 'MessageActionTodoTaskCount'
       | 'HintTodoListTasksCount2'
       | 'TextAgeVerificationModal'
@@ -9047,7 +9613,24 @@ export interface LangPluralKeyGroups {
       | 'Views'
       | 'Voice'
       | 'SeenByUsers'
-      | 'PageTitleNotifications';
+      | 'PageTitleNotifications'
+      | 'NewsNewPostsCount'
+      | 'ShortMinutesAgo'
+      | 'ShortHoursAgo'
+      | 'BoostStoriesPerDay'
+      | 'BoostReassignWaitForCooldown'
+      | 'BoostReassignDoneBoosts'
+      | 'BoostReassignDoneChannels'
+      | 'BoostReassignDoneGroups'
+      | 'BoostReassignDoneGroupsAndChannels'
+      | 'BoostFeatureStoriesPerDay'
+      | 'BoostFeatureReactions'
+      | 'BoostFeatureNameColor'
+      | 'BoostFeatureProfileColor'
+      | 'BoostFeatureProfileColorGroup'
+      | 'BoostFeatureLinkColor'
+      | 'BoostFeatureWallpaper'
+      | 'BoostFeatureWallpaperGroup';
     variables: 'count';
   };
   'index': {
@@ -9071,7 +9654,12 @@ export interface LangPluralKeyGroups {
       | 'ActionGiftStarsTitle'
       | 'GramAmountText'
       | 'GramWithdrawTitle'
-      | 'GramWithdrawSent';
+      | 'GramWithdrawSent'
+      | 'WalletConnectRawUnits'
+      | 'WalletStakingStaked'
+      | 'WalletStakeYearlyTitle'
+      | 'WalletStakeBalance'
+      | 'WalletUnstakeStaked';
     variables: 'amount';
   };
   'amount,peer': {
@@ -9181,6 +9769,21 @@ export interface LangPluralKeyGroups {
       | 'WalletNetworkFeesInfo';
     variables: 'count' | 'fee';
   };
+  'amount,percent': {
+    keys:
+      | 'WalletStakingYearly';
+    variables: 'amount' | 'percent';
+  };
+  'amount,link': {
+    keys:
+      | 'WalletStakingRemaining';
+    variables: 'amount' | 'link';
+  };
+  'count,percent': {
+    keys:
+      | 'WalletStakingIntroEarnText';
+    variables: 'count' | 'percent';
+  };
   'count,duration': {
     keys:
       | 'BoostingGiveawayAdditionPrizeCountHint';
@@ -9222,7 +9825,8 @@ export interface LangPluralKeyGroups {
   'chat,count': {
     keys:
       | 'BoostingStarsGiveawayHowItWorksText'
-      | 'BoostingStarsGiveawayHowItWorksTextEnd';
+      | 'BoostingStarsGiveawayHowItWorksTextEnd'
+      | 'BoostReassignText';
     variables: 'chat' | 'count';
   };
 }

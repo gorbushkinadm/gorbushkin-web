@@ -14,6 +14,7 @@ import {
   type ApiChatReactions,
   type ApiDraft,
   type ApiGroupCall,
+  type ApiInputReplyInfo,
   type ApiMessage,
   type ApiMissingInvitedUser,
   type ApiPeer,
@@ -151,20 +152,20 @@ export async function fetchChats({
   lastLocalServiceMessageId?: number;
 }): Promise<ChatListData | undefined> {
   const peer = (offsetPeer && buildInputPeer(offsetPeer.id, offsetPeer.accessHash)) || new GramJs.InputPeerEmpty();
-  const result = await invokeRequest(new GramJs.messages.GetDialogs({
-    hash: DEFAULT_PRIMITIVES.BIGINT,
-    offsetPeer: peer,
-    offsetId: offsetId ?? DEFAULT_PRIMITIVES.INT,
-    limit,
-    offsetDate: offsetDate ?? DEFAULT_PRIMITIVES.INT,
-    folderId: archived ? ARCHIVED_FOLDER_ID : undefined,
-    ...(withPinned && { excludePinned: true }),
-  }));
-  const resultPinned = withPinned
-    ? await invokeRequest(new GramJs.messages.GetPinnedDialogs({
+  const [result, resultPinned] = await Promise.all([
+    invokeRequest(new GramJs.messages.GetDialogs({
+      hash: DEFAULT_PRIMITIVES.BIGINT,
+      offsetPeer: peer,
+      offsetId: offsetId ?? DEFAULT_PRIMITIVES.INT,
+      limit,
+      offsetDate: offsetDate ?? DEFAULT_PRIMITIVES.INT,
+      folderId: archived ? ARCHIVED_FOLDER_ID : undefined,
+      excludePinned: withPinned || undefined,
+    })),
+    withPinned ? invokeRequest(new GramJs.messages.GetPinnedDialogs({
       folderId: archived ? ARCHIVED_FOLDER_ID : ALL_FOLDER_ID,
-    }))
-    : undefined;
+    })) : undefined,
+  ]);
 
   if (!result || result instanceof GramJs.messages.DialogsNotModified) {
     return undefined;
@@ -623,9 +624,13 @@ export async function requestChatUpdate({
 export function saveDraft({
   chat,
   draft,
+  replyInfo,
+  monoforumPeer,
 }: {
   chat: ApiChat;
   draft?: ApiDraft;
+  replyInfo?: ApiInputReplyInfo;
+  monoforumPeer?: ApiPeer;
 }) {
   const richMessage = draft?.richMessage && buildInputRichMessage(draft.richMessage);
   if (draft?.richMessage && !richMessage) {
@@ -637,7 +642,9 @@ export function saveDraft({
     message: draft?.richMessage ? DEFAULT_PRIMITIVES.STRING : draft?.text?.text || DEFAULT_PRIMITIVES.STRING,
     entities: draft?.richMessage ? undefined : draft?.text?.entities?.map(buildMtpMessageEntity),
     richMessage,
-    replyTo: draft?.replyInfo && buildInputReplyTo(draft.replyInfo),
+    replyTo: replyInfo ? buildInputReplyTo(replyInfo) : monoforumPeer && new GramJs.InputReplyToMonoForum({
+      monoforumPeerId: buildInputPeer(monoforumPeer.id, monoforumPeer.accessHash),
+    }),
     suggestedPost: draft?.suggestedPostInfo && buildInputSuggestedPost(draft.suggestedPostInfo),
   }));
 }
@@ -1006,11 +1013,12 @@ export async function createChannel({
 }
 
 export async function joinChannel({
-  channelId, accessHash, theme,
+  channelId, accessHash, theme, isForNews,
 }: {
-  channelId: string; accessHash: string; theme?: ApiThemeParameters;
+  channelId: string; accessHash: string; theme?: ApiThemeParameters; isForNews?: boolean;
 }): Promise<ApiChatInviteJoinWebView | { type: 'ok' } | undefined> {
   const result = await invokeRequest(new GramJs.channels.JoinChannel({
+    forNews: isForNews || undefined,
     channel: buildInputChannel(channelId, accessHash),
   }), {
     shouldThrow: true,
@@ -1025,6 +1033,15 @@ export async function joinChannel({
   }
 
   return { type: 'ok' };
+}
+
+export function editChannelNews({ chat, isInNews }: { chat: ApiChat; isInNews: boolean }) {
+  return invokeRequest(new GramJs.channels.EditChannelNews({
+    channel: buildInputChannel(chat.id, chat.accessHash),
+    news: isInNews,
+  }), {
+    shouldReturnTrue: true,
+  });
 }
 
 export function deleteChatUser({

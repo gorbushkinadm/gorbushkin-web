@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from '@teact';
-import { setExtraStyles, toggleExtraClass } from '@teact/teact-dom';
+import { setExtraStyles } from '@teact/teact-dom';
 import { getActions, getGlobal, withGlobal } from '../../../global';
 
 import type { ApiStarTopupOption } from '../../../api/types';
@@ -17,10 +17,9 @@ import {
 import { selectSharedSettings } from '../../../global/selectors/sharedState.ts';
 import buildClassName from '../../../util/buildClassName';
 import { convertTonFromNanos, convertTonToUsd, formatCurrencyAsString } from '../../../util/formatCurrency';
-import { clamp } from '../../../util/math';
 import { resolveTransitionName } from '../../../util/resolveTransitionName.ts';
-import { REM } from '../../common/helpers/mediaDimensions';
 import renderText from '../../common/helpers/renderText';
+import useHeroTitle from '../common/useHeroTitle';
 
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
@@ -31,7 +30,6 @@ import GramIcon from '../../common/icons/GramIcon';
 import Icon from '../../common/icons/Icon';
 import SafeLink from '../../common/SafeLink';
 import Button from '../../ui/Button';
-import InfiniteScroll from '../../ui/InfiniteScroll';
 import Spinner from '../../ui/Spinner';
 import TabList, { type TabWithProperties } from '../../ui/TabList';
 import Transition from '../../ui/Transition';
@@ -39,22 +37,21 @@ import ParticlesHeader from '../common/ParticlesHeader.tsx';
 import BalanceBlock from './BalanceBlock';
 import StarTopupOptionList from './StarTopupOptionList';
 import StarsSubscriptionItem from './subscription/StarsSubscriptionItem';
-import StarsTransactionItem from './transaction/StarsTransactionItem';
+import StarsTransactionList from './transaction/StarsTransactionList';
 import Island, { IslandDescription, IslandTitle } from '@gili/layout/Island';
 import Modal, {
   ModalCloseButton, ModalHeader, ModalHeaderAction, ModalTitle,
 } from '@gili/modal/Modal';
 
+import heroStyles from '../common/HeroTitle.module.scss';
 import styles from './StarsBalanceModal.module.scss';
 
-const HEADER_STRIP_FADE_DISTANCE = 1.5 * REM;
 const TRANSACTION_TYPES = ['all', 'inbound', 'outbound'] as const;
 const TRANSACTION_TABS_KEYS: RegularLangKey[] = [
   'StarsTransactionsAll',
   'StarsTransactionsIncoming',
   'StarsTransactionsOutgoing',
 ];
-const TRANSACTION_ITEM_CLASS = 'StarsTransactionItem';
 const SUBSCRIPTION_PURPOSE = 'subs';
 
 export type OwnProps = {
@@ -84,12 +81,13 @@ const StarsBalanceModal = ({
   const { subscriptions } = (!isTon && starsBalanceState) || {};
 
   const lang = useLang();
+  const { headerRef, handleScroll } = useHeroTitle();
 
   const [selectedTabIndex, setSelectedTabIndex] = useState(0);
   const [areBuyOptionsShown, showBuyOptions, hideBuyOptions] = useFlag();
 
-  const headerRef = useRef<HTMLDivElement>();
   const historyRef = useRef<HTMLDivElement>();
+  const transitionRef = useRef<HTMLDivElement>();
 
   const isOpen = Boolean(modal && (starsBalanceState || tonBalanceState));
   const isWithdrawalChecking = Boolean(modal?.isWithdrawalChecking);
@@ -172,6 +170,13 @@ const StarsBalanceModal = ({
     hideBuyOptions();
   }, [shouldOpenOnBuy]);
 
+  const unloadedType = shouldShowItems ? TRANSACTION_TYPES.find((type) => !history[type]) : undefined;
+  useEffect(() => {
+    if (!isOpen || !unloadedType) return;
+
+    loadStarsTransactions({ type: unloadedType, isTon });
+  }, [isOpen, isTon, unloadedType]);
+
   const tosText = useMemo(() => {
     if (!isOpen) return undefined;
 
@@ -184,7 +189,7 @@ const StarsBalanceModal = ({
     return (
       <>
         <ParticlesHeader
-          model="swaying-star"
+          model="star-3d"
           color="gold"
           title={title}
           description={renderText(
@@ -192,8 +197,8 @@ const StarsBalanceModal = ({
             ['simple_markdown', 'emoji'],
           )}
           isDisabled={!isOpen}
-          className={styles.particlesHeader}
-          titleClassName={styles.heroTitle}
+          className={buildClassName(styles.particlesHeader, styles.starHeader)}
+          titleClassName={heroStyles.heroTitle}
         />
         {canBuyPremium && !areBuyOptionsShown && (
           <Button pill onClick={showBuyOptions}>
@@ -237,7 +242,7 @@ const StarsBalanceModal = ({
           description={lang('GramEarningsText')}
           isDisabled={!isOpen}
           className={styles.particlesHeader}
-          titleClassName={styles.heroTitle}
+          titleClassName={heroStyles.heroTitle}
         />
         <Island className={styles.tonBalanceIsland}>
           <div className={styles.tonBalance}>
@@ -272,24 +277,6 @@ const StarsBalanceModal = ({
     );
   };
 
-  const handleScroll = useLastCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const scroller = e.currentTarget;
-    const { scrollTop } = scroller;
-    const heroTitleElement = scroller.querySelector<HTMLElement>(`.${styles.heroTitle}`)!;
-    const headerElement = headerRef.current!;
-    const distance = getCenterY(heroTitleElement) - getCenterY(headerElement);
-    const progress = clamp(scrollTop / (scrollTop + distance), 0, 1);
-    const stripOpacity = clamp(-distance / HEADER_STRIP_FADE_DISTANCE, 0, 1);
-    const isCollapsed = distance <= 0;
-
-    requestMutation(() => {
-      setExtraStyles(heroTitleElement, { '--hero-title-progress': String(progress) });
-      setExtraStyles(headerElement, { '--header-strip-opacity': String(stripOpacity) });
-      toggleExtraClass(heroTitleElement, styles.heroTitleHidden, isCollapsed);
-      toggleExtraClass(headerElement, styles.headerCollapsed, isCollapsed);
-    });
-  });
-
   // The wallet's native dialog would cover this modal, so the wallet is closed while it is open. When the wallet
   // opened it, leaving reopens the wallet.
   const handleClose = useLastCallback(() => {
@@ -308,6 +295,14 @@ const StarsBalanceModal = ({
     requestMutation(() => {
       historyElement.closest(`.${styles.main}`)!.scrollBy({ top: offset, behavior: 'smooth' });
     });
+  });
+
+  // `shouldRestoreHeight` of `Transition` waits for the slide to end and cuts off the rows until then
+  const handleListHeightChange = useLastCallback((height: number) => {
+    // A list that still loads its first rows has no height yet
+    if (!height || !transitionRef.current) return;
+
+    setExtraStyles(transitionRef.current, { height: `${height}px` });
   });
 
   const handleLoadMoreTransactions = useLastCallback(() => {
@@ -362,10 +357,10 @@ const StarsBalanceModal = ({
   });
 
   const header = (
-    <ModalHeader ref={headerRef} className={styles.header} noMask>
+    <ModalHeader ref={headerRef} className={heroStyles.header} noMask>
       <ModalCloseButton onBack={modal?.shouldReturnToWallet ? handleClose : undefined} />
       <ModalTitle>
-        <span className={styles.headerTitle}>{title}</span>
+        <span className={heroStyles.headerTitle}>{title}</span>
       </ModalTitle>
       {!isTon && (
         <ModalHeaderAction>
@@ -433,31 +428,23 @@ const StarsBalanceModal = ({
                 withFadeMask
                 onSwitchTab={handleSwitchTab}
               />
-              <Island className={styles.historyIsland}>
+              <Island>
                 <Transition
+                  ref={transitionRef}
                   name={resolveTransitionName('slideOptimized', animationLevel, undefined, lang.isRtl)}
                   activeKey={selectedTabIndex}
                   renderCount={TRANSACTION_TABS_KEYS.length}
-                  shouldRestoreHeight
                   className={styles.transition}
                 >
-                  <InfiniteScroll
-                    onLoadMore={handleLoadMoreTransactions}
-                    items={history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions}
-                    scrollContainerClosest={`.${styles.main}`}
-                    itemSelector={`.${TRANSACTION_ITEM_CLASS}`}
-                    className={styles.transactions}
-                    noFastList
-                    noScrollRestore
-                  >
-                    {history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions.map((transaction) => (
-                      <StarsTransactionItem
-                        key={`${transaction.id}-${transaction.isRefund}`}
-                        transaction={transaction}
-                        className={buildClassName(TRANSACTION_ITEM_CLASS, styles.transactionItem)}
-                      />
-                    ))}
-                  </InfiniteScroll>
+                  {(isActive) => (
+                    <StarsTransactionList
+                      history={history?.[TRANSACTION_TYPES[selectedTabIndex]]}
+                      isActive={isActive}
+                      scrollContainerClosest={`.${styles.main}`}
+                      onLoadMore={handleLoadMoreTransactions}
+                      onHeightChange={handleListHeightChange}
+                    />
+                  )}
                 </Transition>
               </Island>
             </div>
@@ -467,12 +454,6 @@ const StarsBalanceModal = ({
     </Modal>
   );
 };
-
-function getCenterY(element: HTMLElement) {
-  const { top, height } = element.getBoundingClientRect();
-
-  return top + height / 2;
-}
 
 export default memo(withGlobal<OwnProps>(
   (global): Complete<StateProps> => {

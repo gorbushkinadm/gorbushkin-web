@@ -18,6 +18,7 @@ import type {
   ApiStory,
   ApiUser,
   ApiVideo,
+  ApiVoice,
   MediaContent,
 } from '../../../api/types';
 import type {
@@ -27,15 +28,18 @@ import type {
   ThreadId,
 } from '../../../types';
 import type { MessageKey } from '../../../util/keys/messageKey';
+import type { SpeechWord } from '../../../util/speech/types';
 import type { RequiredGlobalActions } from '../../index';
+import type { FeedEventTarget } from '../../selectors';
 import type {
   ActionReturnType, GlobalState, ReportSection, TabArgs,
 } from '../../types';
-import { MAIN_THREAD_ID, MESSAGE_DELETED } from '../../../api/types';
+import { ApiMediaFormat, MAIN_THREAD_ID, MESSAGE_DELETED } from '../../../api/types';
 import { LoadMoreDirection } from '../../../types';
 
 import {
   GIF_MIME_TYPE,
+  LOTTIE_STICKER_MIME_TYPE,
   MAX_MEDIA_FILES_FOR_ALBUM,
   MESSAGE_ID_REQUIRED_ERROR,
   MESSAGE_LIST_SLICE,
@@ -56,12 +60,14 @@ import { copyTextToClipboardFromPromise } from '../../../util/clipboard';
 import { isDeepLink, isWalletTransferLink } from '../../../util/deepLinkParser';
 import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
+import { fetchBlob } from '../../../util/files';
 import generateUniqueId from '../../../util/generateUniqueId';
 import {
   areSortedArraysIntersecting,
   buildCollectionByKey,
   omit,
   partition,
+  pick,
   split,
   unique,
   uniqueByField,
@@ -70,8 +76,11 @@ import { getMessageKey, isLocalMessageId } from '../../../util/keys/messageKey';
 import { parseTranslationCacheKey } from '../../../util/keys/translationKey';
 import { getTranslationFn, type RegularLangFnParameters } from '../../../util/localization';
 import { formatStarsAsText } from '../../../util/localization/format';
+import * as mediaLoader from '../../../util/mediaLoader';
 import { debounce, onTickEnd, rafPromise } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
+import { decodeSpeechAudio } from '../../../util/speech/speechAudio';
+import { joinWords, transcribeAudio as transcribeSpeech } from '../../../util/speech/speechRecognition';
 import { cancelVideoAttachmentProcessing, processVideoAttachment } from '../../../util/videoProcessingQueue';
 import { callApi, cancelApiProgress } from '../../../api/gramjs';
 import { takeChatOutOfGbFolder } from '../../../gorbushkin/folderEdit';
@@ -80,6 +89,7 @@ import {
   getIsSavedDialog,
   getOutgoingMessagesCount,
   getUserFullName,
+  getVoiceMediaHash,
   groupMessageIdsByThreadId,
   isChatChannel,
   isChatSuperGroup,
@@ -93,7 +103,9 @@ import {
   runForFocusedTabs,
   splitMessagesForForwarding,
 } from '../../helpers';
+import { getSuggestedPostTopUp } from '../../helpers/payments';
 import { isApiPeerUser } from '../../helpers/peers';
+import { getRichMessagePreviewText } from '../../helpers/richMessage';
 import {
   addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
 } from '../../index';
@@ -103,6 +115,7 @@ import {
   batchMessageStoreUpdates,
   clearMessageSummary,
   deleteSponsoredMessage,
+  removeNewsFeedAd,
   removeOutlyingList,
   removeRequestedMessageTranslation,
   removeUnreadMentions,
@@ -133,7 +146,7 @@ import {
   updateUploadByMessageKey,
   updateUserFullInfo,
 } from '../../reducers';
-import { updateTabState } from '../../reducers/tabs';
+import { updateComposerTargetRequest, updateTabState } from '../../reducers/tabs';
 import {
   replaceThreadLocalStateParam,
   replaceThreadReadStateParam,
@@ -156,6 +169,9 @@ import {
   selectCustomEmoji,
   selectEditingMessage,
   selectEphemeralMessage,
+  selectFeedPlace,
+  selectFeedPostTarget,
+  selectFeedVisitAttribution,
   selectFirstMessageId,
   selectFirstUnreadId,
   selectFocusedMessageId,
@@ -166,8 +182,10 @@ import {
   selectIsChatWithSelf,
   selectIsCurrentUserFrozen,
   selectIsCurrentUserPremium,
+  selectIsForceReplyPending,
   selectIsMonoforumAdmin,
   selectIsPeerPaidMessagesStarsUnknown,
+  selectIsVoiceTranscriptionLocal,
   selectLanguageCode,
   selectListedIds,
   selectMessageAlbum,
@@ -190,6 +208,7 @@ import {
   selectUserFullInfo,
   selectUserStatus,
   selectViewportIds,
+  selectWebApp,
   selectWebPage,
 } from '../../selectors';
 import { makeTrackKeyFromItem, selectPlaybackMedia } from '../../selectors/audioPlayer';
@@ -622,10 +641,11 @@ addActionHandler('sendMessage', async (global, actions, payload): Promise<void> 
   const draftSuggestedPostInfo = !hasQueuedForwards && !isStoryReply
     ? draft?.suggestedPostInfo : undefined;
 
-  const ephemeralCommand = draftReplyInfo?.type !== 'ephemeral' && payload.text
-    ? resolveEphemeralCommand(global, { chat, commandText: payload.text }) : undefined;
-  if (ephemeralCommand && !payload.scheduledAt) {
-    if (!isEphemeralSendSupported(payload)) return;
+  const commandText = payload.text || (payload.richMessage && getRichMessagePreviewText(payload.richMessage));
+  const ephemeralCommand = draftReplyInfo?.type !== 'ephemeral' && commandText
+    ? resolveEphemeralCommand(global, { chat, commandText }) : undefined;
+  if (ephemeralCommand) {
+    if (ephemeralCommand === 'ambiguous' || !isEphemeralSendSupported(payload)) return;
 
     const receiver = selectUser(global, ephemeralCommand.botId);
     if (!receiver) return;
@@ -646,8 +666,10 @@ addActionHandler('sendMessage', async (global, actions, payload): Promise<void> 
       topMsgId: threadId !== MAIN_THREAD_ID ? Number(threadId) : undefined,
       tabId,
     });
-    actions.resetDraftReplyInfo({ chatId: chatId!, threadId: threadId! });
-    actions.clearWebPagePreview({ chatId: chatId!, threadId: threadId! });
+    if (!isStoryReply) {
+      actions.resetDraftReplyInfo({ chatId: chatId!, threadId: threadId! });
+      actions.clearWebPagePreview({ chatId: chatId!, threadId: threadId! });
+    }
     return;
   }
 
@@ -710,30 +732,10 @@ addActionHandler('sendMessage', async (global, actions, payload): Promise<void> 
 
   const messagePriceInStars = getStarsToPay(peerStars, confirmedStars);
 
-  const suggestedPostPrice = draftSuggestedPostInfo?.price;
-  if (suggestedPostPrice?.amount && !draftReplyInfo) {
-    if (suggestedPostPrice.currency === STARS_CURRENCY_CODE) {
-      const currentBalance = global.stars?.balance?.amount || 0;
-
-      if (suggestedPostPrice.amount > currentBalance) {
-        actions.openStarsBalanceModal({
-          topup: {
-            balanceNeeded: suggestedPostPrice.amount,
-          },
-          tabId,
-        });
-        return;
-      }
-    } else {
-      const currentTonBalance = global.ton?.balance?.amount || 0n;
-      if (suggestedPostPrice.amount > currentTonBalance) {
-        actions.openStarsBalanceModal({
-          currency: TON_CURRENCY_CODE,
-          tabId,
-        });
-        return;
-      }
-    }
+  const suggestedPostTopUp = !draftReplyInfo ? getSuggestedPostTopUp(global, draftSuggestedPostInfo) : undefined;
+  if (suggestedPostTopUp) {
+    actions.openStarsBalanceModal({ ...suggestedPostTopUp, tabId });
+    return;
   }
 
   const suggestedMessage = draftReplyInfo && draftSuggestedPostInfo
@@ -778,6 +780,7 @@ addActionHandler('sendMessage', async (global, actions, payload): Promise<void> 
     entities: payload.richMessage ? undefined : payload.entities,
     richMessage: payload.richMessage,
     isPending: messagePriceInStars ? true : undefined,
+    sentAt: getServerTime(),
     ...suggestedMessage && { isInvertedMedia: suggestedMessage?.isInvertedMedia },
   };
 
@@ -1091,7 +1094,7 @@ addActionHandler('saveDraft', (global, actions, payload): ActionReturnType => {
 
 addActionHandler('clearDraft', (global, actions, payload): ActionReturnType => {
   const {
-    chatId, threadId = MAIN_THREAD_ID, isLocalOnly, shouldKeepReply, shouldKeepSuggestedPost,
+    chatId, threadId = MAIN_THREAD_ID, isLocalOnly, shouldKeepText, shouldKeepReply, shouldKeepSuggestedPost,
   } = payload;
   const currentDraft = selectDraft(global, chatId, threadId);
   if (!currentDraft) {
@@ -1099,9 +1102,15 @@ addActionHandler('clearDraft', (global, actions, payload): ActionReturnType => {
   }
 
   const currentReplyInfo = currentDraft.replyInfo;
+  // Monoforum doesn't support drafts outside threads
+  const textDraft = shouldKeepText && !selectChat(global, chatId)?.isMonoforum
+    && (currentDraft.text || currentDraft.richMessage) ? currentDraft : undefined;
 
-  const newDraft: ApiDraft | undefined = (shouldKeepReply && currentReplyInfo)
+  const newDraft: ApiDraft | undefined = textDraft || (shouldKeepReply && currentReplyInfo)
     || (shouldKeepSuggestedPost && currentDraft.suggestedPostInfo) ? {
+      text: textDraft?.text,
+      richMessage: textDraft?.richMessage,
+      effectId: textDraft?.effectId,
       replyInfo: shouldKeepReply ? currentReplyInfo : undefined,
       suggestedPostInfo: shouldKeepSuggestedPost ? currentDraft.suggestedPostInfo : undefined,
     } : undefined;
@@ -1125,6 +1134,7 @@ addActionHandler('updateDraftReplyInfo', (global, actions, payload): ActionRetur
   const { chatId, threadId } = currentMessageList;
 
   const currentDraft = selectDraft(global, chatId, threadId);
+  const isNewTarget = update.replyToMsgId !== undefined;
 
   let updatedReplyInfo: ApiInputDraftReplyInfo;
   if (update.type === 'ephemeral') {
@@ -1136,7 +1146,6 @@ addActionHandler('updateDraftReplyInfo', (global, actions, payload): ActionRetur
     if (!replyToMsgId) return;
 
     // A new reply target, even with the same id in another chat, drops the previous quote and target
-    const isNewTarget = update.replyToMsgId !== undefined;
     const baseReplyInfo = currentReplyInfo && isNewTarget
       ? omit(currentReplyInfo, [
         'replyToPeerId', 'quoteText', 'quoteRich', 'quoteOffset', 'todoItemId', 'pollOption',
@@ -1156,6 +1165,9 @@ addActionHandler('updateDraftReplyInfo', (global, actions, payload): ActionRetur
     suggestedPostInfo: undefined,
   };
 
+  if (isNewTarget) {
+    global = updateComposerTargetRequest(global, 'reply', currentMessageList, tabId);
+  }
   saveDraft({
     global, chatId, threadId, draft: newDraft, isLocalOnly: true, noLocalTimeUpdate: true,
   });
@@ -1181,6 +1193,39 @@ addActionHandler('resetDraftReplyInfo', (global, actions, payload): ActionReturn
     draft: newDraft,
     isLocalOnly: Boolean(newDraft) || currentDraft?.replyInfo?.type === 'ephemeral',
   });
+});
+
+addActionHandler('applyForceReply', (global, actions, payload): ActionReturnType => {
+  const {
+    chatId, threadId, messageId, tabId = getCurrentTabId(),
+  } = payload;
+  const message = selectChatMessageOrEphemeral(global, chatId, messageId);
+  if (!message || !selectIsForceReplyPending(global, threadId, message, tabId)) return undefined;
+
+  global = replaceThreadLocalStateParam(global, chatId, threadId, 'handledForceReply', pick(message, ['id', 'date']));
+
+  const isAnswered = selectListedIds(global, chatId, threadId)?.some((id) => {
+    const answer = selectChatMessage(global, chatId, id);
+    return answer?.isOutgoing && answer.replyInfo?.type === 'message' && answer.replyInfo.replyToMsgId === messageId;
+  });
+  if (isAnswered) return global;
+
+  const draft = selectDraft(global, chatId, threadId);
+  saveDraft({
+    global,
+    chatId,
+    threadId,
+    draft: {
+      ...draft,
+      replyInfo: { type: message.isEphemeral ? 'ephemeral' : 'message', replyToMsgId: messageId },
+      // Opening a chat with an old request must not move it up in the chat list
+      date: draft?.date || message.date,
+    },
+    isLocalOnly: true,
+    noLocalTimeUpdate: true,
+  });
+
+  return undefined;
 });
 
 addActionHandler('updateDraftSuggestedPostInfo', (global, actions, payload): ActionReturnType => {
@@ -1307,6 +1352,10 @@ async function saveDraft<T extends GlobalState>({
   if (!chat || (user && isDeletedUser(user))) return;
 
   const replyInfo = selectMessageReplyInfo(global, chatId, threadId, draft?.replyInfo);
+  const prevReplyInfo = selectDraft(global, chatId, threadId)?.replyInfo;
+  // Replies from Saved Messages carry the field too, but only direct messages have a draft per user
+  const prevMonoforumPeerId = prevReplyInfo?.type === 'message' && selectIsMonoforumAdmin(global, chatId)
+    ? prevReplyInfo.monoforumPeerId : undefined;
 
   const newDraft: ApiDraft | undefined = draft ? {
     ...draft,
@@ -1324,6 +1373,10 @@ async function saveDraft<T extends GlobalState>({
   const result = await callApi('saveDraft', {
     chat,
     draft: newDraft,
+    // `messages.saveDraft` has no other field for the topic or the user, so clearing their draft needs these too.
+    // Elsewhere the server would keep an empty draft that replies to the thread.
+    replyInfo: newDraft || chat.isForum ? replyInfo : undefined,
+    monoforumPeer: !newDraft && prevMonoforumPeerId ? selectPeer(global, prevMonoforumPeerId) : undefined,
   });
 
   if (!result || !newDraft) return;
@@ -1489,12 +1542,12 @@ addActionHandler('deleteScheduledMessages', (global, actions, payload): ActionRe
     return;
   }
 
-  const { chatId } = currentMessageList;
+  const { chatId, threadId } = currentMessageList;
   const chat = selectChat(global, chatId)!;
 
   void callApi('deleteScheduledMessages', { chat, messageIds });
 
-  const editingId = selectEditingScheduledId(global, chatId);
+  const editingId = selectEditingScheduledId(global, chatId, threadId);
   if (editingId && messageIds.includes(editingId)) {
     actions.setEditingId({ messageId: undefined, tabId });
   }
@@ -2141,6 +2194,13 @@ addActionHandler('transcribeAudio', async (global, actions, payload): Promise<vo
 
   if (!chat) return;
 
+  const message = selectChatMessage(global, chatId, messageId);
+  const voice = message?.content.voice;
+  if (voice && selectIsVoiceTranscriptionLocal(global)) {
+    await transcribeVoiceOnDevice(chat, message, voice);
+    return;
+  }
+
   global = updateChatMessage(global, chatId, messageId, {
     transcriptionId: '',
   });
@@ -2157,6 +2217,39 @@ addActionHandler('transcribeAudio', async (global, actions, payload): Promise<vo
 
   setGlobal(global);
 });
+
+async function transcribeVoiceOnDevice(chat: ApiChat, message: ApiMessage, voice: ApiVoice) {
+  const { chatId, id: messageId } = message;
+  const transcriptionId = `local-${chatId}-${messageId}`;
+  const updateTranscription = (text: string, isPending: boolean, isError?: boolean) => {
+    let global = getGlobal();
+    global = updateChatMessage(global, chatId, messageId, { transcriptionId, isTranscriptionError: isError });
+    global = {
+      ...global,
+      transcriptions: { ...global.transcriptions, [transcriptionId]: { transcriptionId, text, isPending } },
+    };
+    setGlobal(global);
+  };
+
+  updateTranscription('', true);
+
+  const words: SpeechWord[] = [];
+  const result = await (async () => {
+    const url = await mediaLoader.fetch(getVoiceMediaHash(voice, 'inline')!, ApiMediaFormat.BlobUrl);
+    const pcm = url ? await decodeSpeechAudio(await fetchBlob(url)) : undefined;
+    return pcm && transcribeSpeech(pcm, {
+      peer: chat,
+      canDownload: true,
+      onWords: (piece) => {
+        words.push(...piece);
+        updateTranscription(joinWords(words), true);
+      },
+    });
+  })().catch(() => undefined);
+
+  const text = result && !('error' in result) ? joinWords(result.words).trim() : '';
+  updateTranscription(text, false, !text);
+}
 
 addActionHandler('loadCustomEmojis', async (global, actions, payload): Promise<void> => {
   const { ids, ignoreCache } = payload;
@@ -2790,6 +2883,19 @@ async function sendMessage<T extends GlobalState>(global: T, params: SendMessage
   await sendWithUploadProgress(global, Boolean(params.attachment), (progressCallback) => (
     callApi('sendMessage', params, progressCallback)
   ), params.localMessage);
+
+  const {
+    chat, attachment, messageList, shouldClearDraft, sentAt,
+  } = params;
+  if (!attachment || !messageList || !shouldClearDraft) return;
+
+  // The request has cleared the server draft, which could already hold the text typed during the upload
+  global = getGlobal();
+  const draft = selectDraft(global, messageList.chatId, messageList.threadId);
+  if ((!draft?.text && !draft?.richMessage) || draft.replyInfo?.type === 'ephemeral') return;
+  if (draft.date! < sentAt!) return; // The sent caption, loaded again from the server during the upload
+
+  await callApi('saveDraft', { chat: chat!, draft, replyInfo: draft.replyInfo });
 }
 
 export async function sendEphemeralMessages<T extends GlobalState>(
@@ -3179,9 +3285,10 @@ addActionHandler('reportSponsored', async (global, actions, payload): Promise<vo
     actions.closeReportAdModal({ tabId });
 
     global = getGlobal();
+    global = removeNewsFeedAd(global, randomId, tabId);
     if (peerId) {
       global = deleteSponsoredMessage(global, peerId);
-    } else {
+    } else if (selectTabState(global, tabId).globalSearch.sponsoredPeer?.randomId === randomId) {
       global = updateGlobalSearch(global, {
         sponsoredPeer: undefined,
       }, tabId);
@@ -3468,6 +3575,25 @@ addActionHandler('openUrl', async (global, actions, payload): Promise<void> => {
   const urlWithProtocol = ensureProtocol(url);
   const parsedUrl = new URL(urlWithProtocol);
 
+  if (linkContext?.type === 'message') {
+    const { chatId, threadId, messageId } = linkContext;
+    actions.reportFeedMessageEvent({
+      chatId,
+      threadId,
+      messageId,
+      action: tryInstant ? 'open_iv' : 'open_link',
+      kind: tryInstant ? undefined : isDeepLink(urlWithProtocol) && !ignoreDeepLinks ? 'in_app' : 'external',
+      tabId,
+    });
+  }
+
+  // A cached article opens as Instant View even under a `t.me` link
+  const localWebPage = tryInstant && previewId ? selectWebPage(global, previewId) : undefined;
+  if (localWebPage?.webpageType === 'full' && localWebPage.cachedPage) {
+    actions.openBrowserTab({ tab: { type: 'instantView', webPageId: localWebPage.id }, tabId });
+    return;
+  }
+
   if (!ignoreDeepLinks && isDeepLink(urlWithProtocol)) {
     // A transfer link hidden under other text is first shown to the user for confirmation, as in the native apps
     if (!shouldSkipModal && isWalletTransferLink(urlWithProtocol)) {
@@ -3483,12 +3609,6 @@ addActionHandler('openUrl', async (global, actions, payload): Promise<void> => {
   }
 
   if (tryInstant) {
-    const localWebPage = previewId ? selectWebPage(global, previewId) : undefined;
-    if (localWebPage?.webpageType === 'full' && localWebPage.cachedPage) {
-      actions.openBrowserTab({ tab: { type: 'instantView', webPageId: localWebPage.id }, tabId });
-      return;
-    }
-
     const webPage = await callApi('fetchWebPage', { url: urlWithProtocol });
     if (webPage) {
       actions.apiUpdate({
@@ -3629,7 +3749,7 @@ addActionHandler('openChatOrTopicWithReplyInDraft', (global, actions, payload): 
   actions.openThread({ chatId: toChatId, threadId, tabId });
   actions.closeMediaViewer({ tabId });
   actions.exitMessageSelectMode({ tabId });
-  actions.clearDraft({ chatId: currentChatId, threadId: currentThreadId });
+  actions.clearDraft({ chatId: currentChatId, threadId: currentThreadId, shouldKeepText: true });
 });
 
 addActionHandler('setForwardChatOrTopic', async (global, actions, payload): Promise<void> => {
@@ -4180,7 +4300,7 @@ addActionHandler('loadMessageViews', async (global, actions, payload): Promise<v
 
 const SEND_READ_METRICS_TIMEOUT = 1000;
 let readMetricsReportTimeout: number | undefined;
-let readMetricsToReport: Record<string, ApiMessageReadMetric[]> = {};
+let readMetricsToReport: Record<string, FeedEventTarget & { metrics: ApiMessageReadMetric[] }> = {};
 
 function reportMessageReadMetrics() {
   if (readMetricsReportTimeout) {
@@ -4194,30 +4314,49 @@ function reportMessageReadMetrics() {
   const global = getGlobal();
   if (selectIsCurrentUserFrozen(global)) return;
 
-  Object.entries(currentReadMetricsToReport).forEach(([chatId, metrics]) => {
-    if (!metrics.length) return;
-
-    const chat = selectChat(global, chatId);
-    if (!chat) return;
-
-    void callApi('reportMessageReadMetrics', { chat, metrics });
+  Object.values(currentReadMetricsToReport).forEach(({ chat, via, metrics }) => {
+    void callApi('reportMessageReadMetrics', { chat, via, metrics });
   });
 }
 
 addActionHandler('scheduleMessageReadMetricsReport', (global, actions, payload): ActionReturnType => {
-  const { chatId, metrics } = payload;
+  const {
+    chatId, threadId = MAIN_THREAD_ID, metrics, tabId = getCurrentTabId(),
+  } = payload;
 
   if (!metrics.length) return undefined;
+
+  const eventTime = getServerTime();
+  const place = metrics.some((metric) => !metric.surface) ? selectFeedPlace(global, chatId, threadId) : undefined;
+
+  metrics.forEach((metric) => {
+    let target: FeedEventTarget | undefined;
+    let feedMetric = metric;
+    if (metric.surface) {
+      const chat = selectChat(global, chatId);
+      target = chat && { chat, messageId: metric.messageId };
+    } else if (place && place !== 'saved') {
+      target = selectFeedPostTarget(global, chatId, metric.messageId, place);
+      feedMetric = {
+        ...metric,
+        messageId: target?.messageId ?? metric.messageId,
+        surface: place,
+        attribution: place === 'channel'
+          ? selectFeedVisitAttribution(global, chatId, metric.messageId, tabId) : undefined,
+      };
+    }
+    if (!target) return;
+
+    // `inputPeerChannelFromMessage` names one message, so such reads go in separate requests
+    const via = target.chat.accessHash ? undefined : target.via;
+    const key = via ? `${target.chat.id}/${via.peer.id}_${via.messageId}` : target.chat.id;
+    readMetricsToReport[key] ??= { ...target, via, metrics: [] };
+    readMetricsToReport[key].metrics.push({ ...feedMetric, eventTime });
+  });
 
   if (!readMetricsReportTimeout) {
     readMetricsReportTimeout = window.setTimeout(reportMessageReadMetrics, SEND_READ_METRICS_TIMEOUT);
   }
-
-  if (!readMetricsToReport[chatId]) {
-    readMetricsToReport[chatId] = [];
-  }
-
-  readMetricsToReport[chatId].push(...metrics);
 
   return undefined;
 });
@@ -4403,6 +4542,9 @@ addActionHandler('openPreparedInlineMessageModal', async (global, actions, paylo
   }
 
   global = getGlobal();
+  // The Mini App can be closed while the link preview is loading
+  if (!selectWebApp(global, webAppKey, tabId)) return;
+
   global = updateTabState(global, {
     preparedMessageModal: {
       message: result,
@@ -4457,10 +4599,10 @@ function splitAttachmentsByType(attachments: ApiAttachment[]) {
       return acc;
     }
 
-    // GIFs are never grouped, so each one stays a separate message in its place
+    // GIFs and stickers are never grouped, so each one stays a separate message in its place
     const type = getAttachmentType(attachment);
     const previousType = getAttachmentType(arr[index - 1]);
-    if (type === previousType && type !== 'gif') {
+    if (type === previousType && type !== 'gif' && type !== 'sticker') {
       acc[acc.length - 1].push(attachment);
     } else {
       acc.push([attachment]);
@@ -4480,6 +4622,7 @@ function getAttachmentType(attachment: ApiAttachment) {
   } = attachment;
   if (SUPPORTED_AUDIO_CONTENT_TYPES.has(mimeType)) return 'audio';
   if (shouldSendAsFile) return 'file';
+  if (mimeType === LOTTIE_STICKER_MIME_TYPE) return 'sticker';
   if (mimeType === GIF_MIME_TYPE || attachment.shouldSendAsGif || attachment.gif) return 'gif';
   if (SUPPORTED_PHOTO_CONTENT_TYPES.has(mimeType) || SUPPORTED_VIDEO_CONTENT_TYPES.has(mimeType)) return 'media';
   if (attachment.voice) return 'voice';

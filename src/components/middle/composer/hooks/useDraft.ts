@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from '../../../../lib/teact/teact'
 import { getActions } from '../../../../global';
 
 import type { ApiDraft, ApiInputRichMessage, ApiMessage } from '../../../../api/types';
-import type { ThreadId } from '../../../../types';
+import type { MessageListType, ThreadId } from '../../../../types';
 import type { Signal } from '../../../../util/signals';
 import { ApiMessageEntityTypes } from '../../../../api/types';
 
@@ -26,24 +26,31 @@ const useDraft = ({
   draft,
   chatId,
   threadId,
+  messageListType,
   getRichMessage,
   replaceRichMessage,
   editedMessage,
+  isEditHidden,
   isDisabled,
+  isBlocked,
   hasUnresolvedMedia,
 }: {
   draft?: ApiDraft;
   chatId: string;
   threadId: ThreadId;
+  messageListType: MessageListType;
   getRichMessage: Signal<ApiInputRichMessage>;
   replaceRichMessage: (richMessage?: ApiDraft['richMessage']) => void;
   editedMessage?: ApiMessage;
+  isEditHidden?: boolean;
   isDisabled?: boolean;
+  isBlocked?: boolean;
   hasUnresolvedMedia?: boolean;
 }) => {
   const { saveDraft, clearDraft, loadCustomEmojis } = getActions();
 
   const isTouchedRef = useRef(false);
+  const restoredRichMessageRef = useRef<ApiInputRichMessage>();
 
   // Runs before the check, so a draft restored on chat change is compared rather than reset
   useEffect(() => {
@@ -52,62 +59,91 @@ const useDraft = ({
   useEffect(() => {
     if (
       !hasUnresolvedMedia
-      && areDeepEqual(getDraftRichMessage(draft), getRichMessage())
+      && (isBlocked || areDeepEqual(getDraftRichMessage(draft), getRichMessage()))
       && !draft?.isLocal
     ) {
       isTouchedRef.current = false;
     } else {
       isTouchedRef.current = true;
     }
-  }, [draft, getRichMessage, hasUnresolvedMedia]);
+  }, [draft, getRichMessage, hasUnresolvedMedia, isBlocked]);
 
   const isEditing = Boolean(editedMessage);
 
-  const updateDraft = useLastCallback((prevState: { chatId?: string; threadId?: ThreadId } = {}) => {
-    if (isDisabled || isEditing || !isTouchedRef.current) return;
+  const updateDraft = useLastCallback((
+    target: { chatId: string; threadId: ThreadId; isBlocked?: boolean }, shouldDefer?: boolean,
+  ) => {
+    // The text of an open chat is left alone while disabled, as a requested one is about to replace it
+    const isStillOpen = target.chatId === chatId && target.threadId === threadId;
+    if (!isTouchedRef.current || (isDisabled && isStillOpen)) return;
 
     const richMessage = getRichMessage();
-    const currentRichMessage = richMessage.blocks.length ? richMessage : undefined;
+    // `Composer` empties a blocked input, so its draft keeps the text
+    const currentRichMessage = !target.isBlocked && richMessage.blocks.length ? richMessage : undefined;
     const formattedRichMessage = currentRichMessage ? getRichInputAsFormatted(currentRichMessage) : undefined;
 
-    if (currentRichMessage && !formattedRichMessage) {
-      requestMeasure(() => {
-        saveDraft({
-          chatId: prevState.chatId ?? chatId,
-          threadId: prevState.threadId ?? threadId,
-          text: undefined,
-          richMessage: currentRichMessage,
-        });
-      });
-    } else if (formattedRichMessage?.text) {
-      requestMeasure(() => {
-        saveDraft({
-          chatId: prevState.chatId ?? chatId,
-          threadId: prevState.threadId ?? threadId,
-          text: formattedRichMessage,
-        });
-      });
-    } else {
+    if (!currentRichMessage || formattedRichMessage?.text === '') {
       clearDraft({
-        chatId: prevState.chatId ?? chatId,
-        threadId: prevState.threadId ?? threadId,
+        chatId: target.chatId,
+        threadId: target.threadId,
+        shouldKeepText: target.isBlocked,
         shouldKeepReply: true,
         shouldKeepSuggestedPost: true,
       });
+      return;
     }
+
+    const save = () => {
+      saveDraft({
+        chatId: target.chatId,
+        threadId: target.threadId,
+        text: formattedRichMessage,
+        richMessage: formattedRichMessage ? undefined : currentRichMessage,
+      });
+    };
+
+    // Not deferred otherwise, as a closing or hidden page gets no more frames
+    if (shouldDefer) {
+      requestMeasure(save);
+    } else {
+      save();
+    }
+  });
+
+  // Not checked in `updateDraft`, as effect cleanups already see `isEditing` of the next message list there
+  const updateCurrentDraft = useLastCallback(() => {
+    if (!isEditing) updateDraft({ chatId, threadId, isBlocked });
+  });
+
+  const restoreDraft = useLastCallback((restoredDraft: ApiDraft, shouldKeepTyped?: boolean) => {
+    // The text of a previously suggested post is not typed and must not go to the next one
+    if (shouldKeepTyped && !areDeepEqual(getRichMessage(), restoredRichMessageRef.current)) return;
+
+    replaceRichMessage(restoredDraft.richMessage || buildRichMessageFromFormatted(restoredDraft.text));
+    restoredRichMessageRef.current = getRichMessage();
   });
 
   const runDebouncedForSaveDraft = useRunDebounced(DRAFT_DEBOUNCE, true, undefined, [chatId, threadId]);
 
   // Restore draft on chat change
-  useLayoutEffectWithPrevDeps(([prevChatId, prevThreadId, prevDraft]) => {
-    if (isDisabled) {
+  useLayoutEffectWithPrevDeps(([
+    prevChatId, prevThreadId, prevDraft, prevMessageListType, prevEditedMessage, prevIsBlocked,
+  ]) => {
+    // `Composer` keeps the input when only the list type changes, as the lists of a thread share the draft
+    const isLeavingEdit = Boolean(prevEditedMessage) && (isEditHidden || messageListType !== prevMessageListType);
+    // Precedes the `isDisabled` check, as channel direct messages have edits but no saved drafts
+    if (isLeavingEdit) {
+      replaceRichMessage(undefined);
+    }
+
+    if (isDisabled || isBlocked) {
       return;
     }
-    const isTouched = isTouchedRef.current;
+    const isTouched = isTouchedRef.current && !prevIsBlocked;
     const shouldUpdateSuggestedPost = draft?.suggestedPostInfo && !prevDraft?.suggestedPostInfo;
+    const canKeepInput = !isLeavingEdit && chatId === prevChatId && threadId === prevThreadId;
 
-    if (chatId === prevChatId && threadId === prevThreadId) {
+    if (canKeepInput) {
       // Saved drafts omit unfinished media, so restoring them would discard local uploads
       if (hasUnresolvedMedia) return;
       if (isTouched && !draft) return; // Prevent reset from other client if we have local edits
@@ -122,11 +158,8 @@ const useDraft = ({
       return;
     }
 
-    if (draft.richMessage) {
-      replaceRichMessage(draft.richMessage);
-    } else {
-      replaceRichMessage(buildRichMessageFromFormatted(draft.text));
-    }
+    const isOfferWithoutText = Boolean(draft.suggestedPostInfo) && !draft.text && !draft.richMessage;
+    restoreDraft(draft, canKeepInput && isOfferWithoutText && (isTouched || draft.isLocal));
 
     if (shouldUpdateSuggestedPost) {
       requestMeasure(() => {
@@ -145,7 +178,10 @@ const useDraft = ({
       ?.map((entity) => entity.type === ApiMessageEntityTypes.CustomEmoji && entity.documentId)
       .filter(Boolean) || [];
     if (customEmojiIds.length) loadCustomEmojis({ ids: customEmojiIds });
-  }, [chatId, threadId, draft, replaceRichMessage, editedMessage, isDisabled, hasUnresolvedMedia]);
+  }, [
+    chatId, threadId, draft, messageListType, editedMessage, isBlocked, isEditHidden, replaceRichMessage, restoreDraft,
+    isDisabled, hasUnresolvedMedia,
+  ]);
 
   // Save draft on chat change. Should be layout effect to read correct editor value on cleanup
   useLayoutEffect(() => {
@@ -155,10 +191,10 @@ const useDraft = ({
 
     return () => {
       if (!isEditing) {
-        updateDraft({ chatId, threadId });
+        updateDraft({ chatId, threadId, isBlocked }, true);
       }
     };
-  }, [chatId, threadId, isEditing, updateDraft, isDisabled]);
+  }, [chatId, threadId, isEditing, updateDraft, isDisabled, isBlocked]);
 
   const chatIdRef = useStateRef(chatId);
   const threadIdRef = useStateRef(threadId);
@@ -168,7 +204,7 @@ const useDraft = ({
     }
 
     if (!getRichMessage().blocks.length) {
-      updateDraft();
+      updateCurrentDraft();
 
       return;
     }
@@ -178,15 +214,15 @@ const useDraft = ({
 
     runDebouncedForSaveDraft(() => {
       if (chatIdRef.current === scopedСhatId && threadIdRef.current === scopedThreadId) {
-        updateDraft();
+        updateCurrentDraft();
       }
     });
   }, [
-    chatIdRef, getRichMessage, isDisabled, runDebouncedForSaveDraft, threadIdRef, updateDraft,
+    chatIdRef, getRichMessage, isDisabled, runDebouncedForSaveDraft, threadIdRef, updateCurrentDraft,
   ]);
 
-  useBackgroundMode(updateDraft);
-  useBeforeUnload(updateDraft);
+  useBackgroundMode(updateCurrentDraft);
+  useBeforeUnload(updateCurrentDraft);
 };
 
 export default useDraft;

@@ -4,9 +4,11 @@ import { getActions, withGlobal } from '../../../global';
 import { DEBUG_LOG_FILENAME } from '../../../config';
 import { selectSharedSettings } from '../../../global/selectors/sharedState';
 import { IS_WAVE_TRANSFORM_SUPPORTED } from '../../../util/browser/windowEnvironment';
+import { getNearestNewYear } from '../../../util/dates/holidaySeason';
 import { getDebugLogs } from '../../../util/debugConsole';
 import download from '../../../util/download';
 import { getAccountSlotUrl } from '../../../util/multiaccount';
+import { getServerDate } from '../../../util/serverTime';
 import { LOCAL_TGS_URLS } from '../../common/helpers/animatedAssets';
 
 import useHistoryBack from '../../../hooks/useHistoryBack';
@@ -30,6 +32,8 @@ type StateProps = {
   shouldAllowHttpTransport?: boolean;
   shouldCollectDebugLogs?: boolean;
   shouldDebugExportedSenders?: boolean;
+  shouldRequireWidgetClick?: boolean;
+  shouldForceSnow?: boolean;
 };
 
 const SettingsExperimental = ({
@@ -38,9 +42,13 @@ const SettingsExperimental = ({
   shouldAllowHttpTransport,
   shouldCollectDebugLogs,
   shouldDebugExportedSenders,
+  shouldRequireWidgetClick,
+  shouldForceSnow,
   onReset,
 }: OwnProps & StateProps) => {
-  const { requestConfetti, setSharedSettingOption, requestWave } = getActions();
+  const {
+    requestConfetti, requestNewYear, setSharedSettingOption, requestWave,
+  } = getActions();
 
   const lang = useLang();
 
@@ -63,6 +71,10 @@ const SettingsExperimental = ({
 
   const handleRequestConfetti = useLastCallback(() => {
     requestConfetti({ withStars: true });
+  });
+
+  const handleRequestNewYear = useLastCallback(() => {
+    requestNewYear({ year: getNearestNewYear(getServerDate()) });
   });
 
   const newAccountUrl = useMemo(() => {
@@ -112,6 +124,19 @@ const SettingsExperimental = ({
           onClick={handleRequestWave}
           disabled={!IS_WAVE_TRANSFORM_SUPPORTED}
         />
+        <Row
+          before={<RowIcon name="gift" />}
+          title={lang('SettingsLaunchNewYear')}
+          dividerInset={RowDividerInset.IconRegular}
+          onClick={handleRequestNewYear}
+        />
+      </Island>
+      <Island>
+        <Checkbox
+          label={lang('SettingsForceSnow')}
+          checked={Boolean(shouldForceSnow)}
+          onCheck={() => setSharedSettingOption({ shouldForceSnow: !shouldForceSnow })}
+        />
       </Island>
       <Island>
         <Checkbox
@@ -124,6 +149,13 @@ const SettingsExperimental = ({
           disabled={!shouldAllowHttpTransport}
           checked={Boolean(shouldForceHttpTransport)}
           onCheck={() => setSharedSettingOption({ shouldForceHttpTransport: !shouldForceHttpTransport })}
+        />
+      </Island>
+      <Island>
+        <Checkbox
+          label={lang('SettingsWidgetsOnClick')}
+          checked={Boolean(shouldRequireWidgetClick)}
+          onCheck={() => setSharedSettingOption({ shouldRequireWidgetClick: !shouldRequireWidgetClick })}
         />
       </Island>
       <Island>
@@ -155,6 +187,8 @@ export default memo(withGlobal(
       shouldAllowHttpTransport,
       shouldCollectDebugLogs,
       shouldDebugExportedSenders,
+      shouldRequireWidgetClick,
+      shouldForceSnow,
     } = selectSharedSettings(global);
 
     return {
@@ -162,6 +196,8 @@ export default memo(withGlobal(
       shouldAllowHttpTransport,
       shouldCollectDebugLogs,
       shouldDebugExportedSenders,
+      shouldRequireWidgetClick,
+      shouldForceSnow,
     };
   },
 )(SettingsExperimental));

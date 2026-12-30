@@ -11,6 +11,7 @@ import type { ThemeKey } from '../../../../types';
 import { forceMutation, requestForcedReflow, requestMeasure } from '../../../../lib/fasterdom/fasterdom';
 import { selectCanAnimateInterface, selectTheme } from '../../../../global/selectors';
 import { selectSharedSettings } from '../../../../global/selectors/sharedState';
+import { IS_WIDGET_SUPPORTED } from '../../../../util/browser/windowEnvironment';
 import buildClassName from '../../../../util/buildClassName';
 import loadWidgetSandbox from '../../../../util/loadWidgetSandbox';
 import { REM } from '../../../common/helpers/mediaDimensions';
@@ -22,7 +23,7 @@ import useLastCallback from '../../../../hooks/useLastCallback';
 
 import ListItem from '../../../ui/ListItem';
 import {
-  buildWidgetTheme, FEATURES, IS_SUPPORTED, MAX_HEIGHT, MIN_HEIGHT, MIN_WIDTH, PLACEHOLDER_HEIGHT,
+  buildWidgetTheme, FEATURES, MAX_HEIGHT, MIN_HEIGHT, MIN_WIDTH, PLACEHOLDER_HEIGHT,
 } from '../../message/Widget';
 import ArticleResult from './ArticleResult';
 
@@ -38,6 +39,7 @@ type OwnProps = {
 type StateProps = {
   theme: ThemeKey;
   areWidgetsDisabled?: boolean;
+  shouldRequireWidgetClick?: boolean;
   messageTextSize: number;
 };
 
@@ -46,7 +48,8 @@ function clampHeight(height: number) {
 }
 
 const WidgetResult = ({
-  focus, inlineResult, observeIntersection, theme, messageTextSize, areWidgetsDisabled, onClick,
+  focus, inlineResult, observeIntersection, theme, messageTextSize, areWidgetsDisabled, shouldRequireWidgetClick,
+  onClick,
 }: OwnProps & StateProps) => {
   const lang = useLang();
   const widget = inlineResult.sendMessage.content.widget!;
@@ -61,7 +64,8 @@ const WidgetResult = ({
   const [naturalHeight, setNaturalHeight] = useState(PLACEHOLDER_HEIGHT);
   const [hasFailed, setHasFailed] = useState(false);
   const [isDocumentVisible, setIsDocumentVisible] = useState(!document.hidden);
-  const canRender = IS_SUPPORTED && !areWidgetsDisabled && Boolean(html);
+  // A preview has no room for a start button: the text stands in for it
+  const canRender = IS_WIDGET_SUPPORTED && !areWidgetsDisabled && !shouldRequireWidgetClick && Boolean(html);
   // The text fallback has no root to observe
   const isIntersecting = useIsIntersecting(rootRef, canRender && !hasFailed ? observeIntersection : undefined);
   const isVisible = isIntersecting && isDocumentVisible;
@@ -206,4 +210,5 @@ export default memo(withGlobal<OwnProps>((global): Complete<StateProps> => ({
   theme: selectTheme(global),
   messageTextSize: selectSharedSettings(global).messageTextSize,
   areWidgetsDisabled: global.appConfig.areWidgetsDisabled,
+  shouldRequireWidgetClick: selectSharedSettings(global).shouldRequireWidgetClick,
 }))(WidgetResult));

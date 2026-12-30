@@ -6,7 +6,10 @@ export const GROUP_CALL_PARTICIPANTS_LIMIT = 100;
 export const STORY_LIST_LIMIT = 100;
 export const API_GENERAL_ID_LIMIT = 100;
 export const RESALE_GIFTS_LIMIT = 50;
+export const DEFAULT_MERGED_RESALE_COLLECTIONS_LIMIT = 5;
+export const RESALE_GIFTS_RECENT_SEARCHES_LIMIT = 8;
 export const WALLET_TRANSACTIONS_LIMIT = 50;
+export const STARS_TRANSACTIONS_LIMIT = 25;
 export const WALLET_COLLECTIBLES_LIMIT = 20;
 export const WALLET_CARD_STICKERS_LIMIT = 10;
 export const PINNED_MESSAGES_LIMIT = 50;
@@ -99,6 +102,7 @@ export const DEFAULT_APP_CONFIG: ApiAppConfig = {
   weatherSearchUsername: 'izweatherbot',
   boostsPerSentGift: 3,
   channelRestrictAdsLevelMin: 50,
+  channelAutoTranslationLevelMin: 3,
   seenByExpiresAt: 604800,
   seenByMaxChatMembers: 100,
   defaultEmojiStatusesStickerSetId: '773947703670341676',
@@ -108,6 +112,17 @@ export const DEFAULT_APP_CONFIG: ApiAppConfig = {
   giveawayCountriesMax: 10,
   isGiveawayGiftsPurchaseAvailable: false,
   groupTranscribeLevelMin: 6,
+  channelLinkIconLevelMin: 4,
+  channelProfileIconLevelMin: 7,
+  channelEmojiStatusLevelMin: 8,
+  channelWallpaperLevelMin: 9,
+  channelCustomWallpaperLevelMin: 10,
+  groupProfileIconLevelMin: 5,
+  groupEmojiStatusLevelMin: 8,
+  groupWallpaperLevelMin: 9,
+  groupCustomWallpaperLevelMin: 10,
+  groupEmojiStickersLevelMin: 4,
+  speechToText: 'enabled',
   hiddenMembersMinCount: 100,
   ignoreRestrictionReasons: [],
   canLimitNewMessagesWithoutPremium: false,

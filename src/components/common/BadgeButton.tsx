@@ -9,6 +9,8 @@ type OwnProps = {
   className?: string;
   isPlain?: boolean;
   inline?: boolean;
+  isNestedControl?: boolean;
+  ariaLabel?: string;
   onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
   onMouseDown?: (e: React.MouseEvent<HTMLDivElement>) => void;
 };
@@ -18,9 +20,18 @@ const BadgeButton = ({
   className,
   isPlain,
   inline,
+  isNestedControl,
+  ariaLabel,
   onClick,
   onMouseDown,
 }: OwnProps) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+
+    e.preventDefault();
+    e.currentTarget.click();
+  };
+
   return (
     <div
       className={buildClassName(
@@ -30,7 +41,12 @@ const BadgeButton = ({
         inline && styles.inline,
         className,
       )}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-label={ariaLabel}
+      data-nested-control={isNestedControl || undefined}
       onClick={onClick}
+      onKeyDown={onClick ? handleKeyDown : undefined}
       onMouseDown={onMouseDown}
     >
       {children}

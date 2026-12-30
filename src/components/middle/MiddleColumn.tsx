@@ -8,10 +8,12 @@ import type { PaneState } from './hooks/useHeaderPane';
 import { MAIN_THREAD_ID } from '../../api/types';
 
 import {
-  ANIMATION_END_DELAY,
+  ANIMATION_LEVEL_MAX,
   ANONYMOUS_USER_ID,
   EDITABLE_INPUT_CSS_SELECTOR,
   EDITABLE_INPUT_ID,
+  LAYER_ANIMATION_DURATION_MS,
+  SLIDE_TRANSITION_DURATION,
   SUPPORTED_PHOTO_CONTENT_TYPES,
   SUPPORTED_VIDEO_CONTENT_TYPES,
   TMP_CHAT_ID,
@@ -85,6 +87,7 @@ import Composer from '../common/Composer';
 import PrivacySettingsNoticeModal from '../common/PrivacySettingsNoticeModal.async';
 import SeenByModal from '../common/SeenByModal.async';
 import UnpinAllMessagesModal from '../common/UnpinAllMessagesModal.async';
+import Snow from '../main/visualEffects/Snow';
 import Transition from '../ui/Transition';
 import ChatLanguageModal from './ChatLanguageModal.async';
 import { DropAreaState } from './composer/DropArea';
@@ -96,6 +99,7 @@ import MessageList from './MessageList';
 import MessageSelectToolbar from './MessageSelectToolbar';
 import MiddleHeader from './MiddleHeader';
 import MiddleHeaderPanesIsland from './MiddleHeaderPanesIsland';
+import NewsFeedColumn from './news/NewsFeedColumn';
 import AudioPlayer from './panes/AudioPlayer';
 import PremiumRequiredPlaceholder from './PremiumRequiredPlaceholder';
 import ReactorListModal from './ReactorListModal.async';
@@ -111,6 +115,8 @@ interface OwnProps {
 
 type StateProps = {
   chatId?: string;
+  isNewsFeedOpen?: boolean;
+  isNewsFeedChatAppearing?: boolean;
   threadId?: ThreadId;
   isComments?: boolean;
   messageListType?: MessageListType;
@@ -180,7 +186,6 @@ function isVideo(item: DataTransferItem) {
   return item.kind === 'file' && item.type && SUPPORTED_VIDEO_CONTENT_TYPES.has(item.type);
 }
 
-const LAYER_ANIMATION_DURATION_MS = 450 + ANIMATION_END_DELAY;
 const KEYBOARD_SETTLE_DURATION = 400;
 const DROP_AREA_HIDE_TIMEOUT_MS = 150;
 
@@ -213,6 +218,8 @@ function MiddleColumn({
   hasActiveMiddleSearch,
   isRichInputExpanded,
   isSelectModeActive,
+  isNewsFeedOpen,
+  isNewsFeedChatAppearing,
   isSeenByModalOpen,
   isPrivacySettingsNoticeModalOpen,
   isReactorListModalOpen,
@@ -259,6 +266,8 @@ function MiddleColumn({
     loadFullChat,
     setLeftColumnWidth,
     resetLeftColumnWidth,
+    finishNewsFeedChatAppearance,
+    toggleLeftColumn,
   } = getActions();
 
   const { isTablet, isDesktop } = useAppLayout();
@@ -276,7 +285,14 @@ function MiddleColumn({
     getLoadingPinnedId,
   } = usePinnedMessage(chatId, threadId, pinnedIds);
 
-  const closeAnimationDuration = isMobile ? LAYER_ANIMATION_DURATION_MS : undefined;
+  const handleChatAppearEnd = useLastCallback((e: React.AnimationEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget) finishNewsFeedChatAppearance();
+  });
+
+  const isOverNewsFeed = Boolean(isNewsFeedOpen && !isTablet && withInterfaceAnimations);
+  const isChatLeaving = isOverNewsFeed && !chatId;
+  const closeAnimationDuration = isMobile && !isNewsFeedOpen ? LAYER_ANIMATION_DURATION_MS
+    : isChatLeaving ? SLIDE_TRANSITION_DURATION : undefined;
 
   const renderingChatId = usePrevDuringAnimation(chatId, closeAnimationDuration);
   const renderingThreadId = usePrevDuringAnimation(threadId, closeAnimationDuration);
@@ -310,6 +326,8 @@ function MiddleColumn({
   const middleColumnRef = useRef<HTMLDivElement>();
   useChatTheme(middleColumnRef, chatId, theme, serverThemeSettings, withInterfaceAnimations, actionMessageBg);
   const dropAreaHideTimeoutRef = useRef<number>();
+  // A list, as `Transition` can keep a second `Composer` of the same chat mounted
+  const embeddedMessageEscHandlersRef = useRef<(() => boolean | undefined)[]>([]);
   const isViewportAnimatingRef = useRef(false);
   const getIsKeyboardAnimating = useLastCallback(() => isViewportAnimatingRef.current);
 
@@ -367,16 +385,29 @@ function MiddleColumn({
     middleColumnRef,
   );
 
-  useEffect(() => {
-    return chatId
-      ? captureEscKeyListener(() => {
-        // Let the Right Column (profile, management, etc.) handle Esc first while it is open
-        if (isRightColumnShown) return false;
-        openChat({ id: undefined });
-        return undefined;
-      })
-      : undefined;
-  }, [chatId, openChat, isRightColumnShown]);
+  const captureEmbeddedMessageEsc = useLastCallback((handler: () => boolean | undefined) => {
+    const releaseEsc = captureEscKeyListener(handler);
+    const handlers = embeddedMessageEscHandlersRef.current;
+    handlers.push(handler);
+
+    return () => {
+      releaseEsc();
+      handlers.splice(handlers.indexOf(handler), 1);
+    };
+  });
+
+  const handleEsc = useLastCallback(() => {
+    // Child effects run first, so the handlers of open chat content can be below this one in the stack
+    if (isRightColumnShown || hasActiveMiddleSearch) return false;
+    // Called directly, as the topic panel can be between this handler and the one of the composer block
+    if (embeddedMessageEscHandlersRef.current.some((handler) => handler() !== false)) return undefined;
+
+    openChat({ id: undefined });
+    return undefined;
+  });
+
+  // Re-capturing for any other reason than a new chat would cover the handlers of its content, such as message selection
+  useEffect(() => (chatId ? captureEscKeyListener(handleEsc) : undefined), [chatId, handleEsc]);
 
   useSyncEffect(() => {
     setDropAreaState(DropAreaState.None);
@@ -494,12 +525,19 @@ function MiddleColumn({
   });
 
   const handleTabletFocus = useLastCallback(() => {
+    // Without a chat, `openChat` would close the channel that a press on a feed post opens
+    if (!chatId && isNewsFeedOpen) {
+      toggleLeftColumn({ force: false });
+      return;
+    }
+
     openChat({ id: chatId });
   });
 
   const className = buildClassName(
     MASK_IMAGE_DISABLED ? 'mask-image-disabled' : 'mask-image-enabled',
     isUiReady && 'ui-ready',
+    (isNewsFeedChatAppearing || (isChatLeaving && renderingChatId)) && 'news-feed-chat-sliding',
   );
 
   const messagingDisabledClassName = buildClassName(
@@ -585,6 +623,7 @@ function MiddleColumn({
       onDragOver={handleDragOver}
       onDrop={handleHideDropArea}
     >
+      <Snow isCovered={isMobile && isLeftColumnShown} />
       {isDesktop && (
         <div
           className="resize-handle"
@@ -594,6 +633,7 @@ function MiddleColumn({
         />
       )}
       <div id="middle-column-portals" />
+      <NewsFeedColumn />
       <AudioPlayer
         isIsland
         isHidden={hasActiveMiddleSearch || isRichInputExpanded || (isTablet && isLeftColumnShown)}
@@ -601,7 +641,16 @@ function MiddleColumn({
       />
       {Boolean(renderingChatId && renderingThreadId) && (
         <>
-          <div className="messages-layout" onDragEnter={renderingCanPost ? handleDragEnter : undefined}>
+          <div
+            className={buildClassName(
+              'messages-layout',
+              isNewsFeedChatAppearing && 'news-feed-chat-appearing',
+              isChatLeaving && 'news-feed-chat-leaving',
+              animationLevel !== ANIMATION_LEVEL_MAX && 'news-feed-chat-reduced',
+            )}
+            onDragEnter={renderingCanPost ? handleDragEnter : undefined}
+            onAnimationEnd={isNewsFeedChatAppearing ? handleChatAppearEnd : undefined}
+          >
             <MiddleHeader
               chatId={renderingChatId!}
               threadId={renderingThreadId!}
@@ -662,6 +711,7 @@ function MiddleColumn({
                     messageListType={renderingMessageListType!}
                     dropAreaState={dropAreaState}
                     onDropHide={handleHideDropArea}
+                    captureEmbeddedMessageEsc={captureEmbeddedMessageEsc}
                     isReady={isReady}
                     isMobile={isMobile}
                     editableInputId={EDITABLE_INPUT_ID}
@@ -748,7 +798,7 @@ export default memo(withGlobal<OwnProps>(
       messageLists, isLeftColumnShown, activeEmojiInteractions,
       seenByModal, reactorModal, shouldSkipHistoryAnimations,
       chatLanguageModal, privacySettingsNoticeModal,
-      uiReadyState, isRichInputExpanded, pendingBotStart,
+      uiReadyState, isRichInputExpanded, pendingBotStart, newsFeed,
     } = selectTabState(global);
     const currentMessageList = selectCurrentMessageList(global);
     const { leftColumnWidth } = global;
@@ -777,6 +827,8 @@ export default memo(withGlobal<OwnProps>(
       activeEmojiInteractions,
       leftColumnWidth,
       isUiReady: uiReadyState >= 1,
+      isNewsFeedOpen: newsFeed.isOpen,
+      isNewsFeedChatAppearing: newsFeed.isChatAppearing,
     };
 
     if (!currentMessageList) {
@@ -799,10 +851,10 @@ export default memo(withGlobal<OwnProps>(
     const isChannel = Boolean(chat && isChatChannel(chat));
     const canSubscribe = Boolean(
       chat && (isMainThread || chat.isForum) && (isChannel || isChatSuperGroup(chat)) && chat.isNotJoined
-      && !chat.joinRequests && !chat.isMonoforum,
+      && !chat.isInNews && !chat.joinRequests && !chat.isMonoforum,
     );
-    const shouldJoinToSend = Boolean(chat?.isNotJoined && chat.isJoinToSend);
-    const shouldSendJoinRequest = Boolean(chat?.isNotJoined && chat.isJoinRequest);
+    const shouldJoinToSend = Boolean(chat?.isNotJoined && !chat.isInNews && chat.isJoinToSend);
+    const shouldSendJoinRequest = Boolean(chat?.isNotJoined && !chat.isInNews && chat.isJoinRequest);
     const isUserBlocked = isPrivate ? selectIsUserBlocked(global, chatId) : false;
     const canRestartBot = Boolean(bot && isUserBlocked);
     const botStartParam = pendingBotStart?.botId === chatId ? pendingBotStart.param : undefined;
@@ -842,7 +894,8 @@ export default memo(withGlobal<OwnProps>(
       : undefined;
     const linkedMonoforumId = chat?.linkedMonoforumId;
     const areGiftsAvailable = chatFullInfo?.areStarGiftsAvailable;
-    const isChannelMuteBar = Boolean(isChannel && !chat?.isNotJoined && isMainThread && !canPost);
+    const isInNews = Boolean(chat?.isInNews);
+    const isChannelMuteBar = Boolean(isChannel && (!chat?.isNotJoined || isInNews) && isMainThread && !canPost);
 
     return {
       ...state,

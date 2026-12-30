@@ -1,4 +1,7 @@
-import type { ActionReturnType } from '../../types';
+import { addCallback } from '../../../lib/teact/teactn';
+
+import type { ApiGroupCall, ApiPhoneCall } from '../../../api/types';
+import type { ActionReturnType, GlobalState } from '../../types';
 
 import { DEBUG_CALLS, GROUP_CALL_VOLUME_MULTIPLIER } from '../../../config';
 import {
@@ -6,12 +9,16 @@ import {
   joinGroupCall,
   leaveGroupCall,
   setVolume, startSharingScreen,
-  stopPhoneCall,
   toggleStream,
 } from '../../../lib/vibecalls';
 import { logDebugMessage } from '../../../util/debugConsole';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import { callApi } from '../../../api/gramjs';
+import { getIsPhoneCallEnded, markPhoneCallEnded, rememberHungUpPhoneCall } from '../../../util/phoneCallEnded';
+import { stopPhoneCallEngine } from '../../../util/phoneCallEngine';
+import { getServerTime } from '../../../util/serverTime';
+import { startUnloadRequest, stopUnloadRequest, willSendOnUnload } from '../../../util/unloadRequests';
+import { callApi, callApiLocal } from '../../../api/gramjs';
+import { getPhoneCallOutcome } from '../../helpers/calls';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   removeGroupCall,
@@ -22,12 +29,21 @@ import {
   selectChat, selectPeer, selectTabState, selectUser,
 } from '../../selectors';
 import {
-  selectActiveGroupCall, selectPhoneCallUser,
+  selectActiveGroupCall, selectActivePhoneCall, selectPhoneCallUser,
 } from '../../selectors/calls';
-import { getGroupCallAudioContext, getGroupCallAudioElement, removeGroupCallAudioElement } from '../ui/calls';
+import {
+  getGroupCallAudioContext, getGroupCallAudioElement, removeGroupCallAudioElement, stopPhoneCallRinging,
+} from '../ui/calls';
 import { loadFullChat } from './chats';
 
-const HANG_UP_UI_DELAY = 500;
+// Moves on when a call is hung up or released, so the setup steps still waiting for the API stop
+let setupAttemptId = 0;
+// An update about the call being placed can come before the answer that brings its id
+const earlyUpdatedCalls = new Map<string, ApiPhoneCall>();
+
+export function deferPhoneCallUpdate(call: ApiPhoneCall) {
+  earlyUpdatedCalls.set(call.id, call);
+}
 
 addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<void> => {
   const {
@@ -39,7 +55,10 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   if (!groupCall) {
     return;
   }
+  // Calls run in the master tab, so another tab that closes leaves this one in the call
+  if (isPageUnload && !selectTabState(global, tabId).isMasterTab) return;
 
+  const source = getGroupCallLocalSource(global, groupCall);
   global = updateActiveGroupCall(global, { connectionState: 'disconnected' }, groupCall.participantsCount - 1);
   global = {
     ...global,
@@ -50,12 +69,11 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   };
   setGlobal(global);
 
-  const localParticipantId = groupCall.localJoinAsId ?? global.currentUserId;
-  const source = groupCall.localSource
-    ?? (localParticipantId ? groupCall.participants[localParticipantId]?.source : undefined);
-  await callApi('leaveGroupCall', {
-    call: groupCall, isPageUnload, source,
-  });
+  if (!willSendOnUnload(getGroupCallUnloadKey(groupCall.id, source))) {
+    await callApi('leaveGroupCall', {
+      call: groupCall, isPageUnload, source,
+    });
+  }
   await callApi('abortRequestGroup', 'call');
 
   if (shouldDiscard) {
@@ -263,82 +281,122 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
 addActionHandler('connectToActivePhoneCall', async (global, actions): Promise<void> => {
   const { phoneCall } = global;
 
-  if (!phoneCall) return;
+  if (phoneCall?.state !== 'requesting' || !selectTabState(global, getCurrentTabId()).isMasterTab) return;
 
   const user = selectPhoneCallUser(global);
 
   if (!user) return;
 
+  const attemptId = ++setupAttemptId;
   const dhConfig = await callApi('fetchDhConfig');
+  if (attemptId !== setupAttemptId) return;
+  if (!dhConfig) {
+    actions.hangUp({ callId: phoneCall.id, tabId: getCurrentTabId() });
+    return;
+  }
 
-  if (!dhConfig) return;
+  await callApi('createPhoneCallState', { isOutgoing: true });
+  if (attemptId !== setupAttemptId) return;
 
-  await callApi('createPhoneCallState', {
-    isOutgoing: true,
-    shouldUseSctp: phoneCall.customParameters?.shouldUseSctp ?? true,
-  });
+  let gAHash;
+  try {
+    gAHash = await callApi('requestPhoneCall', dhConfig);
+  } catch (err) {
+    logPhoneCallDebug('Failed to request phone call', { error: summarizeError(err) });
+  }
+  if (attemptId !== setupAttemptId) return;
+  if (!gAHash) {
+    actions.hangUp({ callId: phoneCall.id, tabId: getCurrentTabId() });
+    return;
+  }
 
-  const gAHash = await callApi('requestPhoneCall', dhConfig);
+  const call = await callApi('requestCall', { user, gAHash, isVideo: phoneCall.isVideo });
+  const earlyUpdatedCall = call && earlyUpdatedCalls.get(call.id);
+  if (call) earlyUpdatedCalls.delete(call.id);
+  if (attemptId !== setupAttemptId) {
+    if (call && !getIsPhoneCallEnded(call.id)) {
+      markPhoneCallEnded(call.id);
+      callApi('discardCall', { call, reason: 'missed', duration: 0 });
+    }
+    return;
+  }
 
-  const result = await callApi('requestCall', { user, gAHash, isVideo: phoneCall.isVideo });
+  if (!call || getIsPhoneCallEnded(call.id)) {
+    actions.hangUp({ callId: phoneCall.id, tabId: getCurrentTabId() });
+    return;
+  }
 
-  if (!result) {
-    if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
+  global = getGlobal();
+  global = {
+    ...global,
+    phoneCall: {
+      ...global.phoneCall,
+      ...call,
+    },
+  };
+  setGlobal(global);
+  if (earlyUpdatedCall) {
+    actions.apiUpdate({ '@type': 'updatePhoneCall', call: earlyUpdatedCall });
+  } else {
+    actions.checkPhoneCallTimeout();
   }
 });
 
 addActionHandler('acceptCall', async (global, actions): Promise<void> => {
   const { phoneCall } = global;
 
-  if (!phoneCall?.gAHash) return;
+  if (!phoneCall?.gAHash || phoneCall.ownerTabId !== undefined) return;
+
+  // Claimed before the first request, so a tab that becomes the master one meanwhile ends this call
+  const attemptId = ++setupAttemptId;
+  setOwnerTab(phoneCall.id, getCurrentTabId());
 
   const dhConfig = await callApi('fetchDhConfig');
-  if (!dhConfig) return;
+  if (attemptId !== setupAttemptId) return;
+  if (!dhConfig) {
+    setOwnerTab(phoneCall.id, undefined);
+    actions.checkPhoneCallTimeout();
+    return;
+  }
 
-  await callApi('createPhoneCallState', {
-    isOutgoing: false,
-    shouldUseSctp: phoneCall.customParameters?.shouldUseSctp ?? true,
-  });
+  await callApi('createPhoneCallState', { isOutgoing: false });
+  if (attemptId !== setupAttemptId) return;
 
   let gB;
   try {
-    gB = await callApi('acceptPhoneCall', { ...dhConfig, gAHash: phoneCall.gAHash });
+    gB = await callApi('acceptPhoneCall', { ...dhConfig, callId: phoneCall.id, gAHash: phoneCall.gAHash });
   } catch (err) {
     logPhoneCallDebug('Failed to accept phone call', {
       callId: phoneCall.id,
       error: summarizeError(err),
     });
-    if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
+  }
+  if (attemptId !== setupAttemptId) return;
+  if (!gB) {
+    actions.hangUp({ callId: phoneCall.id, tabId: getCurrentTabId() });
     return;
   }
 
-  global = getGlobal();
-  if (global.phoneCall?.id !== phoneCall.id) return;
-
-  global = {
-    ...global,
-    phoneCall: {
-      ...global.phoneCall,
-      isKeyExchangeOwner: true,
-    },
-  };
-  setGlobal(global);
-
   const isAccepted = await callApi('acceptCall', { call: phoneCall, gB });
-  if (isAccepted) return;
+  if (isAccepted || attemptId !== setupAttemptId) return;
 
-  global = getGlobal();
-  if (global.phoneCall?.id !== phoneCall.id) return;
+  setOwnerTab(phoneCall.id, undefined);
+  actions.checkPhoneCallTimeout();
+});
+
+function setOwnerTab(callId: string, ownerTabId: number | undefined) {
+  let global = getGlobal();
+  if (global.phoneCall?.id !== callId) return;
 
   global = {
     ...global,
     phoneCall: {
       ...global.phoneCall,
-      isKeyExchangeOwner: undefined,
+      ownerTabId,
     },
   };
   setGlobal(global);
-});
+}
 
 addActionHandler('sendSignalingData', (global, actions, payload): ActionReturnType => {
   const { phoneCall } = global;
@@ -346,27 +404,11 @@ addActionHandler('sendSignalingData', (global, actions, payload): ActionReturnTy
     return;
   }
 
-  (async () => {
-    try {
-      const encodedData = await callApi('encodePhoneCallData', { data: payload });
-
-      if (!encodedData) {
-        return;
-      }
-
-      await callApi('sendSignalingData', { data: encodedData, call: phoneCall });
-      const pendingPackets = await callApi('drainPhoneCallSignalingData');
-      if (!pendingPackets) return;
-
-      for (const data of pendingPackets) {
-        await callApi('sendSignalingData', { data, call: phoneCall });
-      }
-    } catch (error) {
-      logPhoneCallDebug('Failed to send phone call signaling data', {
-        error: summarizeError(error),
-      });
-    }
-  })();
+  callApi('sendPhoneCallSignalingMessage', { callId: phoneCall.id, message: payload }).catch((error) => {
+    logPhoneCallDebug('Failed to send phone call signaling data', {
+      error: summarizeError(error),
+    });
+  });
 });
 
 function logPhoneCallDebug<Data extends object>(message: string, data: Data) {
@@ -404,56 +446,112 @@ addActionHandler('setCallRating', (global, actions, payload): ActionReturnType =
   }, tabId);
 });
 
-addActionHandler('hangUp', (global, actions, payload): ActionReturnType => {
-  const { isPageUnload, tabId = getCurrentTabId() } = payload || {};
+addActionHandler('releasePhoneCall', (global): ActionReturnType => {
   const { phoneCall } = global;
 
-  if (!phoneCall) return undefined;
+  setupAttemptId++;
+  callApiLocal('destroyPhoneCallState');
+  stopPhoneCallRinging();
+  if (phoneCall?.id && phoneCall.ownerTabId === getCurrentTabId()) markPhoneCallEnded(phoneCall.id);
+  stopPhoneCallEngine();
+});
 
-  if (phoneCall.state === 'discarded') {
-    callApi('destroyPhoneCallState');
-    stopPhoneCall();
+addActionHandler('hangUp', (global, actions, payload): ActionReturnType => {
+  const {
+    isPageUnload, reason, callId, tabId = getCurrentTabId(),
+  } = payload || {};
+  const { phoneCall, currentUserId } = global;
 
-    global = {
-      ...global,
-      phoneCall: undefined,
-    };
-    setGlobal(global);
-    actions.toggleGroupCallPanel({ force: undefined, tabId });
+  if (!phoneCall || (callId !== undefined && phoneCall.id !== callId)) return undefined;
+  if (isPageUnload && !selectTabState(global, tabId).isMasterTab) return undefined;
 
+  setupAttemptId++;
+  const shouldDiscard = phoneCall.state !== 'discarded' && Boolean(phoneCall.id) && !getIsPhoneCallEnded(phoneCall.id);
+  callApi('destroyPhoneCallState', { callId: phoneCall.id || undefined });
+  stopPhoneCallEngine(phoneCall.id || undefined);
+  if (shouldDiscard && !isPageUnload) rememberHungUpPhoneCall(phoneCall);
+
+  const isDiscardScheduled = willSendOnUnload(getPhoneCallUnloadKey(phoneCall));
+  const discardRequest = shouldDiscard && !isDiscardScheduled ? callApi('discardCall', {
+    call: phoneCall,
+    ...getPhoneCallOutcome(phoneCall, phoneCall.adminId === currentUserId, getServerTime(), reason),
+    isPageUnload,
+  }) : undefined;
+  if (phoneCall.state !== 'discarded') actions.playGroupCallSound({ sound: 'end' });
+
+  global = {
+    ...global,
+    phoneCall: undefined,
+  };
+  setGlobal(global);
+  actions.toggleGroupCallPanel({ force: undefined, tabId });
+
+  if (discardRequest) {
+    const runAfterHangUp = () => actions.afterHangUp();
+    void discardRequest.then(runAfterHangUp, runAfterHangUp);
+  } else {
     actions.afterHangUp();
-
-    return undefined;
   }
-
-  callApi('destroyPhoneCallState');
-  stopPhoneCall();
-  callApi('discardCall', { call: phoneCall, isPageUnload });
-
-  if (phoneCall.state === 'requesting') {
-    global = {
-      ...global,
-      phoneCall: undefined,
-    };
-    setGlobal(global);
-    actions.toggleGroupCallPanel({ force: undefined, tabId });
-
-    actions.afterHangUp();
-
-    return undefined;
-  }
-
-  setTimeout(() => {
-    global = getGlobal();
-    global = {
-      ...global,
-      phoneCall: undefined,
-    };
-    setGlobal(global);
-
-    actions.toggleGroupCallPanel({ force: undefined, tabId });
-    actions.afterHangUp();
-  }, HANG_UP_UI_DELAY);
 
   return undefined;
 });
+
+function getGroupCallLocalSource<T extends GlobalState>(global: T, groupCall: ApiGroupCall) {
+  const localParticipantId = groupCall.localJoinAsId ?? global.currentUserId;
+  return groupCall.localSource
+    ?? (localParticipantId ? groupCall.participants[localParticipantId]?.source : undefined);
+}
+
+function getGroupCallUnloadKey(id: string, source?: number) {
+  return `leaveGroupCall:${id}:${source}`;
+}
+
+// The reason and the duration depend on these, so the request is built anew once the call is answered
+function getPhoneCallUnloadKey(call: ApiPhoneCall) {
+  return `discardCall:${call.id}:${call.state}:${call.connectedDate}`;
+}
+
+let groupCallUnloadKey: string | undefined;
+let phoneCallUnloadKey: string | undefined;
+
+// A page that is gone ends its call on the server. Calls run in the master tab only, along with the API
+export function updateCallUnloadRequests(global: GlobalState) {
+  const tabId = getCurrentTabId();
+  const isMasterTab = selectTabState(global, tabId)?.isMasterTab;
+
+  const groupCall = isMasterTab ? selectActiveGroupCall(global) : undefined;
+  const source = groupCall && getGroupCallLocalSource(global, groupCall);
+  const newGroupCallKey = groupCall && groupCall.connectionState !== 'discarded'
+    ? getGroupCallUnloadKey(groupCall.id, source)
+    : undefined;
+  if (newGroupCallKey !== groupCallUnloadKey) {
+    if (groupCallUnloadKey) stopUnloadRequest(groupCallUnloadKey);
+    groupCallUnloadKey = newGroupCallKey;
+    if (newGroupCallKey) {
+      startUnloadRequest(newGroupCallKey, () => callApi('buildLeaveGroupCallBeacon', { call: groupCall!, source }));
+    }
+  }
+
+  const phoneCall = isMasterTab ? selectActivePhoneCall(global) : undefined;
+  const callId = phoneCall?.id;
+  const newPhoneCallKey = callId && phoneCall.accessHash && phoneCall.ownerTabId === tabId
+    && !getIsPhoneCallEnded(callId)
+    ? getPhoneCallUnloadKey(phoneCall)
+    : undefined;
+  if (newPhoneCallKey !== phoneCallUnloadKey) {
+    if (phoneCallUnloadKey) stopUnloadRequest(phoneCallUnloadKey);
+    phoneCallUnloadKey = newPhoneCallKey;
+    if (newPhoneCallKey) {
+      startUnloadRequest(newPhoneCallKey, () => {
+        // The duration is taken anew on every refresh
+        const { phoneCall: call, currentUserId } = getGlobal();
+        if (!call || call.id !== callId) return Promise.resolve(undefined);
+        return callApi('buildDiscardCallBeacon', {
+          call, ...getPhoneCallOutcome(call, call.adminId === currentUserId, getServerTime()),
+        });
+      });
+    }
+  }
+}
+
+addCallback(updateCallUnloadRequests);

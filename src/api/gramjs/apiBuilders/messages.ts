@@ -103,7 +103,7 @@ export function incrementLocalMessageCounter() {
   localMessageCounter++;
 }
 
-let currentUserId!: string;
+let currentUserId: string | undefined;
 
 export function setMessageBuilderCurrentUserId(_currentUserId: string) {
   currentUserId = _currentUserId;
@@ -195,7 +195,7 @@ export function buildApiMessageFromShort(mtpMessage: GramJs.UpdateShortMessage):
 
   return buildApiMessageWithChatId(chatId, {
     ...mtpMessage,
-    peerId: buildPeer(mtpMessage.out ? buildApiPeerId(mtpMessage.userId, 'user') : currentUserId),
+    peerId: buildPeer(chatId),
   });
 }
 
@@ -261,7 +261,8 @@ export function buildApiMessageWithChatId(
 
   const isEdited = Boolean(mtpMessage.editDate) && !mtpMessage.editHide;
   const {
-    inlineButtons, keyboardButtons, keyboardPlaceholder, isKeyboardSingleUse, isKeyboardSelective, isKeyboardFullHeight,
+    inlineButtons, keyboardButtons, shouldForceReply,
+    keyboardPlaceholder, isKeyboardSingleUse, isKeyboardSelective, isKeyboardFullHeight,
   } = buildReplyButtons(mtpMessage.replyMarkup) || {};
   const { mediaUnread: isMediaUnread, postAuthor } = mtpMessage;
   const groupedId = mtpMessage.groupedId !== undefined ? String(mtpMessage.groupedId) : undefined;
@@ -316,8 +317,13 @@ export function buildApiMessageWithChatId(
       isInAlbum,
     }),
     inlineButtons,
-    ...(keyboardButtons && {
-      keyboardButtons, keyboardPlaceholder, isKeyboardSingleUse, isKeyboardSelective, isKeyboardFullHeight,
+    ...((keyboardButtons || shouldForceReply) && {
+      keyboardButtons,
+      shouldForceReply,
+      keyboardPlaceholder,
+      isKeyboardSingleUse,
+      isKeyboardSelective,
+      isKeyboardFullHeight,
     }),
     ...(shouldHideKeyboardButtons && { shouldHideKeyboardButtons, isHideKeyboardSelective }),
     ...(mtpMessage.viaBotId && { viaBotId: buildApiPeerId(mtpMessage.viaBotId, 'user') }),
@@ -639,7 +645,7 @@ export function buildLocalMessage({
       text: formattedText,
       richMessage,
       ...media,
-      sticker,
+      sticker: sticker || media?.sticker,
       video: gif || media?.video,
       audio: audio || media?.audio,
       contact,
@@ -931,6 +937,10 @@ export function buildApiReportResult(
 }
 
 function processInlineBotResult(queryId: string, result: GramJs.TypeBotInlineResult) {
+  if (result.sendMessage instanceof GramJs.BotInlineMessageMediaInvoice && result.sendMessage.photo) {
+    addWebDocumentToLocalDb(result.sendMessage.photo);
+  }
+
   if (result instanceof GramJs.BotInlineMediaResult) {
     if (result.document instanceof GramJs.Document) {
       addDocumentToLocalDb(result.document);
@@ -945,6 +955,10 @@ function processInlineBotResult(queryId: string, result: GramJs.TypeBotInlineRes
 
   if (result.thumb) {
     addWebDocumentToLocalDb(result.thumb);
+  }
+
+  if (result.content) {
+    addWebDocumentToLocalDb(result.content);
   }
 
   return buildApiBotInlineResult(result, queryId);

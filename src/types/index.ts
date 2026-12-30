@@ -202,6 +202,7 @@ export interface AccountSettings {
   doNotTranslate: string[];
   translationTone?: TranslationTone;
   shouldPaidMessageAutoApprove: boolean;
+  isNewsFeedAddedOpen?: boolean;
 }
 
 export type IAnchorPosition = {
@@ -327,6 +328,8 @@ export enum SettingsScreens {
   FoldersShare,
   Passkeys,
   KeyboardShortcuts,
+  Speech,
+  News,
 }
 
 export type StickerSetOrReactionsSetOrRecent = Pick<ApiStickerSet, (
@@ -371,6 +374,7 @@ export enum RightColumnContent {
   EditTopic,
   MonetizationStatistics,
   NewGroup,
+  BotProfileWidget,
 }
 
 export type MediaViewerMedia = ApiPhoto | ApiVideo | ApiDocument;
@@ -831,6 +835,7 @@ export interface ThreadLocalState {
   editingScheduledDraft?: EditingDraft;
 
   draft?: ApiDraft;
+  handledForceReply?: Pick<ApiMessage, 'id' | 'date'>;
 
   noWebPage?: boolean;
   webPagePreviewId?: string;
@@ -948,9 +953,12 @@ export type GiftProfileFilterOptions = {
   shouldIncludeDisplayed: boolean;
   shouldIncludeHidden: boolean;
 };
-export type ResaleGiftsSortType = 'byDate' | 'byPrice' | 'byNumber';
+export type ResaleGiftsSortType = 'byDate' | 'byPrice' | 'byPriceDesc' | 'byNumber';
+export type ResaleGiftsRecentSearch = { type: 'collection'; giftId: string } | { type: 'query'; query: string };
 export type ResaleGiftsFilterOptions = {
   sortType: ResaleGiftsSortType;
+  giftIds?: string[];
+  query?: string;
   modelAttributes?: StarGiftAttributeIdModel[];
   patternAttributes?: ApiStarGiftAttributeIdPattern[];
   backdropAttributes?: ApiStarGiftAttributeIdBackdrop[];
@@ -986,6 +994,8 @@ export type SendMessageParams = {
   shouldGroupMessages?: boolean;
   shouldUpdateStickerSetOrder?: boolean;
   wasDrafted?: boolean;
+  shouldClearDraft?: boolean;
+  sentAt?: number;
   isInvertedMedia?: true;
   effectId?: string;
   webPageMediaSize?: WebPageMediaSize;

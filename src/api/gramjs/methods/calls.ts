@@ -3,7 +3,7 @@ import { generateRandomInt32 } from '../../../lib/gramjs/Helpers';
 
 import type { JoinGroupCallPayload } from '../../../lib/vibecalls';
 import type {
-  ApiChat, ApiGroupCall, ApiPeer, ApiPhoneCall, ApiUser,
+  ApiChat, ApiGroupCall, ApiPeer, ApiPhoneCall, ApiPhoneCallDiscardReason, ApiUser,
 } from '../../types';
 
 import { GROUP_CALL_PARTICIPANTS_LIMIT } from '../../../limits';
@@ -13,10 +13,11 @@ import {
   buildPhoneCall,
 } from '../apiBuilders/calls';
 import {
-  buildInputGroupCall, buildInputPeer, buildInputPhoneCall, buildInputUser, DEFAULT_PRIMITIVES,
+  buildInputGroupCall, buildInputPeer, buildInputPhoneCall, buildInputPhoneCallDiscardReason, buildInputUser,
+  DEFAULT_PRIMITIVES,
 } from '../gramjsBuilders';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
-import { invokeRequest, invokeRequestBeacon } from './client';
+import { buildRequestBeacon, invokeRequest, invokeRequestBeacon } from './client';
 
 const MAX_SIGNED_INT64 = (1n << 63n) - 1n;
 const UINT64_MOD = 1n << 64n;
@@ -140,15 +141,23 @@ export async function fetchGroupCallParticipants({
   });
 }
 
+function buildLeaveGroupCallRequest(call: ApiGroupCall, source?: number) {
+  return new GramJs.phone.LeaveGroupCall({
+    call: buildInputGroupCall(call),
+    source: source ?? DEFAULT_PRIMITIVES.INT,
+  });
+}
+
+export function buildLeaveGroupCallBeacon({ call, source }: { call: ApiGroupCall; source?: number }) {
+  return buildRequestBeacon(buildLeaveGroupCallRequest(call, source));
+}
+
 export function leaveGroupCall({
   call, isPageUnload, source,
 }: {
   call: ApiGroupCall; isPageUnload?: boolean; source?: number;
 }) {
-  const request = new GramJs.phone.LeaveGroupCall({
-    call: buildInputGroupCall(call),
-    source: source ?? DEFAULT_PRIMITIVES.INT,
-  });
+  const request = buildLeaveGroupCallRequest(call, source);
 
   if (isPageUnload) {
     invokeRequestBeacon(request);
@@ -270,24 +279,34 @@ export async function fetchDhConfig(): Promise<DhConfig | undefined> {
   };
 }
 
-export function discardCall({
-  call, isBusy, isPageUnload,
-}: {
-  call: ApiPhoneCall; isBusy?: boolean; isPageUnload?: boolean;
-}) {
-  const request = new GramJs.phone.DiscardCall({
+function buildDiscardCallRequest(call: ApiPhoneCall, reason: ApiPhoneCallDiscardReason, duration: number) {
+  return new GramJs.phone.DiscardCall({
     peer: buildInputPhoneCall(call),
-    reason: isBusy ? new GramJs.PhoneCallDiscardReasonBusy() : new GramJs.PhoneCallDiscardReasonHangup(),
-    duration: DEFAULT_PRIMITIVES.INT,
+    reason: buildInputPhoneCallDiscardReason(reason),
+    duration,
     connectionId: DEFAULT_PRIMITIVES.BIGINT,
   });
+}
+
+export function buildDiscardCallBeacon({ call, reason, duration }: {
+  call: ApiPhoneCall; reason: ApiPhoneCallDiscardReason; duration: number;
+}) {
+  return buildRequestBeacon(buildDiscardCallRequest(call, reason, duration));
+}
+
+export function discardCall({
+  call, reason, duration, isPageUnload,
+}: {
+  call: ApiPhoneCall; reason: ApiPhoneCallDiscardReason; duration: number; isPageUnload?: boolean;
+}) {
+  const request = buildDiscardCallRequest(call, reason, duration);
 
   if (isPageUnload) {
     invokeRequestBeacon(request);
-    return;
+    return undefined;
   }
 
-  invokeRequest(request, {
+  return invokeRequest(request, {
     shouldReturnTrue: true,
   });
 }
@@ -309,14 +328,7 @@ export async function requestCall({
     return undefined;
   }
 
-  const call = buildPhoneCall(result.phoneCall);
-
-  sendApiUpdate({
-    '@type': 'updatePhoneCall',
-    call,
-  });
-
-  return true;
+  return buildPhoneCall(result.phoneCall);
 }
 
 export function setCallRating({
@@ -392,17 +404,6 @@ export async function confirmCall({
   });
 
   return true;
-}
-
-export function sendSignalingData({
-  data, call,
-}: {
-  data: number[]; call: ApiPhoneCall;
-}) {
-  return invokeRequest(new GramJs.phone.SendSignalingData({
-    data: Uint8Array.from(data),
-    peer: buildInputPhoneCall(call),
-  }));
 }
 
 export async function fetchCallConfig() {

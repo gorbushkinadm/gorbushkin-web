@@ -22,6 +22,20 @@
   color: var(--color-text-secondary);
 }
 
+// Keeps the width of the line that `useLineSwap` copies out of the flow
+.bannerLabel {
+  position: relative;
+}
+
+// An inline box, as a plain inline one takes no transform
+.pendingStakeLine {
+  display: inline-block;
+}
+
+.pendingStakeAmount {
+  color: var(--color-primary);
+}
+
 .buttons {
   display: flex;
   gap: 0.625rem;
@@ -37,6 +51,31 @@
 .transactions {
   display: flex;
   flex-direction: column;
+}
+
+// The background is a layer of its own, so a row that arrives at the top grows it along with the rows below. The
+// island keeps the raised pending rows under the modal header.
+.historyIsland {
+  isolation: isolate;
+  position: relative;
+  background-color: transparent;
+  box-shadow: none;
+
+  &::before {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+
+    border-radius: inherit;
+
+    background-color: var(--color-island, var(--color-background));
+    box-shadow: var(--shadow-island);
+
+    corner-shape: inherit;
+  }
 }
 
 // The list takes the height of its rows rather than of its parent
@@ -87,25 +126,10 @@
   flex: 1;
 }
 
-// The grid track folds the row's height, and the clip keeps the tabs inside it while it moves. The clip's padding
-// leaves room for the island shadow of `TabList`.
+// The history column leaves no gap of its own to take back
 .historyTabListReveal {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows var(--slide-transition), opacity var(--slide-transition);
-
-  &:global(.open) {
-    grid-template-rows: 1fr;
-    opacity: 1;
-  }
-}
-
-.historyTabListClip {
-  overflow: hidden;
-  min-height: 0;
-  margin: -0.3125rem;
-  padding: 0.3125rem;
+  // A unit keeps the `calc()` of the reveal valid
+  --reveal-gap: 0rem;
 }
 
 .historyTabs {

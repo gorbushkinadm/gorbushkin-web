@@ -214,7 +214,7 @@ const Chat = ({
   const isCommunity = Boolean(chat && isChatCommunity(chat));
 
   const listedTopicIds = topicsInfo?.listedTopicIds;
-  const topicsReadStates = useTopicsReadStates(chatId, listedTopicIds);
+  const topicsReadStates = useTopicsReadStates(chatId, topicsInfo?.topicsById);
   const shouldForceNonForumView = chat?.isBotForum && listedTopicIds && !listedTopicIds.length;
 
   const {
@@ -407,7 +407,7 @@ const Chat = ({
 
   // Load the forum topics to display unread count badge
   useEffect(() => {
-    if (isIntersecting && isForum && isSynced && (!topicsInfo || topicsInfo.isCache)) {
+    if (isIntersecting && isForum && isSynced && (!topicsInfo?.listedTopicIds || topicsInfo.isCache)) {
       loadTopics({ chatId });
     }
   }, [chatId, topicsInfo, isSynced, isForum, isIntersecting]);
@@ -524,6 +524,7 @@ const Chat = ({
               role="button"
               tabIndex={0}
               aria-label={lang('CommunityOpenPanel')}
+              data-nested-control
               onClick={handleChevronClick}
               onMouseDown={handleChevronMouseDown}
             >
@@ -541,6 +542,7 @@ const Chat = ({
             peer={avatarPeer!}
             isMonoforum={isMonoforum}
             monoforumBadgeClassName="monoforum-badge"
+            isSpam={chat?.isSpam}
             withEmojiStatus
             isSavedMessages={chatId === user?.id && user?.isSelf}
             isSavedDialog={isSavedDialog}

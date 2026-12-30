@@ -6,7 +6,7 @@ import { ARCHIVED_FOLDER_ID, MAX_ACTIVE_PINNED_CHATS, SERVICE_NOTIFICATIONS_USER
 import { buildCollectionByKey, omit } from '../../../util/iteratees';
 import { isLocalMessageId } from '../../../util/keys/messageKey';
 import { closeMessageNotifications, notifyAboutMessage } from '../../../util/notifications';
-import { checkIfHasUnreadReactions, isChatChannel } from '../../helpers';
+import { checkIfHasUnreadReactions, getIsNewsFeedAddedChannel, isChatChannel } from '../../helpers';
 import {
   addActionHandler, getGlobal, setGlobal,
 } from '../../index';
@@ -42,7 +42,7 @@ import {
   selectPeer,
   selectTabState,
 } from '../../selectors';
-import { selectThreadLocalStateParam, selectThreadReadState } from '../../selectors/threads';
+import { selectDraft, selectThreadLocalStateParam, selectThreadReadState } from '../../selectors/threads';
 
 const TYPING_STATUS_CLEAR_DELAY = 6000; // 6 seconds
 const INVALIDATE_FULL_CHAT_FIELDS = new Set<keyof ApiChat>([
@@ -82,6 +82,12 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       setGlobal(global);
 
       const updatedChat = selectChat(global, update.id);
+      // Metadata of a channel comes with its flags too, so only a channel turning eligible for Added is a follow,
+      // News-only follows from another device included
+      if (!getIsNewsFeedAddedChannel(localChat) && !update.chat.isMin && getIsNewsFeedAddedChannel(updatedChat)) {
+        actions.invalidateNewsFeedAdded();
+      }
+
       if (!update.noTopChatsRequest && !selectIsChatListed(global, update.id)
         && !updatedChat?.isNotJoined) {
         // Reload top chats to update chat listing
@@ -150,6 +156,8 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       global = getGlobal();
       global = addChatListIds(global, listType, [update.id]);
       setGlobal(global);
+      // Topics kept since the chat was left are outdated
+      if (chat.isForum) actions.loadTopics({ chatId: update.id, force: true });
 
       return undefined;
     }
@@ -504,15 +512,17 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
     }
 
     case 'draftMessage': {
-      const {
-        chatId, threadId, draft,
-      } = update;
+      const { chatId, draft } = update;
+      const threadId = update.threadId || MAIN_THREAD_ID;
       const chat = global.chats.byId[chatId];
       if (!chat) {
         return undefined;
       }
 
-      global = replaceThreadLocalStateParam(global, chatId, threadId || MAIN_THREAD_ID, 'draft', draft);
+      // The text typed for an ephemeral reply must not become a public message
+      if (selectDraft(global, chatId, threadId)?.replyInfo?.type === 'ephemeral') return undefined;
+
+      global = replaceThreadLocalStateParam(global, chatId, threadId, 'draft', draft);
       return global;
     }
 

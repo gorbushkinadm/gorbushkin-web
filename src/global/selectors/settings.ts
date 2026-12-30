@@ -1,9 +1,15 @@
 import type { GlobalState } from '../types';
 import { SettingsScreens, UPLOADING_WALLPAPER_SLUG } from '../../types';
 
-import { IS_TRANSLATION_SUPPORTED, IS_WEBAUTHN_SUPPORTED } from '../../util/browser/windowEnvironment';
+import {
+  IS_BROWSER_SPEECH_SUPPORTED,
+  IS_LOCAL_SPEECH_SUPPORTED,
+  IS_TRANSLATION_SUPPORTED,
+  IS_WEBAUTHN_SUPPORTED,
+} from '../../util/browser/windowEnvironment';
 import memoized from '../../util/memoized';
 import { getThemeWallpaper } from '../../util/wallpaper';
+import { selectIsNewsFeedAvailable } from './feed';
 import { selectCurrentLimit } from './limits';
 import { selectSharedSettings } from './sharedState';
 import {
@@ -64,9 +70,24 @@ export function selectAvailableSettingsScreen<T extends GlobalState>(global: T, 
     }
     case SettingsScreens.QuickReaction:
       return global.config?.defaultReaction ? screen : undefined;
+    case SettingsScreens.Speech:
+      return selectIsSpeechToTextAvailable(global) ? screen : undefined;
     default:
       return screen;
   }
+}
+
+export function selectIsSpeechToTextAvailable<T extends GlobalState>(global: T) {
+  const { speechToText } = global.appConfig;
+  // A config cached before the key was read lacks it, which means enabled
+  const isAllowed = speechToText !== 'disabled' && (speechToText !== 'premium' || selectIsCurrentUserPremium(global));
+  return isAllowed && (IS_LOCAL_SPEECH_SUPPORTED || IS_BROWSER_SPEECH_SUPPORTED);
+}
+
+export function selectIsVoiceTranscriptionLocal<T extends GlobalState>(global: T) {
+  if (!IS_LOCAL_SPEECH_SUPPORTED || !selectIsSpeechToTextAvailable(global)) return false;
+
+  return !selectIsCurrentUserPremium(global) || Boolean(selectSharedSettings(global).isVoiceTranscriptionLocal);
 }
 
 export function selectIsWallpaperUploading<T extends GlobalState>(global: T) {
@@ -74,9 +95,12 @@ export function selectIsWallpaperUploading<T extends GlobalState>(global: T) {
 }
 
 export function selectSettingsSearchFlags<T extends GlobalState>(global: T) {
-  const { settings: { byKey: { hasPassword, canChangeSensitive }, passkeys, privacy }, appConfig } = global;
+  const {
+    settings: { byKey: { hasPassword, canChangeSensitive }, passkeys, privacy }, appConfig, newsFeed,
+  } = global;
   const hasPasscode = Boolean(global.passcode.hasPasscode);
   const sessionsCount = global.activeSessions.orderedHashes.length;
+  const foldersCount = Object.keys(global.chatFolders.byId).length;
   const lastSeenVisibility = privacy.lastSeen?.visibility;
   const isPremium = selectIsCurrentUserPremium(global);
 
@@ -97,13 +121,17 @@ export function selectSettingsSearchFlags<T extends GlobalState>(global: T) {
     canSetAutoDelete: selectAvailableSettingsScreen(global, SettingsScreens.AutoDeleteMessages) !== undefined,
     canChangeSensitive,
     canDisplayAutoarchiveSetting: Boolean(appConfig.canDisplayAutoarchiveSetting || isPremium),
-    canCreateFolder: !isPremium
-      || Object.keys(global.chatFolders.byId).length < selectCurrentLimit(global, 'dialogFilters') - 1,
+    hasChatFolders: foldersCount > 0,
+    canCreateFolder: !isPremium || foldersCount < selectCurrentLimit(global, 'dialogFilters') - 1,
     canHideReadTime: lastSeenVisibility === 'contacts' || lastSeenVisibility === 'nobody',
     areStickerSetsLoaded: Boolean(global.stickers.added.setIds),
     areCustomEmojiSetsLoaded: Boolean(global.customEmojis.added.setIds),
     isQuickReactionAvailable: selectAvailableSettingsScreen(global, SettingsScreens.QuickReaction) !== undefined,
     isDoNotTranslateAvailable: selectAvailableSettingsScreen(global, SettingsScreens.DoNotTranslate) !== undefined,
+    isSpeechToTextAvailable: selectIsSpeechToTextAvailable(global),
+    isNewsFeedAvailable: selectIsNewsFeedAvailable(global),
+    isNewsTranslationEnabled: IS_TRANSLATION_SUPPORTED && Boolean(newsFeed?.settings?.forYouTranslateToLang),
+    hasNewsHiddenChannels: Boolean(newsFeed?.hiddenChannels?.count),
   };
 }
 
