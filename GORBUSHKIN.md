@@ -944,6 +944,10 @@ The build is in `dist/gorbushkin/`, and the contents of that folder are what the
 plugin has already taken out of it what upstream ships for itself: `get/`, the download pages of Telegram's
 own desktop apps, and a helper script of the emoji set.
 
+An archive of a build that is kept to roll back to goes to `.builds/`, which Git ignores. It does not go to
+`.cache/`: the `postinstall` script of upstream removes that folder, with whatever is in it, at the end of
+every `npm ci` and `npm i`.
+
 The site is served over HTTPS from an origin of its own, not from a folder of the main site. The Telegram
 session of the seller is kept in the browser storage of that origin, and whatever else lives on the origin
 can read it. HTTPS is not optional: without it a browser gives the page neither a service worker nor the
@@ -1084,7 +1088,7 @@ is added with `git add -f`.
 | `src/util/websync.ts` | No login state sync with `t.me` |
 | `vite.config.ts` | Branding plugin; no `_websync_` script sources in the CSP |
 | `public/favicon*`, `public/apple-touch-icon*`, `public/icon-*`, `src/assets/telegram-logo*.svg` | Placeholder icons under the upstream names |
-| `.env.example`, `.gitignore` | Own variables and the build folder |
+| `.env.example`, `.gitignore` | Own variables, the build folder and the folder of the kept builds |
 
 A commit of upstream may be taken before the next merge, unchanged and with the line
 `(cherry picked from commit …)` in its message. The merge then finds the same change on both sides and has
@@ -1104,6 +1108,8 @@ npm run check:ts --node-options="--max-old-space-size=8192"
 npm run check:css
 npm run test
 ```
+
+`npm ci` ends with the removal of `.cache/`, so nothing that is worth keeping lives there (see "Deploying").
 
 The module is written to survive such a merge with no change of its own, and nothing can promise that it
 always will: it calls functions of the app, and the app is free to change them. What makes an update safe

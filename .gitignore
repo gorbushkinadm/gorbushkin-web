@@ -13,3 +13,5 @@ dev/perf/screenshot*
 !.github/workflows/package-and-publish.yml
 # Gorbushkin Chat builds: upstream tracks `dist/`, this subfolder stays local
 dist/gorbushkin/
+# Archives of the builds kept to roll back to. Not in `.cache`: every `npm ci` removes it
+.builds/
